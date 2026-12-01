@@ -8,6 +8,11 @@ A native PC port of *Resistance 3* (PS3) built by static recompilation: the game
 
 This is a **beta**. I have played through the intro and the opening Haven level myself, on one PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11); community testers have played further into the game. Expect bugs, and please report them (see *Reporting problems*).
 
+## Unreleased (after 0.3.2-beta)
+
+### New options
+- **Two A/B switches for green surfaces and the rainbow neck (issues #48, #43), off by default.** Both reports look like the same bug class: the material pass misses the depth of the pass before it, and that pass's normals show as green / orange / rainbow. `RSX_VP_PRECISE_ALL=2` uses the exact (precise) vertex math for every vertex program, not only skinned ones, so both passes get identical positions (as in the RC21 test build; one full shader recompile). `RSX_EQ_SKIN_FAR=1` lets skinned characters' material pass also land slightly behind the earlier pass, not only in front of it. Defaults are unchanged; *not yet tested in game*.
+
 ## 0.3.2-beta (2026-11-28)
 
 An update on top of 0.3.1: fixes for the freezes in Haven and St. Louis, Capelli's rainbow neck and green eyelid in cutscenes, lens flares through walls, the AMD sky ghost and running out of video memory, Frame Generation at its full real frame rate with less ghosting, real surround sound, a choice of ambient occlusion, *Unlock all chapters and extras* and game files on another drive. Run Setup over your install (or use *Update now* in the launcher); your settings, saves and game copy are kept. **This update changes the generated game code, so Setup / *Update now* regenerates the PowerPC code once: expect 10 to 25 minutes before the build itself starts.** Tested in game for this release: lens flares no longer showing through walls. Items marked *Not yet tested* are new and have not been played with yet; please report how they work.

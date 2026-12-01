@@ -6949,10 +6949,10 @@ index 37bbff0..50825ec 100644
 +			{
 +				rop.replace(pos, cmp.size(),
 +					"\tbool eq_pass = abs(srcDepth - dstDepth) < eq_tolerance;\n"
-+					"\t// R3PORT #43: skinned draws also pass when nearer than the pre-pass depth by under R3_DEPTH_EQ_SKIN_REL of eye depth\n"
-+					"\tif (!eq_pass && _test_bit(rop_control, 28) && dstDepth > srcDepth)\n"
++					"\t// R3PORT #43: skinned draws also pass when nearer (or, with RSX_EQ_SKIN_FAR, farther) than the pre-pass depth by under R3_DEPTH_EQ_SKIN_REL of eye depth\n"
++					"\tif (!eq_pass && _test_bit(rop_control, 28) && (dstDepth > srcDepth || R3_DEPTH_EQ_SKIN_FAR))\n"
 +					"\t{\n"
-+					"\t\teq_pass = (dstDepth - srcDepth) < max(1.f - srcDepth, 0.f) * R3_DEPTH_EQ_SKIN_REL;\n"
++					"\t\teq_pass = abs(dstDepth - srcDepth) < max(1.f - srcDepth, 0.f) * R3_DEPTH_EQ_SKIN_REL;\n"
 +					"\t}\n"
 +					"\tif (eq_pass)\n");
 +			}
@@ -6970,7 +6970,7 @@ index 37bbff0..50825ec 100644
  				{ "MRT_CHANNEL_REMAP_OFFSET    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET },
  				{ "MRT_CHANNEL_REMAP_LENGTH    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_NUM_BITS },
  				{ "MRT_BLEND_TARGETS_OFFSET    ", rsx::ROP_control_bits::MRT_BLEND_TARGETS_OFFSET },
-@@ -223,6 +246,20 @@ namespace glsl
+@@ -223,6 +246,21 @@ namespace glsl
  				{ "ROP_CMD_MASK                ", rsx::ROP_control_bits::ROP_CMD_MASK }
  			});
  
@@ -6985,13 +6985,14 @@ index 37bbff0..50825ec 100644
 +			// depth-EQUAL-emulating programs only, every other fragment program is unchanged
 +			if (props.emulate_depth_compare && rsx::r3_depth_eq_skin_permille() != 0)
 +			{
-+				OS << "#define R3_DEPTH_EQ_SKIN_REL (float(" << rsx::r3_depth_eq_skin_permille() << ") * 0.001)\n";
++				OS << "#define R3_DEPTH_EQ_SKIN_REL (float(" << rsx::r3_depth_eq_skin_permille() << ") * 0.001)\n"
++				   << "#define R3_DEPTH_EQ_SKIN_FAR " << (rsx::r3_depth_eq_skin_far() ? "true" : "false") << "\n";
 +			}
 +
  			if (props.ROP_channel_remap)
  			{
  				program_common::define_glsl_constants<rsx::ROP_channel_remap>(OS,
-@@ -739,11 +776,22 @@ namespace glsl
+@@ -739,11 +777,22 @@ namespace glsl
  				(reg.name.starts_with("diff_color"sv) || reg.name.starts_with("spec_color"sv));
  		};
  
@@ -7015,7 +7016,7 @@ index 37bbff0..50825ec 100644
  					<< reg.type << " " << reg.name << ";\n";
  			}
  
-@@ -768,6 +816,25 @@ namespace glsl
+@@ -768,6 +817,25 @@ namespace glsl
  			"	const vec4 p20 = v[2] - v[0];\n"
  			"	return v[0] + p10 * $gl_BaryCoord.y + p20 * $gl_BaryCoord.z;\n"
  			"}\n\n";
@@ -7041,7 +7042,7 @@ index 37bbff0..50825ec 100644
  		OS << fmt::replace_all(interpolate_function_block, {{ "$gl_BaryCoord", "gl_BaryCoord"s + std::string(ext_flavour) }});
  
  		for (const auto& reg : varying_list)
-@@ -776,6 +843,10 @@ namespace glsl
+@@ -776,6 +844,10 @@ namespace glsl
  			{
  				OS << "vec4 " << reg.name << " = " << reg.name << "_raw[2];\n";
  			}
@@ -7079,7 +7080,7 @@ index 5d929dc..747eb4d 100644
  
  		void set_alpha_test_func(uint func) { value |= (func << ROP_control_bits::ALPHA_FUNC_OFFSET); }
  		void set_msaa_control(uint ctrl) { value |= (ctrl << ROP_control_bits::MSAA_SAMPLE_CTRL_OFFSET); }
-@@ -60,6 +64,111 @@ namespace rsx
+@@ -60,6 +64,124 @@ namespace rsx
  		void set_output_remap(uint remap) { value |= (remap << ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET); }
  		void set_blend_target_mask(uint mask) { value |= ((mask & 0xF) << ROP_control_bits::MRT_BLEND_TARGETS_OFFSET); }
  	};
@@ -7187,6 +7188,19 @@ index 5d929dc..747eb4d 100644
 +			return n <= 0 ? 0u : static_cast<u32>(n > 200 ? 200 : n);
 +		}();
 +		return pm;
++	}
++
++	// R3PORT #43 RSX_EQ_SKIN_FAR (default 0 = off; 1 = on): the RSX_EQ_SKIN_NEAR window of skinned emulated-EQUAL draws
++	// also accepts fragments FARTHER than the stored pre-pass depth (symmetric window). A/B switch for the 0.3.2 rainbow
++	// neck / green skin reports: off by default because a farther fragment can overwrite a nearer surface inside the window.
++	inline bool r3_depth_eq_skin_far()
++	{
++		static const bool on = []
++		{
++			const char* e = std::getenv("RSX_EQ_SKIN_FAR");
++			return e && *e == '1';
++		}();
++		return on;
 +	}
  }
  
@@ -23705,16 +23719,16 @@ index 0000000..76406b6
 +}
 +
 +// R2PORT: RSX_VP_PRECISE_ALL (see VKR2Gfx.h)
-+bool r2gx::vp_precise_all()
++int r2gx::vp_precise_all()
 +{
-+	static const bool on = []
++	static const int on = []() -> int
 +	{
 +		const char* e = std::getenv("RSX_VP_PRECISE_ALL");
-+		const bool r = !(e && *e && (e[0] == '0' || _stricmp(e, "off") == 0));
++		const int r = (e && *e && (e[0] == '0' || _stricmp(e, "off") == 0)) ? 0 : (e && e[0] == '2') ? 2 : 1;
 +		// the one startup line of the R3 #43 skinned depth-EQUAL fixes
 +		gxlog("R3 #43 skinned depth-EQUAL: precise vertex programs %s (RSX_VP_PRECISE_ALL), nearer window %u permille (RSX_EQ_SKIN_NEAR), "
-+			"pre-pass jitter match %s (RSX_EQ_JIT_MATCH); 0 = off", r ? "on" : "off", rsx::r3_depth_eq_skin_permille(),
-+			pdq_env_int("RSX_EQ_JIT_MATCH", 1) != 0 ? "on" : "off");
++			"pre-pass jitter match %s (RSX_EQ_JIT_MATCH), farther side %s (RSX_EQ_SKIN_FAR); 0 = off", r == 2 ? "on (all programs)" : r ? "on (skinned)" : "off", rsx::r3_depth_eq_skin_permille(),
++			pdq_env_int("RSX_EQ_JIT_MATCH", 1) != 0 ? "on" : "off", rsx::r3_depth_eq_skin_far() ? "on" : "off");
 +		return r;
 +	}();
 +	return on;
@@ -25975,12 +25989,12 @@ index 0000000..4394d39
 +	const char* vp_precise_dot_glsl();
 +	// log counters: one compiled vertex program (ops: DP4/DPH instructions using the helper)
 +	void vp_precise_dot_count(u32 ops);
-+	// VKVertexProgram.cpp: RSX_VP_PRECISE_ALL (default 1 = on; 0 = off): 	every register (outputs and float temps) of a
++	// VKVertexProgram.cpp: RSX_VP_PRECISE_ALL (default 1 = skinned programs only; 2 = every program, as in the RC21 test build; 0 = off): 	every register (outputs and float temps) of a
 +		// skinned vertex program (indexed bone-palette constants; other programs are unchanged) is declared 'precise' (SPIR-V NoContraction), so no host compiler may fuse or reorder the math
 +	// feeding the position differently in two programs. A depth pre-pass and its EQUAL colour pass then get the same
 +	// depth bit for bit (R3 #43: the green lower eyelid in the Capelli close-up was such a mismatch; RC19 removed it).
 +	// Compiled programs only (not the interpreter). Changing it changes every skinned vertex shader: one recompile.
-+	bool vp_precise_all();
++	int vp_precise_all();
 +
 +	// VKTextureCache.cpp: texture packs. 'texpack_active' is a plain bool so the upload path costs one test
 +	// when neither RSX_TEXDUMP nor RSX_TEXPACK is set.
@@ -50959,9 +50973,9 @@ index f0d9ebc..eb9105b 100644
  
  	insertFSExport(OS);
  
-+	// R2PORT: RSX_VP_PRECISE_ALL (VKR2Gfx.h): no contraction / reassociation of the register math of skinned programs
++	// R2PORT: RSX_VP_PRECISE_ALL (VKR2Gfx.h): no contraction / reassociation of the register math of skinned programs (=2: of every program)
 +	// (indexed bone-palette constants); every other vertex program is unchanged
-+	const char* r2_precise = (r2gx::vp_precise_all() && properties.has_indexed_constants) ? "precise " : "";
++	const char* r2_precise = (r2gx::vp_precise_all() > 1 || (r2gx::vp_precise_all() && properties.has_indexed_constants)) ? "precise " : "";
 +
  	// Declare global registers with optional initialization
  	std::string registers;
