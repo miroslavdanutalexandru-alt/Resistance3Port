@@ -1897,6 +1897,65 @@ static int channel_is_mfc(uint32_t ch)
     }
 }
 
+/* Resistance 3 job 403 (igjob_00D7A480) queue pop F218..F31C -- root cause of
+ * the job 403 bad callback (tunnels/death-squad ladder 0x32800, Haven #42 0x8D,
+ * St. Louis 0x27D7). The pop sets r14 = 0 once at entry (F220), then loops:
+ * GETLLAR the queue line, r14 = consume (F2C8), consume += 16, PUTLLC (F310);
+ * on PUTLLC failure it waits and retries WITHOUT clearing r14. When the retry
+ * finds the queue empty and closed (flags bit 31) it returns r14 (F31C) -- the
+ * item it did NOT claim, i.e. the one the competing consumer just took. That
+ * item is processed twice; the second pass GETs an object whose state already
+ * carries the 0x8000 "done" bit, and the callback read at 0xF8B8 (table
+ * LS 0x14C2C + 4*state, no bounds check) calls job data. A failed PUTLLC
+ * claimed nothing, so the pop clears r14 here: it then returns either a newly
+ * claimed item or 0 (no work), as the game intends. The lifted pop reloads
+ * r14 from ctx after this channel write. Only at this exact code (checked
+ * against the job's instruction words). SPU_J403_POP_FIX=0 = old behaviour;
+ * SPU_J403_POP_LOG=1 prints each time a competing consumer took the item. */
+static const uint32_t k_j403_pop_code[8] = {   /* F2C8, F310..F31C, F220, F250, F270, F274 */
+    0x0400028Eu, 0x21A00A8Fu, 0x01A00D88u, 0x217FE608u, 0x04000703u, 0x4080000Eu, 0x40800208u, 0x21A00A8Cu };
+static const uint32_t k_j403_pop_addr[8] = { 0xF2C8u, 0xF310u, 0xF314u, 0xF318u, 0xF31Cu, 0xF220u, 0xF250u, 0xF270u };
+static uint32_t spu_ls_be32(const spu_context* ctx, uint32_t lsa);
+static int spu_j403_pop_site(const spu_context* ctx)
+{
+    if ((ctx->mfc_lsa & SPU_LS_MASK) != 0x14D00u || ctx->gpr[15]._u32[0] != MFC_PUTLLC_CMD ||
+        (ctx->gpr[9]._u32[0] & SPU_LS_MASK) != 0x14D00u)
+        return 0;
+    for (int k = 0; k < 8; k++)
+        if (spu_ls_be32(ctx, k_j403_pop_addr[k]) != k_j403_pop_code[k]) return 0;
+    return 1;
+}
+static void spu_j403_pop_putllc_failed(spu_context* ctx)
+{
+    static int on = -1, lg = -1;
+    if (on < 0) { const char* e = getenv("SPU_J403_POP_FIX"); on = e ? atoi(e) : 1; }
+    if (lg < 0) { const char* e = getenv("SPU_J403_POP_LOG"); lg = e ? atoi(e) : 0; }
+    if ((!on && !lg) || !spu_j403_pop_site(ctx)) return;
+    const uint32_t item = ctx->gpr[14]._u32[0];
+    if (lg) {
+        /* r7 = LS address of the queue header inside the 0x14D00 line copy. */
+        extern uint8_t* vm_base;
+        const uint32_t off = (ctx->gpr[7]._u32[0] - 0x14D00u) & 0x7Fu;
+        const uint32_t ea = (ctx->mfc_eal & ~127u) + off;
+        uint32_t w[3] = { 0, 0, 0 };
+        if (vm_base && off <= 0x74u)
+            for (int i = 0; i < 3; i++) {
+                uint32_t b; memcpy(&b, vm_base + ea + 4u * (uint32_t)i, 4);
+                w[i] = ((b & 0xFFu) << 24) | ((b & 0xFF00u) << 8) | ((b >> 8) & 0xFF00u) | (b >> 24);
+            }
+        if (w[1] > item) {
+            static volatile LONG n = 0;
+            const LONG k = InterlockedIncrement(&n);
+            if (k <= 32 || (k & (k - 1)) == 0)
+                fprintf(stderr, "[spu] job 403 pop: img=%d lost item 0x%08X to another consumer "
+                                "(queue ea=0x%08X flags=%08X consume=%08X produce=%08X) -- %s (#%ld)\n",
+                        ctx->image_id, item, ea, w[0], w[1], w[2],
+                        on ? "claim dropped" : "STALE claim kept (SPU_J403_POP_FIX=0)", (long)k);
+        }
+    }
+    if (on) memset(&ctx->gpr[14], 0, sizeof ctx->gpr[14]);
+}
+
 /* ===========================================================================
  * Channel write
  * ===========================================================================*/
@@ -1934,10 +1993,14 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
         /* Atomic line ops (GETLLAR/PUTLLC/...) need real reservation semantics,
          * not the plain GET/PUT the DMA engine would do. */
         if (channel == MFC_Cmd && __builtin_expect(g_cpurep_spu_live != 0, 0) &&
-            cpurep_spu_atomic(ctx, v, spu_mfc_atomic)) { if (jw) spu_jw_cmd(ctx, v, 1); return; } /* cpu-replay */
+            cpurep_spu_atomic(ctx, v, spu_mfc_atomic)) {
+            if (jw) spu_jw_cmd(ctx, v, 1);
+            if (v == MFC_PUTLLC_CMD && ctx->atomic_stat == 1) spu_j403_pop_putllc_failed(ctx);
+            return; } /* cpu-replay */
         if (channel == MFC_Cmd && (__builtin_expect(g_spu_jobcap_live != 0, 0)
                                        ? spu_jobcap_atomic(ctx, v) : spu_mfc_atomic(ctx, v))) {
             if (jw) spu_jw_cmd(ctx, v, 1);
+            if (v == MFC_PUTLLC_CMD && ctx->atomic_stat == 1) spu_j403_pop_putllc_failed(ctx);
             return;
         }
         if (channel == MFC_Cmd) { SPU_PROF_ADD(ctx, dma, 1); SPU_PROF_ADD(ctx, dma_bytes, ctx->mfc_size); }

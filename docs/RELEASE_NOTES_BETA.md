@@ -10,6 +10,9 @@ This is a **beta**. I have played through the intro and the opening Haven level 
 
 ## Unreleased (after 0.3.2-beta)
 
+### Fixes
+- **Root cause of the job 403 freezes (Death Squad ladder out of the tunnels, Haven #42, end of Haven, St. Louis).** Two SPUs can take work from the same queue in job 403. When one of them lost the race for the last item and then found the queue closed, the game's code handed it the item the other SPU had just taken, so that object was processed twice. The second pass saw the object's "done" state and called junk through its callback table. The losing SPU now correctly gets "no work". The earlier skips (`SPU_JOB_BADCALL_SKIP`) stay as a safety net. `SPU_J403_POP_FIX=0` = old. `SPU_J403_POP_LOG=1` writes a `[spu] job 403 pop: ... lost item ... to another consumer` line to `logs\run.log` each time it happens. *Not yet tested in play.*
+
 ### New options
 - **Two A/B switches for green surfaces and the rainbow neck (issues #48, #43), off by default.** Both reports look like the same bug class: the material pass misses the depth of the pass before it, and that pass's normals show as green / orange / rainbow. `RSX_VP_PRECISE_ALL=2` uses the exact (precise) vertex math for every vertex program, not only skinned ones, so both passes get identical positions (as in the RC21 test build; one full shader recompile). `RSX_EQ_SKIN_FAR=1` lets skinned characters' material pass also land slightly behind the earlier pass, not only in front of it, within a narrower window (`RSX_EQ_SKIN_FAR_PM`, default 5 per-mille; the full 50 fixed the neck but glitched faces). Defaults are unchanged; *not yet tested in game*.
 

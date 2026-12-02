@@ -143,6 +143,25 @@ int main(void)
     setup_handler(0x8003, 0x32800u, 0);
     CHECK(spu_j403_bad_state_skip(&g_ctx) == 0);
 
+    /* Root cause: the queue pop F218 keeps the item it tried to claim in r14
+     * after a failed PUTLLC; a failed claim at that code must clear it. */
+    TEST("queue pop: failed PUTLLC at F310 drops the unclaimed item");
+    setup(0, 0, 0);
+    for (int k = 0; k < 8; k++) ls_put32(k_j403_pop_addr[k], k_j403_pop_code[k]);
+    g_ctx.mfc_lsa = 0x14D00u;
+    g_ctx.gpr[9]._u32[0] = 0x14D00u;
+    g_ctx.gpr[15]._u32[0] = MFC_PUTLLC_CMD;
+    g_ctx.gpr[7]._u32[0] = 0x14D00u;
+    g_ctx.gpr[14]._u32[0] = 0x00123450u;
+    spu_j403_pop_putllc_failed(&g_ctx);
+    CHECK(g_ctx.gpr[14]._u32[0] == 0);
+
+    TEST("queue pop: another job's failed PUTLLC keeps its r14");
+    g_ctx.gpr[14]._u32[0] = 0x00123450u;
+    ls_put32(0xF2C8u, 0x04000290u);
+    spu_j403_pop_putllc_failed(&g_ctx);
+    CHECK(g_ctx.gpr[14]._u32[0] == 0x00123450u);
+
     printf("job 403 bad state: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
