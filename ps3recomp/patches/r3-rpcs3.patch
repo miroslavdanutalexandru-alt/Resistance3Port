@@ -6927,7 +6927,7 @@ index 8044044..dd1ab5d 100644
  		std::vector<u32> constant_offsets;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
-index 37bbff0..50825ec 100644
+index 37bbff0..e42e0ba 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 @@ -163,8 +163,30 @@ namespace glsl
@@ -6952,7 +6952,7 @@ index 37bbff0..50825ec 100644
 +					"\t// R3PORT #43: skinned draws also pass when nearer (or, with RSX_EQ_SKIN_FAR, farther) than the pre-pass depth by under R3_DEPTH_EQ_SKIN_REL of eye depth\n"
 +					"\tif (!eq_pass && _test_bit(rop_control, 28) && (dstDepth > srcDepth || R3_DEPTH_EQ_SKIN_FAR))\n"
 +					"\t{\n"
-+					"\t\teq_pass = abs(dstDepth - srcDepth) < max(1.f - srcDepth, 0.f) * R3_DEPTH_EQ_SKIN_REL;\n"
++					"\t\teq_pass = abs(dstDepth - srcDepth) < max(1.f - srcDepth, 0.f) * (dstDepth > srcDepth ? R3_DEPTH_EQ_SKIN_REL : R3_DEPTH_EQ_SKIN_FAR_REL);\n"
 +					"\t}\n"
 +					"\tif (eq_pass)\n");
 +			}
@@ -6970,7 +6970,7 @@ index 37bbff0..50825ec 100644
  				{ "MRT_CHANNEL_REMAP_OFFSET    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET },
  				{ "MRT_CHANNEL_REMAP_LENGTH    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_NUM_BITS },
  				{ "MRT_BLEND_TARGETS_OFFSET    ", rsx::ROP_control_bits::MRT_BLEND_TARGETS_OFFSET },
-@@ -223,6 +246,21 @@ namespace glsl
+@@ -223,6 +246,22 @@ namespace glsl
  				{ "ROP_CMD_MASK                ", rsx::ROP_control_bits::ROP_CMD_MASK }
  			});
  
@@ -6986,13 +6986,14 @@ index 37bbff0..50825ec 100644
 +			if (props.emulate_depth_compare && rsx::r3_depth_eq_skin_permille() != 0)
 +			{
 +				OS << "#define R3_DEPTH_EQ_SKIN_REL (float(" << rsx::r3_depth_eq_skin_permille() << ") * 0.001)\n"
-+				   << "#define R3_DEPTH_EQ_SKIN_FAR " << (rsx::r3_depth_eq_skin_far() ? "true" : "false") << "\n";
++				   << "#define R3_DEPTH_EQ_SKIN_FAR " << (rsx::r3_depth_eq_skin_far() ? "true" : "false") << "\n"
++				   << "#define R3_DEPTH_EQ_SKIN_FAR_REL (float(" << rsx::r3_depth_eq_skin_far_permille() << ") * 0.001)\n";
 +			}
 +
  			if (props.ROP_channel_remap)
  			{
  				program_common::define_glsl_constants<rsx::ROP_channel_remap>(OS,
-@@ -739,11 +777,22 @@ namespace glsl
+@@ -739,11 +778,22 @@ namespace glsl
  				(reg.name.starts_with("diff_color"sv) || reg.name.starts_with("spec_color"sv));
  		};
  
@@ -7016,7 +7017,7 @@ index 37bbff0..50825ec 100644
  					<< reg.type << " " << reg.name << ";\n";
  			}
  
-@@ -768,6 +817,25 @@ namespace glsl
+@@ -768,6 +818,25 @@ namespace glsl
  			"	const vec4 p20 = v[2] - v[0];\n"
  			"	return v[0] + p10 * $gl_BaryCoord.y + p20 * $gl_BaryCoord.z;\n"
  			"}\n\n";
@@ -7042,7 +7043,7 @@ index 37bbff0..50825ec 100644
  		OS << fmt::replace_all(interpolate_function_block, {{ "$gl_BaryCoord", "gl_BaryCoord"s + std::string(ext_flavour) }});
  
  		for (const auto& reg : varying_list)
-@@ -776,6 +844,10 @@ namespace glsl
+@@ -776,6 +845,10 @@ namespace glsl
  			{
  				OS << "vec4 " << reg.name << " = " << reg.name << "_raw[2];\n";
  			}
@@ -7054,7 +7055,7 @@ index 37bbff0..50825ec 100644
  			{
  				OS << "vec4 " << reg.name << " = _interpolate_varying3(" << reg.name << "_raw);\n";
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.h b/rpcs3/Emu/RSX/Program/GLSLCommon.h
-index 5d929dc..747eb4d 100644
+index 5d929dc..7320f3f 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.h
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.h
 @@ -1,4 +1,5 @@
@@ -7080,7 +7081,7 @@ index 5d929dc..747eb4d 100644
  
  		void set_alpha_test_func(uint func) { value |= (func << ROP_control_bits::ALPHA_FUNC_OFFSET); }
  		void set_msaa_control(uint ctrl) { value |= (ctrl << ROP_control_bits::MSAA_SAMPLE_CTRL_OFFSET); }
-@@ -60,6 +64,124 @@ namespace rsx
+@@ -60,6 +64,141 @@ namespace rsx
  		void set_output_remap(uint remap) { value |= (remap << ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET); }
  		void set_blend_target_mask(uint mask) { value |= ((mask & 0xF) << ROP_control_bits::MRT_BLEND_TARGETS_OFFSET); }
  	};
@@ -7201,6 +7202,23 @@ index 5d929dc..747eb4d 100644
 +			return e && *e == '1';
 +		}();
 +		return on;
++	}
++
++	// R3PORT #43 RSX_EQ_SKIN_FAR_PM: width of the FARTHER side of that window in per-mille of eye depth (decimals allowed,
++	// 0.1-200). Narrower than the nearer side by default: the full 50 cleared the neck but let inner face layers (mouth,
++	// eyes) show through the skin in front of them. Default 5.
++	inline float r3_depth_eq_skin_far_permille()
++	{
++		static const float pm = []() -> float
++		{
++			const char* e = std::getenv("RSX_EQ_SKIN_FAR_PM");
++			if (!e || !*e) return 5.f;
++			char* end = nullptr;
++			const double n = std::strtod(e, &end);
++			if (end == e || *end || !(n > 0.)) return 5.f;
++			return static_cast<float>(n < 0.1 ? 0.1 : n > 200. ? 200. : n);
++		}();
++		return pm;
 +	}
  }
  
@@ -22940,7 +22958,7 @@ index 0000000..4df809b
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..76406b6
+index 0000000..6633c5f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 @@ -0,0 +1,2964 @@
@@ -23727,8 +23745,8 @@ index 0000000..76406b6
 +		const int r = (e && *e && (e[0] == '0' || _stricmp(e, "off") == 0)) ? 0 : (e && e[0] == '2') ? 2 : 1;
 +		// the one startup line of the R3 #43 skinned depth-EQUAL fixes
 +		gxlog("R3 #43 skinned depth-EQUAL: precise vertex programs %s (RSX_VP_PRECISE_ALL), nearer window %u permille (RSX_EQ_SKIN_NEAR), "
-+			"pre-pass jitter match %s (RSX_EQ_JIT_MATCH), farther side %s (RSX_EQ_SKIN_FAR); 0 = off", r == 2 ? "on (all programs)" : r ? "on (skinned)" : "off", rsx::r3_depth_eq_skin_permille(),
-+			pdq_env_int("RSX_EQ_JIT_MATCH", 1) != 0 ? "on" : "off", rsx::r3_depth_eq_skin_far() ? "on" : "off");
++			"pre-pass jitter match %s (RSX_EQ_JIT_MATCH), farther side %s, %.1f permille (RSX_EQ_SKIN_FAR, RSX_EQ_SKIN_FAR_PM); 0 = off", r == 2 ? "on (all programs)" : r ? "on (skinned)" : "off", rsx::r3_depth_eq_skin_permille(),
++			pdq_env_int("RSX_EQ_JIT_MATCH", 1) != 0 ? "on" : "off", rsx::r3_depth_eq_skin_far() ? "on" : "off", static_cast<double>(rsx::r3_depth_eq_skin_far_permille()));
 +		return r;
 +	}();
 +	return on;
@@ -25910,7 +25928,7 @@ index 0000000..76406b6
 +#include "Emu/RSX/NV47/HW/context_accessors.undef.h"
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
-index 0000000..4394d39
+index 0000000..784c553
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 @@ -0,0 +1,98 @@
@@ -28447,7 +28465,7 @@ index 0000000..92d7162
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Preload.cpp b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
 new file mode 100644
-index 0000000..4fde84e
+index 0000000..2c510ea
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
 @@ -0,0 +1,648 @@
@@ -50964,7 +50982,7 @@ index 72342f9..2745a50 100644
  		vk::clear_status_interrupt(vk::heap_changed);
  	}
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
-index f0d9ebc..eb9105b 100644
+index f0d9ebc..e58d837 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 @@ -6,6 +6,9 @@
