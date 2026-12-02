@@ -443,11 +443,12 @@ static void register_pc_options()
                "PORT_CHEAT_KEYS", { {"Off", ""}, {"On", "1"} }, 0);
     // r3_cheats.cpp: the game's own unlocks answer "unlocked" (save not written; also an F9 row)
     add_option(SEC_PC, "unlock_all", "Unlock all chapters and extras",
-               "Every chapter in Campaign > Load Level and every item in Extras: the game's own cheats (Bloody Hell, "
-               "Mirror mode, ...), skins, concept art and videos. Your save is not changed: turn it off and you have "
-               "your own unlocks again. Not online or in a benchmark run. Once you turn one of the game's cheats on, "
-               "trophies are off until the game is restarted.",
-               "R3_UNLOCK_ALL", { {"Off", ""}, {"On", "1"} }, 0);
+               "Every chapter in Campaign > Load Level and every item in the Extras store: the game's own cheats "
+               "(Bloody Hell, Mirror mode, ...), skins, concept art, titles and videos (the RPCS3 \"Unlock All Store "
+               "Items\" patch). The cheat itself does not write your save, but anything the game saves while it is on "
+               "(for example a skin or title you pick, or a cheat left on) may stay in that save. Not online or in a "
+               "benchmark run. Trophies are off until the game is restarted.",
+               "PORT_CHEAT_UNLOCK", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "trophytoast", "Trophy notifications",
                "A small notification in the corner of the game window when you earn a trophy. Trophies are always "
                "recorded (see the Trophies page).",

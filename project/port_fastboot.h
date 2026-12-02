@@ -7,7 +7,7 @@
  *                               the checkpoint, Normal. <where> is a level name from the table below, or
  *                               <location>[:<checkpoint>] with location 1-5 (Haven, St. Louis, Mt. Pleasant,
  *                               Graterford, New York) or its name, checkpoint 1-based in the Load Level list.
- *                               Set R3_UNLOCK_ALL=1 so every location is selectable (nothing is saved).
+ *                               Set PORT_CHEAT_UNLOCK=1 so every location is selectable (nothing is saved).
  * Once the player is in control, "[fastboot] gameplay ..." is printed (r3_pcextra.cpp). */
 #pragma once
 #include <stdio.h>

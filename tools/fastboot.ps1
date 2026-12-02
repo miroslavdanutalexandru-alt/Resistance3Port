@@ -11,7 +11,7 @@
 # -Cutscenes  also skip story movies (PORT_FAST_BOOT_CUTSCENES=1).
 # Saves: the savedata folder is copied first and put back by a watcher when the game exits (-KeepSaves: not).
 # Prints the game's PID. The game keeps running; close only that PID.
-# Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>, R3_UNLOCK_ALL=1 (every location selectable, nothing saved).
+# Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>, PORT_CHEAT_UNLOCK=1 (every location selectable, nothing saved).
 param([string]$Level = '', [string]$Exe = '', [int]$Seconds = 0, [string]$GameDir = '', [string]$Log = '',
       [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List)
 
@@ -77,7 +77,7 @@ foreach ($k in $cfg.Keys) { $envs[$k] = $cfg[$k] }
 $envs['PS3_VFS_ROOT'] = $vfs
 $envs['PORT_FAST_BOOT'] = '1'
 $envs['PORT_BOOT_LEVEL'] = $name
-$envs['R3_UNLOCK_ALL'] = '1'
+$envs['PORT_CHEAT_UNLOCK'] = '1'
 $envs['PS3_ENTER_BUTTON'] = ''   # the menu driver presses Cross to accept
 $envs['PORT_FAST_BOOT_CUTSCENES'] = if ($Cutscenes) { '1' } else { '' }
 foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $(if ($envs[$k] -eq '') { $null } else { $envs[$k] }), 'Process') }
