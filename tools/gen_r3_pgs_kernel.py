@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Generate project/r3_native_pgs.inc: the native form of the constraint-solver
+row loop of R3's physics plugin igpic_00DB2D80 (job 408), func 0x20,
+LS 0x1BE0..0x1DC8, entered at loc_00001C90 and left at loc_00001DF0 (eighth
+row: next DMA batch) or loc_00001E98 (last row).
+
+Two functions are written from the lifted text (project/spu/igpic_00DB2D80/
+spu_recomp.c, after spu_regcache):
+  r3nj_pgs_ref(ctx)       the lifted code itself (every op still stores
+                          ctx->gpr), minus the per-block interrupt checks:
+                          the self-check's and the offline harness's reference
+  r3nj_pgs_core(ls, gpr)  the same ops on locals only (no ctx->gpr store per op,
+                          no interrupt check, LS through the local pointer);
+                          the registers the loop writes are stored once on exit
+Both return 1 (exit to 0x1DF0) or 2 (exit to 0x1E98).
+
+usage: gen_r3_pgs_kernel.py <spu_recomp.c> <out.inc>
+"""
+import re, sys
+
+FN = 'void igpic_00DB2D80_spu_func_00000020(spu_context* ctx) {'
+FIRST, END = 'loc_00001BE0:', 'loc_00001DC8:'
+EXITS = {'goto loc_00001DF0;': 1, 'goto loc_00001E98;': 2}
+LABELS = ('loc_00001BE0', 'loc_00001C00', 'loc_00001C64', 'loc_00001C90',
+          'loc_00001C98', 'loc_00001CA8', 'loc_00001D98', 'loc_00001DB0')
+
+FLOAT_OPS = ('spu_fa', 'spu_fs', 'spu_fm', 'spu_fma', 'spu_fms', 'spu_fnms')
+ASSIGN = re.compile(r'^\s*ctx->gpr\[(\d+)\] = S_\1 = (spu_\w+)\((.*)\);$')
+
+def finite_facts(body):
+    """fin[i] = registers whose every definition reaching statement i is a
+    float op result (or a whole-word shift / copy of one): forward
+    must-analysis over the region's statements, from loc_00001C90 with
+    nothing known (the incoming registers are arbitrary bits)."""
+    lab = {l.strip()[:-1]: i for i, l in enumerate(body) if re.fullmatch(r'loc_[0-9A-F]+:', l.strip())}
+    def succ(i):
+        s = body[i].strip()
+        m = re.search(r'goto (loc_[0-9A-F]+);', s)
+        tgt = [lab[m.group(1)]] if m and m.group(1) in lab else []
+        if s.startswith('goto '): return tgt
+        return ([i + 1] if i + 1 < len(body) else []) + tgt
+    def transfer(i, f):
+        m = ASSIGN.match(body[i])
+        if not m:
+            if re.search(r'\bS_\d+ = ', body[i]): raise SystemExit('unparsed write ' + body[i])
+            return f
+        r, op, args = int(m.group(1)), m.group(2), [a.strip() for a in m.group(3).split(',')]
+        src = int(args[0][2:]) if re.fullmatch(r'S_\d+', args[0]) else None
+        ok = op in FLOAT_OPS
+        if op in ('spu_shlqbyi', 'spu_rotqbyi', 'spu_ori') and src is not None and src in f:
+            ok = int(args[1]) % 4 == 0 if op != 'spu_ori' else int(args[1]) == 0
+        return (f | {r}) if ok else (f - {r})
+    n = len(body)
+    IN = [None] * n          # None = not reached yet (top)
+    IN[lab['loc_00001C90']] = frozenset()
+    work = [lab['loc_00001C90']]
+    while work:
+        i = work.pop()
+        out = frozenset(transfer(i, IN[i]))
+        for j in succ(i):
+            nj = out if IN[j] is None else (IN[j] & out)
+            if nj != IN[j]: IN[j] = nj; work.append(j)
+    # the exit gotos replaced below are not branches inside the region
+    return [x if x is not None else frozenset() for x in IN]
+
+def region(path):
+    L = open(path, encoding='utf-8', errors='surrogateescape').read().split('\n')
+    f = L.index(FN)
+    a = L.index(FIRST, f)
+    b = L.index(END, a)
+    return L[a:b]
+
+def main(src, out):
+    R = region(src)
+    body = []
+    for l in R:
+        s = l.strip()
+        if s.startswith('if (ctx->int_enable'): continue   # interrupt checks
+        if s == '/* nop */;': continue
+        if 'r3nj_region(' in s: continue   # the hook itself
+        body.append(l)
+    text = '\n'.join(body)
+    # every goto must be to a region label or an exit
+    for g in re.findall(r'goto (loc_[0-9A-F]+);', text):
+        if g not in LABELS and 'goto %s;' % g not in EXITS:
+            raise SystemExit('unexpected branch target ' + g)
+    if re.search(r'\b(SPU_HOP|SPU_RET|spu_\w*call|_b\b|ctx->(?!gpr\[))', text.replace('spu_ls_read128(ctx', '').replace('spu_ls_write128(ctx', '')):
+        raise SystemExit('region uses something other than gpr / LS')
+    regs = sorted(set(int(r) for r in re.findall(r'\bS_(\d+)\b', text)))
+    written = sorted(set(int(r) for r in re.findall(r'ctx->gpr\[(\d+)\] = S_\1 =', text)))
+    for l in body:   # each write is the canonical "ctx->gpr[N] = S_N = ..." form
+        if re.search(r'\bS_\d+ = ', l) and not re.match(r'^\s*ctx->gpr\[(\d+)\] = S_\1 = ', l):
+            raise SystemExit('unexpected write form: ' + l)
+
+    def fix_exits(lines, fmt):
+        o = []
+        for l in lines:
+            s = l.strip()
+            for g, rc in EXITS.items():
+                if s.endswith(g):
+                    l = l.replace(g, fmt % rc)
+            o.append(l)
+        return o
+
+    o = ['/* GENERATED by tools/gen_r3_pgs_kernel.py from the lifted igpic_00DB2D80',
+         ' * func 0x20 (LS 0x1BE0..0x1DC8); do not edit. Included by r3_native_pgs.c. */',
+         '#define R3NJ_PGS_NREGS %d' % len(regs),
+         '#define R3NJ_PGS_NWRITTEN %d' % len(written),
+         'static const unsigned char r3nj_pgs_written[R3NJ_PGS_NWRITTEN] = { %s };' % ', '.join(map(str, written)),
+         '',
+         '/* reference: the lifted code (gpr stored per op), minus interrupt checks */',
+         'static int r3nj_pgs_ref(spu_context* ctx)',
+         '{']
+    o += ['    u128 S_%d = ctx->gpr[%d];' % (r, r) for r in regs]
+    o += ['    goto loc_00001C90;']
+    o += fix_exits(body, 'return %d;')
+    o += ['}', '',
+          '/* native: the same ops on locals; the written registers stored on exit.',
+          ' * Float ops: R3NJ_PGS_<op>, whose operands are R3NJ_PGS_FIN (proven finite:',
+          ' * every definition reaching the use is a float op result -- finite under the',
+          ' * SPU thread\'s round-to-zero, see r3_native_pgs.c) or R3NJ_PGS_CHK. */',
+          '#define R3NJ_PGS_WB() do { %s } while (0)' % ' '.join('gpr[%d] = S_%d;' % (r, r) for r in written),
+          'static int r3nj_pgs_core(uint8_t* ls, u128* gpr)',
+          '{']
+    o += ['    u128 S_%d = gpr[%d];' % (r, r) for r in regs]
+    o += ['    goto loc_00001C90;']
+    fin = finite_facts(body)
+    nat, nchk, nfin = [], 0, 0
+    for i, l in enumerate(fix_exits(body, '{ R3NJ_PGS_WB(); return %d; }')):
+        m = ASSIGN.match(l)
+        if m and m.group(2) in FLOAT_OPS:
+            args = [a.strip() for a in m.group(3).split(',')]
+            w = []
+            for a in args:
+                if not re.fullmatch(r'S_\d+', a): raise SystemExit('float operand not a register: ' + l)
+                if int(a[2:]) in fin[i]: w.append('R3NJ_PGS_FIN(%s)' % a); nfin += 1
+                else: w.append('R3NJ_PGS_CHK(%s)' % a); nchk += 1
+            l = '        ctx->gpr[%s] = S_%s = R3NJ_PGS_%s(%s);' % (m.group(1), m.group(1),
+                                                                   m.group(2)[4:].upper(), ', '.join(w))
+        l = re.sub(r'ctx->gpr\[(\d+)\] = (S_\1 = )', r'\2', l)
+        l = l.replace('spu_ls_read128(ctx, ', 'r3nj_pgs_ld(ls, ').replace('spu_ls_write128(ctx, ', 'r3nj_pgs_st(ls, ')
+        if 'ctx' in l: raise SystemExit('ctx left in native line: ' + l)
+        nat.append(l)
+    o += nat
+    o += ['}', '#undef R3NJ_PGS_WB', '']
+    open(out, 'w', newline='\n').write('\n'.join(o))
+    print('%s: %d lines, %d registers read, %d written; float operands %d proven finite, %d checked'
+          % (out, len(o), len(regs), len(written), nfin, nchk))
+
+if __name__ == '__main__':
+    main(sys.argv[1], sys.argv[2])

@@ -22,6 +22,12 @@
  *                      (r3_native_j411.c). Fuzz-verified offline
  *                      (scratch\nj411\test_mtseed), OFF by default:
  *                      R3_NATIVE_JOBS_MTSEED=1 (or mask bit 5).
+ *   R3NJ_K_PGS_ROWS    igpic_00DB2D80 (job 408's physics plugin) func 0x20,
+ *                      LS 0x1BE0..0x1DC8: the constraint-solver row loop
+ *                      (r3_native_pgs.c, a region kernel: r3nj_region, hooked
+ *                      at loc_00001C90). Fuzz-verified offline
+ *                      (scratch\nj408\test_pgs), OFF by default:
+ *                      R3_NATIVE_JOBS_PGS=1 (or mask bit 6).
  *
  * Switches (read once):
  *   R3_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
@@ -30,7 +36,8 @@
  *   R3_NATIVE_JOBS_CHECK=N   runtime self-check: the first 8 calls of each
  *                            kernel and then every Nth (default 4096; 0 = off)
  *                            run lifted on the real state and native on a copy;
- *                            LS + r0/r1/r80..r127 are compared. A mismatch is
+ *                            LS + r0/r1/r80..r127 are compared
+ *                            (all 128 registers and the exit for a region kernel). A mismatch is
  *                            re-run (lifted and native again on copies of the
  *                            same input); only a repeatable one disables the
  *                            kernel for the rest of the run (logged once; else
@@ -41,6 +48,7 @@
  *   PORT_NATIVE_EDGE_ZLIB=0  still forces the zlib kernel off (old switch).
  *   R3_NATIVE_JOBS_GEOM=1    adds kernel 4 (job 422 xform) to the default mask.
  *   R3_NATIVE_JOBS_MTSEED=1  adds kernel 5 (job 411 MT seed) to the default mask.
+ *   R3_NATIVE_JOBS_PGS=1     adds kernel 6 (job 408 solver rows) to the default mask.
  *
  * A kernel only runs where its gate call is in the lifted code: the hooks are
  * tools/hooks/spu/<module>.json, applied by tools/r3_regen.py (the player's
@@ -64,6 +72,7 @@ enum {
     R3NJ_K_BINK_IDCT_ADD = 3,
     R3NJ_K_GEOM_XFORM4 = 4,
     R3NJ_K_MT_SEED = 5,
+    R3NJ_K_PGS_ROWS = 6,
     R3NJ_K_COUNT
 };
 
@@ -82,10 +91,18 @@ int r3nj_bink_built(void);   /* 0: built without AVX2, the Bink kernels always d
 int r3nj_geom_xform4(uint8_t* ls, u128* gpr);
 int r3nj_geom_built(void);   /* 0: built without AVX2 */
 int r3nj_mt_seed(uint8_t* ls, u128* gpr);
-
+/* region kernel (a loop inside a lifted function): 1 / 2 = which exit the
+ * loop left by; r3nj_pgs_lifted is the lifted loop itself (reference) */
+int r3nj_pgs_rows(uint8_t* ls, u128* gpr);
+int r3nj_pgs_lifted(spu_context* ctx);
 /* Gate called from the hook line at the top of each lifted target function
  * (tools/hooks/spu/<module>.json). 1 = handled (the hook does SPU_RET). */
 int r3nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*));
+/* Gate for a region kernel, called from a hook at the loop's entry label:
+ * 0 = not taken (the lifted loop runs), else the exit the loop left by (the
+ * hook reloads the registers the loop writes and jumps to that exit). The
+ * self-check runs `lifted` (the extracted lifted loop) on the live context. */
+int r3nj_region(spu_context* ctx, int k, int (*lifted)(spu_context*));
 
 /* Is kernel k on right now (switch + mask + hook compiled in, not disabled by
  * a self-check)? If not, a short reason ("hook missing", "R3_NATIVE_JOBS=0",

@@ -333,8 +333,22 @@ if(SPU_SOURCES)
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_jobs.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_bink.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_geom.c"
-                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_j411.c")
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_j411.c"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_pgs.c")
     set(_r3nj_hooks 0)
+    # Kernel 6: job 408's physics plugin (igpic_00DB2D80) func 0x20 constraint-solver row loop, a region
+    # kernel (r3_native_pgs.c + r3_native_pgs.inc from tools/gen_r3_pgs_kernel.py; off unless
+    # R3_NATIVE_JOBS_PGS=1 / mask bit 6), hook from tools/hooks/spu/igpic_00DB2D80.json.
+    if(EXISTS "${SPU_DIR}/igpic_00DB2D80/spu_recomp.c")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SPU_DIR}/igpic_00DB2D80/spu_recomp.c")
+        file(STRINGS "${SPU_DIR}/igpic_00DB2D80/spu_recomp.c" _pgs_hook REGEX "r3nj_region\\(ctx, 6 /\\* R3NJ_K_PGS_ROWS")
+        if(_pgs_hook)
+            math(EXPR _r3nj_hooks "${_r3nj_hooks} | 64")
+        else()
+            message(WARNING "igpic_00DB2D80/spu_recomp.c has no job 408 solver hook (regen dropped it?): "
+                            "R3_NATIVE_JOBS_PGS has no effect. Run tools/r3_regen.py (tools/hooks/spu/igpic_00DB2D80.json)")
+        endif()
+    endif()
     # Kernel 5: job 411 (igjob_00DD0B00) 0xD2B0 MT19937 init_genrand (r3_native_j411.c; off unless
     # R3_NATIVE_JOBS_MTSEED=1 / mask bit 5), hook from tools/hooks/spu/igjob_00DD0B00.json.
     if(EXISTS "${SPU_DIR}/igjob_00DD0B00/spu_recomp.c")
