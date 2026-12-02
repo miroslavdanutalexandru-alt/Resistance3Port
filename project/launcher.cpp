@@ -553,6 +553,22 @@ static void register_test_options()
                "Shorter stalls: a background task whose wake-up was missed waits at most 2 ms instead of 1 second. "
                "Off: the old 1-second wait.",
                "PS3RECOMP_SPU_SIGNAL_POLL_MS", { {"On  (fix)", ""}, {"Off  (old)", "1000"} }, 0);
+    // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
+    add_option(SEC_PC, "t_scalemin", "Lines on the ground fix",
+               "Black lines on the ground and noise lines at the bottom / right edge above 1x render resolution. "
+               "On: the game's small helper images (240 pixels or less) stay at the PS3 size, as RPCS3 advises. "
+               "Off: the old threshold (16 pixels; the lines can come back).",
+               "RSX_SCALE_MIN_DIM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_scalematch", "Lines fix: matching pixel positions",
+               "Goes with the lines fix: shader pixel positions and light / flare visibility counts use the same "
+               "\"is this image scaled\" rule as the images themselves. Off: the old rule (height only).",
+               "RSX_SCALE_MATCH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKRenderTargets.cpp (RPCS3 #17416 / #16548)
+    add_option(SEC_PC, "t_surftrim", "Video memory growth fix",
+               "Video memory kept growing at high render resolutions. On: old render targets that nothing used for "
+               "60 frames and that newer ones have fully drawn over are released once render targets use more than "
+               "a quarter of video memory. Off: they are all kept, as before.",
+               "RSX_SURFACE_TRIM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
@@ -582,6 +598,10 @@ static void register_test_options()
                "Prints how often each native PC job ran and how its self-checks went to logs\\run.log. "
                "Off: nothing is logged.",
                "R3_NATIVE_JOBS_STATS", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_vramlog", "Video memory log",
+               "Writes an [rsx] VRAM line to logs\\run.log every 5 seconds: video memory in use and what holds it, "
+               "to see whether it still grows. Off: nothing is logged.",
+               "RSX_VRAM_LOG", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
 }
 // Controls page
 static void register_input_options()
