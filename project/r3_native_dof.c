@@ -643,6 +643,16 @@ static volatile long long s_grec_us;
  * parameters about every 7 frames, so with 30 the check never came during ADS fire (round-6 log: 256 deferrals,
  * every aim frame on the ~7 ms CPU readback path at 33-41 fps). STALE default 15 (was 60) for the same reason. */
 static int s_gcheck_maxfail = 3, s_gcheck_retry = 300, s_gcheck_fail, s_gcheck_stale = 15, s_gcheck_ramp_hold = 4;
+/* R3_DOF_GPU_SELFCHECK (default 1; 0 = the CPU-path comparison above): the old comparison needed CPU fast-path
+ * frames, and each of those touches the light buffer, so the RSX reads it back (GPU submit + wait) while the
+ * main thread waits on the SPU job list: the ADS frame-rate drop (GitHub #15928 / #15051). That CPU read is also
+ * not taken at the composite's point in the RSX stream (2026-11-26 mvq1 log: check 26.19 dB, black-hold frames
+ * in the same seconds), so the check could fail on a correct GPU image and keep every aim frame on the readback
+ * path for 300 frames or the whole session. With the self-check every armed frame goes to the GPU at once and
+ * no CPU result is written; the RSX also copies the rows it read to the host and, a few frames later (no wait),
+ * runs the CPU approximation on exactly those bytes and compares (r3_dof_gpu_cpu_ref). A mismatch turns the GPU
+ * path off for the session (CPU fast path). */
+static int s_gself = 1;
 static long s_gstale_run;
 static volatile long s_gcheck_after = -0x40000000L, s_gcheck_deferred;
 static long s_gramp_frame = -0x40000000L;
@@ -672,7 +682,22 @@ void r3_dof_gpu_set_ready(int ready)
 /* RSX side: 1 = the CPU result is no longer written (a failed serve has no guest fallback) */
 int r3_dof_gpu_trusted(void)
 {
-    return s_gtrusted != 0;
+    return s_gtrusted != 0 || s_gself;
+}
+
+/* RSX side (R3_DOF_GPU_SELFCHECK): the CPU approximation on the inputs the GPU read (C, Z: w x h guest-order
+ * words; par: the 12 r3dof_fast_params floats) -> out (w x h, bytes A R G B). 0 = not possible. */
+int r3_dof_gpu_cpu_ref(uint32_t w, uint32_t h, const uint8_t* C, const uint8_t* Z, const float* par, uint8_t* out)
+{
+    if (!w || !h || (w & 1u) || (h & 1u) || w > R3DOF_FAST_W || h > R3DOF_FAST_H) return 0;
+    float* scr = (float*)malloc(sizeof(float) * R3DOF_FAST_SCRATCH);
+    if (!scr) return 0;
+    r3dof_fast_params p;
+    memcpy(&p, par, sizeof p);
+    const r3dof_fast_geom g = { w, h, 0, 0 };
+    r3dof_fast_run(&g, C, Z, out, &p, scr);
+    free(scr);
+    return 1;
 }
 
 /* RSX side (VKR3DofGpu.cpp): the current request, 0 = none, 1 = active, 2 = served and withdrawn */
@@ -685,7 +710,7 @@ int r3_dof_gpu_request(uint32_t* serial, uint32_t* geom, float* par, const uint8
         *serial = s_greq_serial;
         memcpy(geom, s_greq_geom, sizeof s_greq_geom);
         memcpy(par, s_greq_par, sizeof s_greq_par);
-        *ref = s_greq_geom[3] ? s_gref : NULL;
+        *ref = s_greq_geom[3] == 1 ? s_gref : NULL;
     }
     ReleaseSRWLockShared(&s_gpulock);
     return ok;
@@ -704,7 +729,12 @@ void r3_dof_gpu_result(uint32_t serial, int status, double a, double b)
         snprintf(why, sizeof why, "the RSX could not serve serial 0x%X (%s)", serial, k[-status < 5 ? -status : 0]);
         gpu_off(why);
     } else if (status == 2) {
-        if (!(a >= s_gpu_minpsnr)) {
+        if (s_gself && !(a >= s_gpu_minpsnr)) {
+            char why[200];
+            snprintf(why, sizeof why, "self-check frame serial 0x%X: GPU output differs from the CPU approximation of the same input (PSNR %.2f dB < %.0f, CoC bytes %.1f%% equal)",
+                     serial, a, s_gpu_minpsnr, b);
+            gpu_off(why);
+        } else if (!(a >= s_gpu_minpsnr)) {
             char why[160];
             snprintf(why, sizeof why, "check frame serial 0x%X: GPU output differs from the CPU path (PSNR %.2f dB < %.0f, CoC bytes %.1f%% equal)",
                      serial, a, s_gpu_minpsnr, b);
@@ -716,7 +746,8 @@ void r3_dof_gpu_result(uint32_t serial, int status, double a, double b)
                 fflush(stderr);
             }
         } else {
-            fprintf(stderr, "[dof-gpu] check frame serial 0x%X passed: PSNR %.2f dB vs the CPU path, CoC bytes %.1f%% equal -> CPU work skipped from now on%c", serial, a, b, 10);
+            fprintf(stderr, "[dof-gpu] %s frame serial 0x%X passed: PSNR %.2f dB vs the CPU %s, CoC bytes %.1f%% equal -> CPU work skipped from now on%c",
+                    s_gself ? "self-check" : "check", serial, a, s_gself ? "approximation of the same input" : "path", b, 10);
             fflush(stderr);
             s_gtrusted = 1;
         }
@@ -754,14 +785,17 @@ static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_
         if (after)
             snprintf(why, sizeof why, "the RSX did not serve request 0x%X after %ld served frames (that frame showed the light buffer without the blur)", s_gprev, s_gframes);
         else
-            snprintf(why, sizeof why, "the RSX did not serve %d requests while the CPU result was still written (last serial 0x%X)", s_gmiss, s_gprev);
+            snprintf(why, sizeof why, "the RSX did not serve %d requests %s (last serial 0x%X)", s_gmiss,
+                     s_gself ? "before its self-check passed" : "while the CPU result was still written", s_gprev);
         gpu_off(why);
         return 0;
     }
     static int s_logged;
     if (!s_logged++) {
-        fprintf(stderr, "[dof-gpu] R3_DOF_GPU=1: first aim-blur frame handed to the GPU (serial 0x%X, %ux%u, depth col %u); the CPU result is still written until the one-time comparison passed%c",
-                serial, g->w, g->h, g->zx, 10);
+        fprintf(stderr, "[dof-gpu] R3_DOF_GPU=1: first aim-blur frame handed to the GPU (serial 0x%X, %ux%u, depth col %u); %s%c",
+                serial, g->w, g->h, g->zx,
+                s_gself ? "no CPU result or light buffer readback (R3_DOF_GPU_SELFCHECK=1: the RSX checks its image against the CPU approximation of the same input)"
+                        : "the CPU result is still written until the one-time comparison passed", 10);
         fflush(stderr);
     }
     return 1;
@@ -2075,7 +2109,7 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
     /* not trusted yet and no check outstanding: the GPU only takes a frame that can be the comparison frame
      * (own kernel 618 block, settled parameters, not in the retry wait after a failed check); the rest
      * stays on the CPU fast path */
-    if (gpu && !s_gtrusted && !s_gcheck_serial && (!check_ok || (long)(g_port_frame_no - s_gcheck_after) < 0)) {
+    if (gpu && !s_gtrusted && !s_gself && !s_gcheck_serial && (!check_ok || (long)(g_port_frame_no - s_gcheck_after) < 0)) {
         gpu = 0;
         if (s_gwithdrawn == 0) {
             AcquireSRWLockExclusive(&s_gpulock);
@@ -2092,8 +2126,12 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
         }
     }
     const int check = gpu && !s_gtrusted && !s_gcheck_serial;
-    int enc = !gpu || !s_gtrusted;
-    if (!enc && !gpu_post(r->serial, g, par, 0)) { gpu = 0; enc = 1; }
+    int enc = !gpu || (!s_gtrusted && !s_gself);
+    if (!enc) {
+        /* R3_DOF_GPU_SELFCHECK: no CPU result; the first frame (and the one after a missed check) asks for the self-check */
+        if (!gpu_post(r->serial, g, par, check ? 2 : 0)) { gpu = 0; enc = 1; }
+        else if (check) s_gcheck_serial = r->serial;
+    }
     ta = tb = tc = t0;
     if (enc) {
         const int gate_tmo = fast_rsx_gate(r->serial);
@@ -2661,6 +2699,11 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
                 s_gcheck_retry = env_int("R3_DOF_GPU_CHECK_RETRY", 300); if (s_gcheck_retry < 0) s_gcheck_retry = 0;
     s_gcheck_stale = env_int("R3_DOF_GPU_CHECK_STALE", 15); if (s_gcheck_stale < 0) s_gcheck_stale = 0;
                 s_gcheck_ramp_hold = env_int("R3_DOF_GPU_CHECK_RAMP_HOLD", 4); if (s_gcheck_ramp_hold < 0) s_gcheck_ramp_hold = 0;
+                s_gself = port_native_parse_bool(getenv("R3_DOF_GPU_SELFCHECK"), 1);
+                if (s_gself)
+                    fprintf(stderr, "[dof-gpu] R3_DOF_GPU=1: armed aim-blur frames are computed by the RSX (Vulkan compute from the light buffer surface, no readback) from the first armed frame; R3_DOF_GPU_SELFCHECK=1: the RSX compares its first image with the CPU approximation of the same input (min PSNR %.0f dB, off for the session if it differs), off after %d unserved requests%c",
+                            s_gpu_minpsnr, s_gpu_maxmiss, 10);
+                else
                 fprintf(stderr, "[dof-gpu] R3_DOF_GPU=1: armed aim-blur frames are computed by the RSX (Vulkan compute from the light buffer surface, no readback); CPU comparison on a settled own-block frame, min PSNR %.0f dB, retried every %d frames, off after %d failed checks or %d unserved requests%c",
                         s_gpu_minpsnr, s_gcheck_retry, s_gcheck_maxfail, s_gpu_maxmiss, 10);
             }

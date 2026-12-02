@@ -42928,10 +42928,10 @@ index 0000000..b72f402
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
 new file mode 100644
-index 0000000..9a29d36
+index 0000000..c7e2963
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,527 @@
 +// R3PORT R3_DOF_GPU (default on; host side and env in project\r3_native_dof.c): the "PC fast" aim-down-sights blur on the GPU.
 +//
 +// With R3_DOF_GPU_APPROX=1 the host skips SPU job 419 (the ADS depth of field) and computes a close approximation of its
@@ -42980,6 +42980,11 @@ index 0000000..9a29d36
 +extern "C" int r3_dof_gpu_trusted(void);
 +extern "C" int r3_dof_gpu_trusted_default(void) { return 0; }
 +#pragma comment(linker, "/alternatename:r3_dof_gpu_trusted=r3_dof_gpu_trusted_default")
++// R3_DOF_GPU_SELFCHECK (geom[3] == 2): the CPU approximation (r3dof_fast_run) on the input words the GPU read (C, Z: w x h
++// guest-order words; par: the 12 floats) -> out (w x h, bytes A R G B); 0 = not available (no comparison)
++extern "C" int r3_dof_gpu_cpu_ref(uint32_t w, uint32_t h, const uint8_t* C, const uint8_t* Z, const float* par, uint8_t* out);
++extern "C" int r3_dof_gpu_cpu_ref_default(uint32_t, uint32_t, const uint8_t*, const uint8_t*, const float*, uint8_t*) { return 0; }
++#pragma comment(linker, "/alternatename:r3_dof_gpu_cpu_ref=r3_dof_gpu_cpu_ref_default")
 +// R3_DOF_GUEST_GUARD: restores job 419's output lines in guest memory that were overwritten after its writer finished
 +// (sudo view, size = the 352 x 8192 region, comp = the light buffer's draw tag: one composite); 1 = guest memory holds that output, decode it
 +extern "C" int r3_dof_guest_guard(uint8_t* sudo, uint32_t size, uint64_t comp);
@@ -43026,7 +43031,7 @@ index 0000000..9a29d36
 +
 +	struct dofgpu_state
 +	{
-+		std::unique_ptr<vk::buffer> src, out, scr, par, rb;
++		std::unique_ptr<vk::buffer> src, out, scr, par, rb, rbsrc;
 +		std::unique_ptr<vk::viewable_image> img;
 +		VkQueryPool qp = VK_NULL_HANDLE;
 +		VkDevice dev = VK_NULL_HANDLE;
@@ -43044,6 +43049,9 @@ index 0000000..9a29d36
 +		u32 check_serial = 0, check_w = 0, check_h = 0, check_tw = 0, check_frames = 0;
 +		u64 check_eid = 0;
 +		std::vector<u8> check_ref;
++		bool check_self = false;   // R3_DOF_GPU_SELFCHECK: reference computed from the GPU's own input rows (rbsrc)
++		u64 check_src_words = 0;
++		u32 check_pw[R3DOF_GPU_PAR_WORDS] = {};
 +
 +		u64 frames = 0;
 +		double rec_ms = 0, gpu_ms = 0;
@@ -43090,6 +43098,45 @@ index 0000000..9a29d36
 +		if (!g_dg.check_pending || ++g_dg.check_frames < 3 || vk::last_completed_event_id() < g_dg.check_eid) return;
 +		g_dg.check_pending = false;
 +		const u32 w = g_dg.check_w, h = g_dg.check_h, tw = g_dg.check_tw;
++		if (g_dg.check_self)
++		{
++			// the bytes the shader read: the same point mapping and FP16-flush byte swap as guest_word() in the GLSL
++			const u32* s = static_cast<const u32*>(g_dg.rbsrc->map(0, g_dg.check_src_words * 4));
++			const u32* pw = g_dg.check_pw;
++			const u64 nsrc = g_dg.check_src_words;
++			const auto gword = [&](u32 i, u32 y) -> u32
++			{
++				u32 gi, gw, sw;
++				u64 base;
++				if (pw[8] != 0xFFFFFFFFu && i >= pw[8] && i - pw[8] < pw[9]) { gi = i - pw[8]; gw = pw[9]; sw = pw[10]; base = pw[12] + u64{y} * pw[11]; }
++				else if (i < pw[6]) { gi = i; gw = pw[6]; sw = pw[7]; base = u64{y} * pw[5]; }
++				else return 0;
++				const u64 idx = base + ((2u * gi + 1u) * sw) / (2u * gw);
++				const u32 raw = idx < nsrc ? s[idx] : 0u;
++				return ((raw & 0x00ff00ffu) << 8) | ((raw >> 8) & 0x00ff00ffu);
++			};
++			std::vector<u32> C(u64{w} * h), Z(u64{w} * h);
++			for (u32 y = 0; y < h; y++)
++			{
++				for (u32 x = 0; x < w; x++)
++				{
++					C[u64{y} * w + x] = gword(x, y);
++					Z[u64{y} * w + x] = gword(pw[2] / 4u + x, y);
++				}
++			}
++			g_dg.rbsrc->unmap();
++			float par[12];
++			std::memcpy(par, pw + 14, sizeof par);
++			g_dg.check_ref.assign(u64{w} * h * 4, 0);
++			if (!r3_dof_gpu_cpu_ref(w, h, reinterpret_cast<const u8*>(C.data()), reinterpret_cast<const u8*>(Z.data()), par, g_dg.check_ref.data()))
++			{
++				std::fprintf(stderr, "[dof-gpu] RSX: self-check frame serial 0x%X: no CPU approximation linked -> trusted without the comparison\n", g_dg.check_serial);
++				std::fflush(stderr);
++				r3_dof_gpu_result(g_dg.check_serial, 3, 0, 0);
++				std::vector<u8>().swap(g_dg.check_ref);
++				return;
++			}
++		}
 +		const u8* got = static_cast<const u8*>(g_dg.rb->map(0, u64{tw} * h * 4));
 +		const u8* ref = g_dg.check_ref.data();
 +		double se = 0;
@@ -43111,8 +43158,8 @@ index 0000000..9a29d36
 +		const double mse = se / (npx * 3);
 +		const double psnr = mse > 0 ? 10.0 * std::log10(255.0 * 255.0 / mse) : 99.0;
 +		const double am = 100.0 * amatch / npx;
-+		std::fprintf(stderr, "[dof-gpu] RSX: check frame serial 0x%X (%ux%u): GPU vs CPU path PSNR %.2f dB, CoC bytes %.2f%% equal, %.2f%% pixels identical\n",
-+			g_dg.check_serial, w, h, psnr, am, 100.0 * exact / npx);
++		std::fprintf(stderr, "[dof-gpu] RSX: %s frame serial 0x%X (%ux%u): GPU vs CPU %s PSNR %.2f dB, CoC bytes %.2f%% equal, %.2f%% pixels identical\n",
++			g_dg.check_self ? "self-check" : "check", g_dg.check_serial, w, h, g_dg.check_self ? "approximation of the same input" : "path", psnr, am, 100.0 * exact / npx);
 +		std::fflush(stderr);
 +		r3_dof_gpu_result(g_dg.check_serial, 2, psnr, am);
 +		std::vector<u8>().swap(g_dg.check_ref);
@@ -43348,16 +43395,34 @@ index 0000000..9a29d36
 +		vkCmdCopyBufferToImage(cmd, g_dg.out->value, g_dg.img->value, g_dg.img->current_layout, 1, &oc);
 +		g_dg.img->change_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 +
-+		const bool check = geom[3] && ref && !g_dg.check_pending && w <= tex_w && h <= tex_h;
-+		if (check)
++		const bool check = geom[3] == 1 && ref && !g_dg.check_pending && w <= tex_w && h <= tex_h;
++		const bool self = geom[3] == 2 && !g_dg.check_pending && w <= tex_w && h <= tex_h;
++		if (check || self)
 +		{
 +			dg_ensure_buffer(g_dg.rb, u64{tex_w} * tex_h * 4, mem.host_visible_coherent,
 +				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 +			VkBufferCopy bc{ 0, 0, u64{tex_w} * tex_h * 4 };
 +			vkCmdCopyBuffer(cmd, g_dg.out->value, g_dg.rb->value, 1, &bc);
++			if (self)
++			{
++				// the input rows as the shader read them (written by the copies above, read by the passes)
++				dg_ensure_buffer(g_dg.rbsrc, (a_words + b_words) * 4, mem.host_visible_coherent,
++					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
++				vk::insert_global_memory_barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++					VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
++				VkBufferCopy sc{ 0, 0, (a_words + b_words) * 4 };
++				vkCmdCopyBuffer(cmd, g_dg.src->value, g_dg.rbsrc->value, 1, &sc);
++				g_dg.check_src_words = a_words + b_words;
++				std::memcpy(g_dg.check_pw, pw, sizeof pw);
++				std::vector<u8>().swap(g_dg.check_ref);
++			}
++			else
++			{
++				g_dg.check_ref.assign(ref, ref + u64{w} * h * 4);
++			}
 +			vk::insert_global_memory_barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
 +				VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
-+			g_dg.check_ref.assign(ref, ref + u64{w} * h * 4);
++			g_dg.check_self = self;
 +			g_dg.check_pending = true;
 +			g_dg.check_serial = serial; g_dg.check_w = w; g_dg.check_h = h; g_dg.check_tw = tex_w;
 +			g_dg.check_frames = 0;
