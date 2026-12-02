@@ -18,6 +18,10 @@
  *                      (scratch\spu_native\test_geom) but NOT yet on captured game
  *                      inputs, so OFF by default: R3_NATIVE_JOBS_GEOM=1 (or mask
  *                      bit 4) turns it on.
+ *   R3NJ_K_MT_SEED     igjob_00DD0B00 (job 411) 0xD2B0: MT19937 init_genrand
+ *                      (r3_native_j411.c). Fuzz-verified offline
+ *                      (scratch\nj411\test_mtseed), OFF by default:
+ *                      R3_NATIVE_JOBS_MTSEED=1 (or mask bit 5).
  *
  * Switches (read once):
  *   R3_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
@@ -36,6 +40,7 @@
  *   R3_NATIVE_JOBS_STATS=1   periodic per-kernel counters on stderr.
  *   PORT_NATIVE_EDGE_ZLIB=0  still forces the zlib kernel off (old switch).
  *   R3_NATIVE_JOBS_GEOM=1    adds kernel 4 (job 422 xform) to the default mask.
+ *   R3_NATIVE_JOBS_MTSEED=1  adds kernel 5 (job 411 MT seed) to the default mask.
  *
  * A kernel only runs where its gate call is in the lifted code: the hooks are
  * tools/hooks/spu/<module>.json, applied by tools/r3_regen.py (the player's
@@ -58,6 +63,7 @@ enum {
     R3NJ_K_BINK_IDCT_PUT2X = 2,
     R3NJ_K_BINK_IDCT_ADD = 3,
     R3NJ_K_GEOM_XFORM4 = 4,
+    R3NJ_K_MT_SEED = 5,
     R3NJ_K_COUNT
 };
 
@@ -75,6 +81,7 @@ int r3nj_bink_idct_add(uint8_t* ls, u128* gpr);
 int r3nj_bink_built(void);   /* 0: built without AVX2, the Bink kernels always decline (kept off) */
 int r3nj_geom_xform4(uint8_t* ls, u128* gpr);
 int r3nj_geom_built(void);   /* 0: built without AVX2 */
+int r3nj_mt_seed(uint8_t* ls, u128* gpr);
 
 /* Gate called from the hook line at the top of each lifted target function
  * (tools/hooks/spu/<module>.json). 1 = handled (the hook does SPU_RET). */

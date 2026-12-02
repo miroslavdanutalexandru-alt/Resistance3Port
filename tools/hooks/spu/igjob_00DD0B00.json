@@ -1,0 +1,16 @@
+{
+  "pre": {},
+  "post": {
+    "igjob_00DD0B00_spu_func_0000D2B0": [
+      {
+        "at": 1,
+        "ctx": "void igjob_00DD0B00_spu_func_0000D2B0(spu_context* ctx) {",
+        "rm": [],
+        "add": [
+          "        { extern int r3nj_gate(spu_context*, int, void (*)(spu_context*)); if (r3nj_gate(ctx, 5 /* R3NJ_K_MT_SEED */, igjob_00DD0B00_spu_func_0000D2B0)) SPU_RET(ctx); }"
+        ]
+      }
+    ]
+  },
+  "preamble": []
+}
