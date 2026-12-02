@@ -240,6 +240,27 @@ namespace
 				std::printf("[r2rsx] RSX_VRAM_LIMIT_MB=%d: video memory capped at %d MB (test)\n", mb, mb);
 			}
 		}
+		// R3PORT RSX_SCALE_MIN_DIM (RPCS3 #15991 / wiki: black lines on the ground, noise rows at the bottom / right edge
+		// above 100%): R3 renders small helper images (ground / decal composites, lookup tiles, <= 240 px) that the game
+		// then samples as plain textures. Scaled, every copy between them and their PS3-sized memory drops / smears the
+		// last row and column (odd sizes x 1.5, MSAA resolves, write-back), and those rows show up as lines. RPCS3's
+		// workaround is "Resolution Scale Threshold" 240x240: targets up to 240 px stay at the PS3 size (no visible loss,
+		// they are tiny). Unset / auto = 240 when the scale is above 100%; N = that threshold; 0 = the yml value (old).
+		{
+			const char* e = env("RSX_SCALE_MIN_DIM");
+			const u32 yml = g_cfg.video.min_scalable_dimension.get();
+			u32 want = 0;
+			if (!e || !_stricmp(e, "auto") || !std::strcmp(e, "1"))
+				want = g_cfg.video.resolution_scale_percent.get() > 100 ? 240u : 0u;
+			else if (const int n = std::atoi(e); n >= 2 && n <= 1024)
+				want = static_cast<u32>(n);
+			if (want && want != yml)
+			{
+				g_cfg.video.min_scalable_dimension.set(want);
+				if (want > yml) rsx::g_r3_legacy_min_scalable_dim = static_cast<u16>(yml);
+				std::printf("[r2rsx] RSX_SCALE_MIN_DIM: targets up to %u px stay at the PS3 size (yml %u)\n", want, yml);
+			}
+		}
 		std::printf("[r2rsx] video: scale %u%%, output scaling %d, sharpen %u, aniso %u, vsync %d, exclusive fs %d\n",
 			g_cfg.video.resolution_scale_percent.get(), static_cast<int>(g_cfg.video.output_scaling.get()),
 			g_cfg.video.rcas_sharpening_intensity.get(), g_cfg.video.anisotropic_level_override.get(),
