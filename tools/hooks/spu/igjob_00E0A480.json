@@ -34,7 +34,7 @@
     "igjob_00E0A480_spu_func_00007068": [
       {
         "at": 133,
-        "ctx": "        if (SPU_H0(S_89) == 0) { SPU_HOP(ctx, 0x6F00, igjob_00E0A480_spu_func_00006F00); }",
+        "ctx": "        if (S_89._u16[0] == 0) { SPU_HOP(ctx, 0x6F00, igjob_00E0A480_spu_func_00006F00); }",
         "rm": [],
         "add": [
           "        { extern int r3nj_blk_gate(spu_context*, int); if (r3nj_blk_gate(ctx, 8 /* R3NJ_K_BINK_MC_ADD */)) { if (SPU_W0(ctx->gpr[68]) == 0) { SPU_HOP(ctx, 0x702C, igjob_00E0A480_spu_func_0000702C); } SPU_HOP(ctx, 0x7DA8, igjob_00E0A480_spu_func_00007DA8); } }"
@@ -42,7 +42,7 @@
       },
       {
         "at": 972,
-        "ctx": "        spu_ls_write128(ctx, SPU_W0(S_127) + 0x510, S_98);",
+        "ctx": "        spu_ls_write128(ctx, S_127._u32[0] + 0x510, S_98);",
         "rm": [],
         "add": [
           "        { extern void r3nj_blk_end(spu_context*, int); r3nj_blk_end(ctx, 8); }"
@@ -60,7 +60,7 @@
       },
       {
         "at": 908,
-        "ctx": "        ctx->gpr[127] = S_127 = spu_ls_read128(ctx, SPU_W0(S_1) + -0x2F0);",
+        "ctx": "        ctx->gpr[127] = S_127 = spu_ls_read128(ctx, S_1._u32[0] + -0x2F0);",
         "rm": [],
         "add": [
           "        { extern void r3nj_blk_end(spu_context*, int); r3nj_blk_end(ctx, 9); }"
@@ -69,4 +69,4 @@
     ]
   },
   "preamble": []
-}
+}
