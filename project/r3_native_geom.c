@@ -176,8 +176,166 @@ int r3nj_geom_xform4(uint8_t* ls, u128* gpr)
     }
     return 1;
 }
+
+/* ======================================================================
+ * R3NJ_K_GEOM_CULL  igjob_00E29200 0x03C0 -- triangle cull + index compaction
+ * (R2 dd413 0x42E0, r2nj_dd413_cull; here the constant tables are at
+ * 0x3940..0x39AF and the compaction controls at 0x1940/0x1950 + 32 m).
+ * In:  $r3 dst (u16 indices, 6 bytes per kept triangle), $r4 u16 index list,
+ *      $r5 vertex base (16-byte quads from 0x120: word 0 clip code, 1..3
+ *      x/y/z), $r6 index count, $r7 word k < 0: flip winding of triangles
+ *      2k, 2k+1. Out: $r3 word k = min(kept bytes, 2 * $r6.k) / 2. The only
+ *      caller (brsl at 0xF24) reads r1, r3 and r80+ afterwards (liveness at
+ *      0xF28), so $r3 is the one output register besides LS.
+ * Prologue: zero the index list tail (from $r4 + 2 $r6 to the 4th quad).
+ * Per group of 8 triangles: kept = clip(A) & clip(B) & clip(C) == 0 &&
+ *      sign(A . (B x C)) == flip; the 8 kept bits pick a 32-byte shufb table
+ *      that, rotated by dst & 15, packs the kept triangles' index triples.
+ * Mirrors the lifted software pipeline's load/store order (group g+1's loads
+ * before group g's stores), so aliasing behaves the same. Declines on counts
+ * that make the lifted loop spin (<= 0), on table bytes that differ from the
+ * module image, and on a tail clear that would land on those tables. */
+#define G_CULL_TAB 0x3940u
+#define G_CULL_CMP 0x1940u
+static const uint8_t g_cull_tab[0x70] = {
+    0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F,
+    0x04,0x05,0x06,0x07,0x14,0x15,0x16,0x17,0x00,0x01,0x02,0x03,0x10,0x11,0x12,0x13,
+    0x00,0x01,0x02,0x03,0x10,0x11,0x12,0x13,0x04,0x05,0x06,0x07,0x14,0x15,0x16,0x17,
+    0x08,0x09,0x0A,0x0B,0x18,0x19,0x1A,0x1B,0x0C,0x0D,0x0E,0x0F,0x1C,0x1D,0x1E,0x1F,
+    0x0C,0x0D,0x0E,0x0F,0x1C,0x1D,0x1E,0x1F,0x08,0x09,0x0A,0x0B,0x18,0x19,0x1A,0x1B,
+    0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,
+    0x08,0x09,0x18,0x19,0x0C,0x0D,0x1C,0x1D,0x00,0x01,0x10,0x11,0x04,0x05,0x14,0x15 };
+static inline __m128i g_ldr(const uint8_t* ls, uint32_t a) { return _mm_loadu_si128((const __m128i*)(ls + (a & G_QM))); }
+static inline void g_str(uint8_t* ls, uint32_t a, __m128i v) { _mm_storeu_si128((__m128i*)(ls + (a & G_QM)), v); }
+static inline __m128i g_shufb_raw(__m128i a, __m128i b, __m128i c)   /* shufb, raw LS byte order */
+{
+    const __m128i e0m = _mm_set1_epi8((char)0xE0);
+    const __m128i hi = _mm_cmplt_epi8(c, _mm_setzero_si128());
+    const __m128i top = _mm_and_si128(c, e0m);
+    const __m128i spec = _mm_or_si128(_mm_and_si128(_mm_cmpeq_epi8(top, e0m), _mm_set1_epi8((char)0x80)),
+                                      _mm_cmpeq_epi8(top, _mm_set1_epi8((char)0xC0)));
+    const __m128i ix = _mm_or_si128(_mm_and_si128(c, _mm_set1_epi8(15)), hi);
+    const __m128i r = _mm_blendv_epi8(_mm_shuffle_epi8(a, ix), _mm_shuffle_epi8(b, ix), _mm_slli_epi16(c, 3));
+    return _mm_or_si128(r, spec);
+}
+static inline __m128i g_selb(__m128i a, __m128i b, __m128i m) { return _mm_or_si128(_mm_andnot_si128(m, a), _mm_and_si128(b, m)); }
+static inline __m256 g_fm(__m256 a, __m256 b) { return g_xf_out(_mm256_mul_ps(a, b)); }
+static inline __m256 g_fms(__m256 a, __m256 b, __m256 c)
+{
+#if defined(__FMA__)
+    return g_xf_out(_mm256_fmsub_ps(a, b, c));
+#else
+    return g_xf_out(_mm256_sub_ps(_mm256_mul_ps(a, b), c));
+#endif
+}
+typedef struct { __m128i I[3], q3; __m128i V[24]; } g_cull_grp;
+static inline void g_cull_ld(const uint8_t* ls, uint32_t ib, uint32_t r5, __m128i q0, g_cull_grp* g)
+{
+    _Alignas(16) uint8_t b[64];
+    const uint32_t s = ib & 15u;
+    g->q3 = g_ldr(ls, ib + 0x30u);
+    _mm_store_si128((__m128i*)b, q0);
+    _mm_store_si128((__m128i*)(b + 16), g_ldr(ls, ib + 0x10u));
+    _mm_store_si128((__m128i*)(b + 32), g_ldr(ls, ib + 0x20u));
+    _mm_store_si128((__m128i*)(b + 48), g->q3);
+    for (int k = 0; k < 3; k++) g->I[k] = _mm_loadu_si128((const __m128i*)(b + s + 16 * k));
+    for (int j = 0; j < 12; j++) {
+        const uint8_t* p = b + s + 4 * j;
+        const uint32_t w = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        g->V[2 * j]     = g_ldr(ls, r5 + (w << 20 | w >> 12));
+        g->V[2 * j + 1] = g_ldr(ls, r5 + (w << 4 | w >> 28));
+    }
+}
+static inline void g_cull_soa(const g_cull_grp* g, int r, __m256i c[4])
+{
+    __m256i x[4];
+    for (int t = 0; t < 4; t++)
+        x[t] = _mm256_inserti128_si256(_mm256_castsi128_si256(g->V[3 * t + r]), g->V[3 * (t + 4) + r], 1);
+    const __m256i t0 = _mm256_unpacklo_epi32(x[0], x[1]), t1 = _mm256_unpackhi_epi32(x[0], x[1]);
+    const __m256i t2 = _mm256_unpacklo_epi32(x[2], x[3]), t3 = _mm256_unpackhi_epi32(x[2], x[3]);
+    const __m256i sw = _mm256_broadcastsi128_si256(g_wswap128());
+    c[0] = _mm256_shuffle_epi8(_mm256_unpacklo_epi64(t0, t2), sw);
+    c[1] = _mm256_shuffle_epi8(_mm256_unpackhi_epi64(t0, t2), sw);
+    c[2] = _mm256_shuffle_epi8(_mm256_unpacklo_epi64(t1, t3), sw);
+    c[3] = _mm256_shuffle_epi8(_mm256_unpackhi_epi64(t1, t3), sw);
+}
+int r3nj_geom_cull(uint8_t* ls, u128* gpr)
+{
+    const uint32_t r3 = gpr[3]._u32[0], r4 = gpr[4]._u32[0], r5 = gpr[5]._u32[0], r6 = gpr[6]._u32[0];
+    const int32_t n = (int32_t)((uint32_t)(uint16_t)(r6 + 23u) * 0xAAABu) >> 20;
+    if (n <= 0) return 0;
+    if (memcmp(ls + G_CULL_TAB, g_cull_tab, sizeof g_cull_tab)) return 0;
+    const uint32_t e = r4 + (r6 << 1);
+    for (uint32_t k = 0; k < 4; k++) {
+        const uint32_t q = (e + 16u * k) & G_QM;
+        if (q >= G_CULL_TAB && q < G_CULL_TAB + 0x70u) return 0;
+    }
+    const __m128i iota = _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    {   /* tail clear */
+        const __m128i keep = _mm_cmpgt_epi8(_mm_set1_epi8((char)(e & 15u)), iota);
+        const __m128i old = g_ldr(ls, e);
+        g_str(ls, e + 0x10u, _mm_setzero_si128());
+        g_str(ls, e + 0x20u, _mm_setzero_si128());
+        g_str(ls, e + 0x30u, _mm_setzero_si128());
+        g_str(ls, e, _mm_and_si128(old, keep));
+    }
+    const __m256i flip = _mm256_srai_epi32(_mm256_permutevar8x32_epi32(
+        _mm256_castsi128_si256(_mm_loadu_si128((const __m128i*)gpr[7]._u32)), _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)), 31);
+    const __m128i hswap = _mm_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
+    const __m128i m_lo = _mm_set1_epi16((short)0xFE00), m_hi = _mm_set1_epi16(0x00FE);
+    g_cull_grp gb[2];
+    g_cull_grp* cur = &gb[0];
+    g_cull_grp* nxt = &gb[1];
+    g_cull_ld(ls, r4, r5, g_ldr(ls, r4), cur);
+    uint32_t p = r3;
+    for (int32_t g = 0; g < n; g++) {
+        g_cull_ld(ls, r4 + 48u * (uint32_t)(g + 1), r5, cur->q3, nxt);
+        __m256i A[4], B[4], C[4];
+        g_cull_soa(cur, 0, A); g_cull_soa(cur, 1, B); g_cull_soa(cur, 2, C);
+        const __m256i out = _mm256_xor_si256(_mm256_cmpeq_epi32(_mm256_and_si256(_mm256_and_si256(A[0], B[0]), C[0]),
+                                                                _mm256_setzero_si256()), _mm256_set1_epi32(-1));
+        const __m256 a1 = g_xf_in(A[1]), a2 = g_xf_in(A[2]), a3 = g_xf_in(A[3]);
+        const __m256 b1 = g_xf_in(B[1]), b2 = g_xf_in(B[2]), b3 = g_xf_in(B[3]);
+        const __m256 c1 = g_xf_in(C[1]), c2 = g_xf_in(C[2]), c3 = g_xf_in(C[3]);
+        const __m256 e1 = g_fms(b1, c2, g_fm(b2, c1));
+        const __m256 e2 = g_fms(b3, c1, g_fm(b1, c3));
+        const __m256 e3 = g_fms(b2, c3, g_fm(b3, c2));
+        const __m256 d = g_fma(e1, a3, g_fma(e2, a2, g_fm(e3, a1)));
+        const __m256i drop = _mm256_or_si256(out, _mm256_xor_si256(_mm256_castps_si256(d), flip));
+        const uint32_t v = ~(uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(drop)) & 0xFFu;
+        /* bit-reverse: gbh puts triangle 0 in bit 7 */
+        const uint32_t m = (uint32_t)((((v * 0x0802ull & 0x22110ull) | (v * 0x8020ull & 0x88440ull)) * 0x10101ull) >> 16) & 0xFFu;
+        const __m128i ss = _mm_set1_epi8((char)(p & 15u));
+        const __m128i rot = _mm_and_si128(_mm_sub_epi8(iota, ss), _mm_set1_epi8(15));
+        const __m128i old = g_ldr(ls, p);
+        const __m128i c511 = _mm_shuffle_epi8(g_ldr(ls, G_CULL_CMP + 32u * m), rot);
+        const __m128i c513 = _mm_shuffle_epi8(g_ldr(ls, G_CULL_CMP + 0x10u + 32u * m), rot);
+        const __m128i n520 = _mm_shuffle_epi8(c511, hswap);
+        const __m128i n531 = g_selb(c511, n520, m_lo);
+        const __m128i n534 = g_selb(c511, n520, m_hi);
+        const __m128i n537 = _mm_cmplt_epi8(n531, _mm_setzero_si128());
+        const __m128i n524 = g_shufb_raw(cur->I[2], cur->I[2], c513);
+        const __m128i n542 = _mm_andnot_si128(n537, n524);
+        const __m128i n543 = g_shufb_raw(cur->I[1], cur->I[2], n534);
+        const __m128i n548 = _mm_blendv_epi8(g_shufb_raw(cur->I[0], cur->I[1], n531), n524, n537);
+        const __m128i msk = _mm_cmpgt_epi8(iota, _mm_sub_epi8(ss, _mm_set1_epi8(1)));   /* byte >= dst & 15 */
+        g_str(ls, p + 0x30u, _mm_andnot_si128(msk, n542));
+        g_str(ls, p + 0x20u, _mm_blendv_epi8(n543, n542, msk));
+        g_str(ls, p, _mm_blendv_epi8(old, n548, msk));
+        g_str(ls, p + 0x10u, _mm_blendv_epi8(n548, n543, msk));
+        p += 6u * (uint32_t)_mm_popcnt_u32(m);
+        g_cull_grp* t = cur; cur = nxt; nxt = t;
+    }
+    for (int k = 0; k < 4; k++) {
+        const uint32_t o = gpr[3]._u32[k], cv = k ? o : p, lim = o + (gpr[6]._u32[k] << 1);
+        const uint32_t mn = (int32_t)cv > (int32_t)lim ? lim : cv;
+        gpr[3]._u32[k] = (uint32_t)((int32_t)(mn - o) >> 1);
+    }
+    return 1;
+}
 int r3nj_geom_built(void) { return 1; }
 #else
 int r3nj_geom_xform4(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
+int r3nj_geom_cull(uint8_t* ls, u128* gpr) { (void)ls; (void)gpr; return 0; }
 int r3nj_geom_built(void) { return 0; }
 #endif

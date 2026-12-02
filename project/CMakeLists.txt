@@ -329,13 +329,16 @@ if(SPU_SOURCES)
     # (bit k = kernel k): a kernel without its hook reports "hook missing" and the [native] line shows it off.
     # Kernels 1-3: job 421 (igjob_00E0A480, Bink video) 8x8 IDCT put / 2x put / add (r3_native_bink.c, AVX2
     # builds only; without AVX2 they report "needs an AVX2 build"), hooks from tools/hooks/spu/igjob_00E0A480.json.
+    # Kernels 8/9: job 421 8x8 byte-add blocks (r3_native_bink_mc.c + generated r3_native_bink_slices.h,
+    # r3nj_blk_gate/r3nj_blk_end hooks; off unless R3_NATIVE_JOBS_BINK_MC=1 / mask bits 8-9).
     list(APPEND SPU_SOURCES "${PS3RECOMP_DIR}/runtime/spu/native_edge_zlib.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_jobs.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_bink.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_geom.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_j411.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_pgs.c"
-                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_lsclear.c")
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_lsclear.c"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_bink_mc.c")
     set(_r3nj_hooks 0)
     # Kernel 7: the job kernel's LS fill loop (igkernel 0x3F8B8/0x3F8C0, r3_native_lsclear.c; on unless
     # R3_NATIVE_JOBS_LSCLEAR=0), hook from tools/hooks/spu/igkernel.json.
@@ -385,6 +388,14 @@ if(SPU_SOURCES)
             message(WARNING "igjob_00E29200/spu_recomp.c has no job 422 geom hook (regen dropped it?): "
                             "R3_NATIVE_JOBS_GEOM has no effect. Run tools/r3_regen.py (tools/hooks/spu/igjob_00E29200.json)")
         endif()
+        # Kernel 10: job 422 0x3C0 triangle cull + index compaction (off unless R3_NATIVE_JOBS_CULL=1 / mask bit 10).
+        file(STRINGS "${SPU_DIR}/igjob_00E29200/spu_recomp.c" _cull_hook REGEX "r3nj_gate\\(ctx, 10 /\\* R3NJ_K_GEOM_CULL")
+        if(_cull_hook)
+            math(EXPR _r3nj_hooks "${_r3nj_hooks} | 1024")
+        else()
+            message(WARNING "igjob_00E29200/spu_recomp.c has no job 422 cull hook: R3_NATIVE_JOBS_CULL has no effect. "
+                            "Run tools/r3_regen.py (tools/hooks/spu/igjob_00E29200.json)")
+        endif()
     endif()
     if(EXISTS "${SPU_DIR}/spuelf0/spu_recomp.c")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SPU_DIR}/spuelf0/spu_recomp.c")
@@ -406,6 +417,22 @@ if(SPU_SOURCES)
             message(WARNING "igjob_00E0A480/spu_recomp.c has ${_bk_have} of 3 Bink IDCT hooks (regen dropped them?): "
                             "those kernels stay off. Run tools/r3_regen.py (tools/hooks/spu/igjob_00E0A480.json)")
         endif()
+        # Kernels 8/9 (block kernels, r3_native_bink_mc.c): a gate hook at the block start AND an end hook.
+        file(STRINGS "${SPU_DIR}/igjob_00E0A480/spu_recomp.c" _bkmc_hooks REGEX "r3nj_blk_(gate|end)\\(ctx, (8|9)[ )]")
+        foreach(_k 8 9)
+            set(_g 0)
+            set(_e 0)
+            foreach(_bk_line IN LISTS _bkmc_hooks)
+                if(_bk_line MATCHES "r3nj_blk_gate\\(ctx, ${_k} ")
+                    set(_g 1)
+                elseif(_bk_line MATCHES "r3nj_blk_end\\(ctx, ${_k}\\)")
+                    set(_e 1)
+                endif()
+            endforeach()
+            if(_g AND _e)
+                math(EXPR _r3nj_hooks "${_r3nj_hooks} | (1 << ${_k})")
+            endif()
+        endforeach()
     endif()
     math(EXPR _ezl_bit "${_r3nj_hooks} & 1")
     if(NOT _ezl_bit)

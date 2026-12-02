@@ -2436,6 +2436,141 @@ static inline int spu_spin_gate(void)
 }
 static inline void spu_spin_note(int hit) { t_spin_p += ((hit ? 1024 : 0) - t_spin_p) / 8; }
 
+/* PORT_SPU_LR_SPIN_US=<us> (opt-in; default 0 = off, max 1000): a SPURS lane
+ * thread (SPU thread group, spu_id >= 8) waiting on a lost-reservation event
+ * (rdch SPU_RdEventStat with 0x400 after a GETLLAR: the job queue pops and
+ * locks of the paired jobs 403/406) spins on the line for up to <us> before it
+ * parks on the CV. Without it the peer's PUTLLC wakes it through the OS, which
+ * is a 10-50 us thread wake-up per hand-off. Uses the backoff spin (pauses,
+ * then SwitchToThread after 20 us) and the PORT_SPU_SPIN_ADAPT gate, so a lane
+ * whose waits are long (idle) stops spinning by itself. Raw SPUs keep
+ * SPU_WAIT_SPIN_US. Latency only: the wait still ends only when the line
+ * changed. */
+static __declspec(align(64)) volatile long long g_lrspin_n, g_lrspin_ok;
+static int spu_lrspin_us(void)
+{
+    static int s = -1;
+    if (__builtin_expect(s < 0, 0)) {
+        const char* e = getenv("PORT_SPU_LR_SPIN_US");
+        int v = (e && *e) ? atoi(e) : 0;
+        v = v < 0 ? 0 : v > 1000 ? 1000 : v;
+        if (v) fprintf(stderr, "[spuwait] PORT_SPU_LR_SPIN_US=%d: SPURS lanes spin up to %d us on a "
+                               "lost-reservation wait before sleeping\n", v, v);
+        s = v;
+    }
+    return s;
+}
+
+/* PORT_SPU_WAIT_STATS=1 (opt-in): every 10 s one [spu-waitstat] line per SPU
+ * image with blocked channel waits (count, total ms, average, a duration
+ * histogram, and how many the PORT_SPU_LR_SPIN_US spin caught), and the four
+ * longest-total wait sites (image, pc, channel). Answers in one run where the
+ * paired jobs 403/406 spend their wall time and what the spin bought. Two
+ * rdtsc per blocked wait; nothing when off. */
+static int s_wstat = -1;
+static int spu_waitstat_on(void)
+{
+    if (__builtin_expect(s_wstat < 0, 0)) {
+        s_wstat = spu_sched_parse_bool(getenv("PORT_SPU_WAIT_STATS"), 0);
+        if (s_wstat) fprintf(stderr, "[spu-waitstat] PORT_SPU_WAIT_STATS=1: per-image SPU channel wait times every 10 s\n");
+    }
+    return s_wstat;
+}
+enum { SPU_WS_SITES = 64, SPU_WS_BUCKETS = 5 };
+typedef struct {
+    volatile long long key;                 /* (image+2)<<40 | channel<<20 | pc; 0 = free */
+    volatile long long n, ticks, spin_hit, spin_miss;
+    volatile long long b[SPU_WS_BUCKETS];   /* <10 us, <50 us, <200 us, <1 ms, >= 1 ms */
+} spu_ws_site;
+static spu_ws_site s_ws[SPU_WS_SITES];
+static volatile long long s_ws_overflow;
+static double spu_ws_tsc_per_us(void)
+{
+    static double v;
+    if (v <= 0.0) {
+        LARGE_INTEGER f, q0, q1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&q0);
+        const unsigned long long t0 = __builtin_ia32_rdtsc();
+        do { YieldProcessor(); QueryPerformanceCounter(&q1); } while ((q1.QuadPart - q0.QuadPart) * 2000 < f.QuadPart);
+        v = (double)(__builtin_ia32_rdtsc() - t0) * (double)f.QuadPart / ((double)(q1.QuadPart - q0.QuadPart) * 1e6);
+        if (v < 100.0) v = 100.0;
+    }
+    return v;
+}
+static void spu_waitstat_report(void)
+{
+    static volatile long long s_next;
+    const long long now = (long long)GetTickCount64();
+    const long long prev = s_next;
+    if (now < prev) return;
+    if (_InterlockedCompareExchange64((volatile long long*)&s_next, now + 10000, prev) != prev) return;
+    if (!prev) return;                     /* first call only arms the timer */
+    const double tpu = spu_ws_tsc_per_us();
+    struct { long img; long long n, t, hit, miss, b[SPU_WS_BUCKETS]; } im[16];
+    int nim = 0;
+    struct { long long key, n, t; } top[4] = {{0, 0, 0}};
+    for (int i = 0; i < SPU_WS_SITES; i++) {
+        const long long key = s_ws[i].key;
+        if (!key) break;
+        const long long n = _InterlockedExchange64(&s_ws[i].n, 0);
+        const long long t = _InterlockedExchange64(&s_ws[i].ticks, 0);
+        const long long hit = _InterlockedExchange64(&s_ws[i].spin_hit, 0);
+        const long long miss = _InterlockedExchange64(&s_ws[i].spin_miss, 0);
+        long long b[SPU_WS_BUCKETS];
+        for (int k = 0; k < SPU_WS_BUCKETS; k++) b[k] = _InterlockedExchange64(&s_ws[i].b[k], 0);
+        if (!n) continue;
+        const long img = (long)(key >> 40) - 2;
+        int j = 0;
+        while (j < nim && im[j].img != img) j++;
+        if (j == nim) {
+            if (nim == 16) continue;
+            memset(&im[nim], 0, sizeof im[nim]); im[nim].img = img; nim++;
+        }
+        im[j].n += n; im[j].t += t; im[j].hit += hit; im[j].miss += miss;
+        for (int k = 0; k < SPU_WS_BUCKETS; k++) im[j].b[k] += b[k];
+        for (int k = 0; k < 4; k++) if (t > top[k].t) {
+            for (int m = 3; m > k; m--) top[m] = top[m - 1];
+            top[k].key = key; top[k].n = n; top[k].t = t;
+            break;
+        }
+    }
+    for (int j = 0; j < nim; j++)
+        fprintf(stderr, "[spu-waitstat] 10s img %ld: waits=%lld blocked %.1f ms (avg %.0f us) "
+                        "<10us %lld <50us %lld <200us %lld <1ms %lld >=1ms %lld; lr-spin caught %lld missed %lld\n",
+                im[j].img, im[j].n, im[j].t / tpu / 1000.0, im[j].t / tpu / (double)im[j].n,
+                im[j].b[0], im[j].b[1], im[j].b[2], im[j].b[3], im[j].b[4], im[j].hit, im[j].miss);
+    if (top[0].n) {
+        fprintf(stderr, "[spu-waitstat] 10s top sites:");
+        for (int k = 0; k < 4 && top[k].n; k++)
+            fprintf(stderr, " img %ld pc 0x%05X ch %u %lld/%.1f ms;", (long)(top[k].key >> 40) - 2,
+                    (unsigned)(top[k].key & 0xFFFFF), (unsigned)((top[k].key >> 20) & 0xFFFFF),
+                    top[k].n, top[k].t / tpu / 1000.0);
+        fprintf(stderr, " lr-spin %lld/%lld caught, %lld sites dropped\n",
+                (long long)g_lrspin_ok, (long long)g_lrspin_n, (long long)s_ws_overflow);
+    }
+}
+static void spu_waitstat_note(const spu_context* ctx, uint32_t channel, unsigned long long t0, int spun)
+{
+    const long long d = (long long)(__builtin_ia32_rdtsc() - t0);
+    const long img = ctx->image_id < 0 ? -1 : (long)ctx->image_id;
+    const long long key = ((long long)(img + 2) << 40) | ((long long)(channel & 0xFFFFFu) << 20) |
+                          (long long)(ctx->pc & SPU_LS_MASK & 0xFFFFFu);
+    spu_ws_site* s = NULL;
+    for (int i = 0; i < SPU_WS_SITES; i++) {
+        long long cur = s_ws[i].key;
+        if (!cur) cur = _InterlockedCompareExchange64(&s_ws[i].key, key, 0);
+        if (!cur || cur == key) { s = &s_ws[i]; break; }
+    }
+    if (s) {
+        const double us = d / spu_ws_tsc_per_us();
+        _InterlockedIncrement64(&s->n);
+        _InterlockedExchangeAdd64(&s->ticks, d);
+        if (spun == 1) _InterlockedIncrement64(&s->spin_hit);
+        else if (spun == 2) _InterlockedIncrement64(&s->spin_miss);
+        _InterlockedIncrement64(&s->b[us < 10.0 ? 0 : us < 50.0 ? 1 : us < 200.0 ? 2 : us < 1000.0 ? 3 : 4]);
+    } else _InterlockedIncrement64(&s_ws_overflow);
+    spu_waitstat_report();
+}
+
 /* Block the calling SPU host thread until `channel` is readable. */
 static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
 {
@@ -2445,6 +2580,8 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
     const uint64_t pt_t0 = PT_NOW();
 #endif
     const uint64_t pw0 = g_spu_prof ? spu_host_ns() : 0;
+    int ws_spun = 0;                       /* PORT_SPU_WAIT_STATS: 1 = LR spin hit, 2 = LR spin missed */
+    const unsigned long long ws_t0 = spu_waitstat_on() ? __builtin_ia32_rdtsc() : 0;
 
     { static unsigned long bn = 0; unsigned long n = ++bn;
       if (n <= 50 || ((n % 512) == 0 && ps3_diag_enabled()))
@@ -2502,6 +2639,19 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
                 QueryPerformanceCounter(&q);
                 if (q.QuadPart - q0.QuadPart >= lim) break;
             }
+        }
+        /* PORT_SPU_LR_SPIN_US (opt-in, see spu_lrspin_us): SPURS lane threads
+         * (spu_id >= 8) never spin above, so every lost-reservation wait --
+         * job 403/406 queue pops and locks -- pays a full OS wake-up after the
+         * peer's PUTLLC. Spin on the line first, under the adaptive gate. */
+        if (spun_ok < 0 && ctx->spu_id >= 8u && !s_spin_all && spu_lrspin_us() &&
+            channel == SPU_RdEventStat && (ctx->event_mask & SPU_SCHED_LR_EVENT) && ctx->resv_valid &&
+            !spu_spin_gate()) {
+            spun_ok = spu_spinwait_backoff(ctx, channel, spu_lrspin_us(), s_spinwait_nospin ? 0 : s_low);
+            spu_spin_note(spun_ok);
+            if (spun_ok) _InterlockedIncrement64((volatile long long*)&g_lrspin_ok);
+            _InterlockedIncrement64((volatile long long*)&g_lrspin_n);
+            ws_spun = spun_ok ? 1 : 2;
         }
         _InterlockedIncrement64((volatile long long*)&g_sw_waits);
         if (spun_ok < 0) spun_ok = spu_ch_ready_ex(ctx, channel, 0);
@@ -2589,6 +2739,7 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
         }
     }
     yz_lockstep_block_end(ctx);            /* rejoin the rotation, reacquire the token */
+    if (ws_t0) spu_waitstat_note(ctx, channel, ws_t0, ws_spun);
     if (ft_t0) spu_ft_wait_span(ctx, channel, ft_t0);
 #ifdef PORT_TRACY
     PT_SPAN(PT_SPU_WAIT, pt_t0, channel);
