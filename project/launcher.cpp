@@ -489,6 +489,100 @@ static void register_pc_options()
                              {"Russian", "ru"}, {"Polish", "pl"}, {"Danish", "da"}, {"Finnish", "fi"},
                              {"Norwegian", "no"}, {"Swedish", "sv"} }, 0);
 }
+// Advanced > TESTING pages (launcher_cats.inc): the switches of fixes that are new and not yet tested in game, and the
+// diagnostic logs used to check them. On = the fix (the game's own default unless noted); Off = the behaviour before it.
+// Logs are off by default.
+static void register_test_options()
+{
+    // ps3recomp\third_party\rpcs3 GLSLCommon.h r3_skin_id (issue #43)
+    add_option(SEC_PC, "t_skinid", "Rainbow neck fix  (owner buffer)",
+               "Issue #43: the rainbow / orange / green patches on characters' necks and faces. On: each skinned "
+               "character marks its own pixels, so its second (material) pass lands exactly on them. Off: the old "
+               "depth test (the neck can show the rainbow again).",
+               "RSX_EQ_SKIN_ID", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r3_patches.cpp r3_anim_blend_guard (RL 160363, RPCS3 #16005)
+    add_option(SEC_PC, "t_animguard", "Fight crash fix  (animation tree)",
+               "The \"internal error\" crash in fights, mostly in New York and at higher frame rates. On: when a "
+               "character's 32-slot animation tree is nearly full, a new crossfade becomes an instant switch "
+               "instead of overflowing it. Off: the old behaviour (the crash can happen).",
+               "R3_ANIM_BLEND_GUARD", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_channels.c job 403 queue pop
+    add_option(SEC_PC, "t_j403pop", "Ladder / Haven freeze fix  (job 403)",
+               "The freezes on the Death Squad ladder out of the tunnels, in Haven (#42), at the end of Haven and in "
+               "St. Louis. On: two processor jobs no longer both take the same item from a queue. Off: the old "
+               "behaviour (the earlier safety net still skips the bad call).",
+               "SPU_J403_POP_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_native_dof.c (RPCS3 #15928 / #15051)
+    add_option(SEC_PC, "t_dofself", "Smooth aiming with aim blur",
+               "Aiming down sights with Aim blur: PC fast. On: the graphics card draws the zoom blur from the first "
+               "aimed frame and checks itself a few frames later, without waiting. Off: the old check that could "
+               "stall the first aimed frames and fall back to the slow path for a while.",
+               "R3_DOF_GPU_SELFCHECK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // port_rbattr.h (renderer, per-draw texture check)
+    add_option(SEC_PC, "t_texexpiry", "Faster texture check  (performance)",
+               "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
+               "Off: the old, slower check.",
+               "RSX_TEX_EXPIRY_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r3_native_j411.c (job 411 MT19937 seed; opt-in in the game, on in this test build)
+    add_option(SEC_PC, "t_mtseed", "Native random-number job  (performance)",
+               "Job 411's random-number seeding runs as native PC code (about 4x faster; saves roughly 50 ms of "
+               "processor time per second of play). It checks itself against the original while playing and switches "
+               "itself off on any difference. Off: the original (lifted PS3) code.",
+               "R3_NATIVE_JOBS_MTSEED", { {"On", "1"}, {"Off", ""} }, 0);
+    // r3_native_jobs.c g_r3nj_check
+    add_option(SEC_PC, "t_njcheck", "Native jobs self-check",
+               "How often the native PC versions of PS3 jobs are compared with the original code while you play "
+               "(a difference switches that native job off). On: the first 8 calls, then 1 in 4096. Every call: "
+               "the strongest check, but slower. Off: no checking (not recommended while testing).",
+               "R3_NATIVE_JOBS_CHECK", { {"On", ""}, {"Every call  (slower)", "1"}, {"Off", "0"} }, 0);
+    // port_frametime.h PORT_FT_EXCLUDE
+    add_option(SEC_PC, "t_ftexclude", "Frame-time report: gameplay only",
+               "Only matters with the Frame-time report log on. On: the shader preload, loading screens and menus are "
+               "left out of the numbers (listed on their own line). Off: every frame counts, as before.",
+               "PORT_FT_EXCLUDE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // ps3recomp runtime: upstream fixes (#804/#794, #666, #894)
+    add_option(SEC_PC, "t_evqdestroy", "Safe event queues  (upstream fix)",
+               "Fewer rare hangs and crashes at level changes and loading: an event queue is destroyed safely while "
+               "other threads still wait on it. Off: the old immediate destroy.",
+               "PS3_EVQ_DESTROY_LEGACY", { {"On  (fix)", ""}, {"Off  (old)", "1"} }, 0);
+    add_option(SEC_PC, "t_locksleep", "Less spinning on SPU locks  (upstream fix)",
+               "Shorter stalls: a thread that waits more than about 1 ms for the SPU memory lock sleeps instead of "
+               "spinning, so the thread holding it gets a core. Off: the old spinning.",
+               "SPU_LOCKLINE_SLEEP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    add_option(SEC_PC, "t_sigpoll", "No 1-second task freezes  (upstream fix)",
+               "Shorter stalls: a background task whose wake-up was missed waits at most 2 ms instead of 1 second. "
+               "Off: the old 1-second wait.",
+               "PS3RECOMP_SPU_SIGNAL_POLL_MS", { {"On  (fix)", ""}, {"Off  (old)", "1000"} }, 0);
+
+    // diagnostics (all off by default; they write to logs\)
+    add_option(SEC_PC, "t_frametime", "Frame-time report",
+               "Writes logs\\frametimes_<date>.txt when the game closes: average fps, 1% lows and the worst spikes. "
+               "Scroll Lock marks a moment. Turn on to measure smoothness; Off: no report.",
+               "PORT_FRAMETIME", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_hitchlog", "Hitch log",
+               "Writes a [hitch] line to logs\\run.log for every slow frame (and a summary every 5 s), saying where "
+               "the time went. Turn on when you see stutter; Off: nothing is logged.",
+               "PORT_HITCH_LOG", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_fgdiag", "Frame generation log",
+               "Records every presented frame to logs\\fgdiag.txt; press Pause in game to mark a moment with ghosting. "
+               "Turn on to report frame-generation ghosting; Off: nothing is recorded.",
+               "R3_FG_DIAG", { {"Off", ""}, {"On  (full, level 3)", "3"} }, 0);
+    add_option(SEC_PC, "t_probediag", "Lens flare log",
+               "Logs each kind of hidden visibility test the game draws (the lens flare / light flicker check) to "
+               "logs\\run.log. Turn on for the flare-flicker test; Off: nothing is logged.",
+               "RSX_AA_PROBE_DIAG", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_animlog", "Fight crash fix log",
+               "Logs each time the fight crash fix (animation tree) steps in. Off: nothing is logged.",
+               "R3_ANIM_BLEND_LOG", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_j403log", "Ladder / Haven freeze fix log",
+               "Logs a [spu] job 403 pop line each time the ladder / Haven freeze fix prevents a double-processed item. "
+               "Off: nothing is logged.",
+               "SPU_J403_POP_LOG", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_njstats", "Native jobs counters",
+               "Prints how often each native PC job ran and how its self-checks went to logs\\run.log. "
+               "Off: nothing is logged.",
+               "R3_NATIVE_JOBS_STATS", { {"Off", ""}, {"On", "1"} }, 0);
+}
 // Controls page
 static void register_input_options()
 {
@@ -2640,6 +2734,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR cmd, int show)
     g_cmd = cmd;
     register_options();
     register_pc_options();
+    register_test_options();
     register_input_options();
     register_extra_options();               // launcher_extra.inc
     dist_init();                            // launcher_dist.inc: "updates" option, Wine / Deck choices

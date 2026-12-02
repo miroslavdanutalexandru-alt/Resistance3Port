@@ -30,6 +30,10 @@ static const CatGroup g_cat[] = {
     { P_UI,       "MOVIES",                        "cutscene_skip cutscene_skip_all skiphint" },
     { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
     { P_UI,       "PHOTO MODE AND DISCORD",        "photo discord" },
+    { P_ADVANCED, "TESTING: NEW FIXES  (ON = FIX, OFF = OLD)",
+      "t_skinid t_animguard t_j403pop t_dofself t_texexpiry t_mtseed t_njcheck t_ftexclude t_evqdestroy t_locksleep t_sigpoll" },
+    { P_ADVANCED, "TESTING: DIAGNOSTIC LOGS  (OFF UNLESS A TEST ASKS)",
+      "t_frametime t_hitchlog t_fgdiag t_probediag t_animlog t_j403log t_njstats" },
     { P_ADVANCED, "START-UP",                      "skipintro" },
     { P_ADVANCED, "CHEATS (SINGLE PLAYER)",        "cheat_god cheat_ammo cheat_grenades cheat_keys unlock_all" },
     { P_ADVANCED, "MODS AND TEXTURES",             "mods texpack texdump hdui" },
@@ -48,7 +52,7 @@ static const char* g_page_intro[P_COUNT] = {
     "",
     "Sound output, and what the game does while it is in the background.",
     "Notifications, hints and overlays the game shows while you play.",
-    "Start-up, mods, saves and updates.",
+    "Testing switches for new fixes, start-up, mods, saves and updates.",
     "", "", "" };
 
 // calls f(index into g_set) for every option the space-separated key list names, in list order
