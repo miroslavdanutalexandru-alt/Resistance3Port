@@ -529,6 +529,35 @@ static void register_test_options()
                "processor time per second of play). It checks itself against the original while playing and switches "
                "itself off on any difference. Off: the original (lifted PS3) code.",
                "R3_NATIVE_JOBS_MTSEED", { {"On", "1"}, {"Off", ""} }, 0);
+    // r3_native_pgs.c (job 408 physics solver; opt-in in the game, on in this test build)
+    add_option(SEC_PC, "t_pgs", "Native physics solver loop  (performance)",
+               "The inner loop of the physics solver (job 408: contacts and joints) runs as native PC code. A small "
+               "gain (about 1% of one processor thread). It checks itself against the original while playing and "
+               "switches itself off on any difference. Off: the original (lifted PS3) code.",
+               "R3_NATIVE_JOBS_PGS", { {"On", "1"}, {"Off", ""} }, 0);
+    // r3_native_lsclear.c (job kernel LS fill loop; on by default)
+    add_option(SEC_PC, "t_lsclear", "Faster job start-up  (performance)",
+               "Before every processor job runs, its work memory is cleared; this now runs as one native memory clear "
+               "(about 30x faster, roughly 2% of one processor thread). Self-checked like the other native jobs. "
+               "Off: the original (lifted PS3) code.",
+               "R3_NATIVE_JOBS_LSCLEAR", { {"On", ""}, {"Off", "0"} }, 0);
+    // r3_native_bink_mc.c (job 421 Bink motion blocks; opt-in in the game, on in this test build)
+    add_option(SEC_PC, "t_binkmc", "Native movie decoding, part 2  (performance)",
+               "Two more of the movie decoder's per-block loops (job 421, Bink video: intro and cutscene movies) run as "
+               "native PC code. Self-checked like the other native jobs. Off: the original (lifted PS3) code.",
+               "R3_NATIVE_JOBS_BINK_MC", { {"On", "1"}, {"Off", ""} }, 0);
+    // r3_native_geom.c r3nj_geom_cull (job 422; opt-in in the game, on in this test build)
+    add_option(SEC_PC, "t_cull", "Native triangle culling  (performance)",
+               "The geometry job (job 422) that drops off-screen and back-facing triangles before the graphics card "
+               "sees them runs as native PC code, 8 triangles at a time. Self-checked like the other native jobs. "
+               "Off: the original (lifted PS3) code.",
+               "R3_NATIVE_JOBS_CULL", { {"On", "1"}, {"Off", ""} }, 0);
+    // spu_channels.c PORT_SPU_LR_SPIN_US (jobs 403/406 hand-off; opt-in in the game, on in this test build)
+    add_option(SEC_PC, "t_lrspin", "Faster job hand-off  (performance)",
+               "Two paired processor jobs (403 and 406) hand work to each other many times per frame. On: a waiting "
+               "job briefly spins (up to 50 microseconds) instead of going to sleep, so it does not pay a Windows "
+               "wake-up each time; it stops spinning by itself where waits are long. Off: it sleeps at once, as before.",
+               "PORT_SPU_LR_SPIN_US", { {"On  (50 us)", "50"}, {"Off  (old)", ""} }, 0);
     // r3_native_jobs.c g_r3nj_check
     add_option(SEC_PC, "t_njcheck", "Native jobs self-check",
                "How often the native PC versions of PS3 jobs are compared with the original code while you play "
@@ -598,6 +627,10 @@ static void register_test_options()
                "Prints how often each native PC job ran and how its self-checks went to logs\\run.log. "
                "Off: nothing is logged.",
                "R3_NATIVE_JOBS_STATS", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_waitstat", "Processor job wait counters",
+               "Writes [spu-waitstat] lines to logs\\run.log every 10 seconds: how long each processor job spent "
+               "waiting, and how often the faster hand-off caught the other job. Off: nothing is logged.",
+               "PORT_SPU_WAIT_STATS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "t_vramlog", "Video memory log",
                "Writes an [rsx] VRAM line to logs\\run.log every 5 seconds: video memory in use and what holds it, "
                "to see whether it still grows. Off: nothing is logged.",
