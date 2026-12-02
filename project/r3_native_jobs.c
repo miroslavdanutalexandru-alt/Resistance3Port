@@ -21,6 +21,8 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 #define R3NJ_DEFAULT_MASK 0xFu      /* kernels proven byte-exact offline AND on game data (0-3) */
 #define R3NJ_GEOM_BIT (1u << R3NJ_K_GEOM_XFORM4)   /* fuzz-verified only: opt in (R3_NATIVE_JOBS_GEOM=1) */
 #define R3NJ_MTSEED_BIT (1u << R3NJ_K_MT_SEED)     /* fuzz-verified only: opt in (R3_NATIVE_JOBS_MTSEED=1) */
+#define R3NJ_PGS_BIT (1u << R3NJ_K_PGS_ROWS)       /* fuzz-verified only: opt in (R3_NATIVE_JOBS_PGS=1) */
+#define R3NJ_LSCLEAR_BIT (1u << R3NJ_K_LS_CLEAR)   /* trivial, fuzz-verified: on (R3_NATIVE_JOBS_LSCLEAR=0 = off) */
 #define R3NJ_FIRST_CHECKS 8u
 /* bit k: the lifted code of this build has kernel k's gate call (CMake scans
  * the lifted sources; the tools/hooks/spu JSON files, applied by tools/r3_regen.py).
@@ -36,6 +38,7 @@ static uint32_t g_r3nj_unbuilt;              /* bit k: kernel compiled out (no A
 static uint32_t g_r3nj_check = 4096;          /* every Nth call (after the first few) */
 static int      g_r3nj_stats = 0;
 static volatile uint32_t g_r3nj_dead;         /* bit k: kernel k disabled after a mismatch */
+volatile int g_r3nj_lsclear_on = 1;          /* 1 until r3nj_init says otherwise */
 
 static SPU_THREAD_LOCAL int t_r3nj_guard;    /* lifted reference running: gate off */
 
@@ -65,18 +68,20 @@ int r3nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R3NJ_K_BINK_IDCT_ADD: return r3nj_bink_idct_add(ls, gpr);
     case R3NJ_K_GEOM_XFORM4: return r3nj_geom_xform4(ls, gpr);
     case R3NJ_K_MT_SEED: return r3nj_mt_seed(ls, gpr);
+    case R3NJ_K_PGS_ROWS: return r3nj_pgs_rows(ls, gpr);
+    case R3NJ_K_LS_CLEAR: return r3nj_ls_clear(ls, gpr);
     default: return 0;
     }
 }
 #endif
 const char* r3nj_kernel_name(int k)
 {
-    static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4", "mt_seed" };
+    static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4", "mt_seed", "pgs_rows", "ls_clear" };
     return (unsigned)k < R3NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r3nj_kernel_entry(int k)
 {
-    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0xD2B0u };
+    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0xD2B0u, 0x1C90u, 0x3F8C0u };
     return (unsigned)k < R3NJ_K_COUNT ? e[k] : 0;
 }
 
@@ -92,7 +97,9 @@ static int envb(const char* n, int def) { return port_native_parse_bool(getenv(n
 static uint32_t r3nj_default_mask(void)
 {
     return R3NJ_DEFAULT_MASK | (envb("R3_NATIVE_JOBS_GEOM", 0) ? R3NJ_GEOM_BIT : 0u)
-                             | (envb("R3_NATIVE_JOBS_MTSEED", 0) ? R3NJ_MTSEED_BIT : 0u);
+                             | (envb("R3_NATIVE_JOBS_MTSEED", 0) ? R3NJ_MTSEED_BIT : 0u)
+                             | (envb("R3_NATIVE_JOBS_PGS", 0) ? R3NJ_PGS_BIT : 0u)
+                             | (envb("R3_NATIVE_JOBS_LSCLEAR", 1) ? R3NJ_LSCLEAR_BIT : 0u);
 }
 
 static void r3nj_init(void)
@@ -114,6 +121,7 @@ static void r3nj_init(void)
                                 "(regenerate with tools/r3_regen.py)\n", r3nj_kernel_name(k), r3nj_kernel_entry(k));
     g_r3nj_mask &= ~g_r3nj_off_env & ~g_r3nj_unbuilt & (uint32_t)(R3NJ_HOOKS);
     g_r3nj_en = (on && g_r3nj_mask) ? 1 : 0;
+    g_r3nj_lsclear_on = g_r3nj_en && (g_r3nj_mask & R3NJ_LSCLEAR_BIT);
 }
 
 int r3nj_kernel_active(int k)
@@ -129,7 +137,9 @@ const char* r3nj_kernel_why_off(int k)
     if (!envb("R3_NATIVE_JOBS", 1)) return "R3_NATIVE_JOBS=0";
     if (!((envu("R3_NATIVE_JOBS_MASK", r3nj_default_mask()) >> k) & 1u))
         return k == R3NJ_K_GEOM_XFORM4 ? "off by default (R3_NATIVE_JOBS_GEOM=1)"
-             : k == R3NJ_K_MT_SEED ? "off by default (R3_NATIVE_JOBS_MTSEED=1)" : "R3_NATIVE_JOBS_MASK";
+             : k == R3NJ_K_MT_SEED ? "off by default (R3_NATIVE_JOBS_MTSEED=1)"
+             : k == R3NJ_K_PGS_ROWS ? "off by default (R3_NATIVE_JOBS_PGS=1)"
+             : k == R3NJ_K_LS_CLEAR ? "R3_NATIVE_JOBS_LSCLEAR=0" : "R3_NATIVE_JOBS_MASK";
     if (!((R3NJ_HOOKS >> k) & 1u)) return "hook missing";
     if ((g_r3nj_unbuilt >> k) & 1u) return "needs an AVX2 build";
     return "disabled by self-check";
@@ -182,10 +192,11 @@ static int r3nj_first_ls_diff(const uint8_t* a, const uint8_t* b)
     return -1;
 }
 /* registers a kernel must reproduce: r0/r1 and r80..r127 (non-volatile) */
-static int r3nj_reg_diff(const u128* a, const u128* b)
+/* all: every register (a region kernel: the lifted function goes on with them) */
+static int r3nj_reg_diff(const u128* a, const u128* b, int all)
 {
     for (int r = 0; r < 128; r++)
-        if ((r < 2 || r >= 80) && memcmp(&a[r], &b[r], sizeof(u128))) return r;
+        if ((all || r < 2 || r >= 80) && memcmp(&a[r], &b[r], sizeof(u128))) return r;
     return -1;
 }
 
@@ -203,6 +214,16 @@ static void r3nj_run_lifted(spu_context* ctx, void (*lifted)(spu_context*))
     spu_img_restore(ctx, si);
     t_r3nj_guard = 0;
 }
+/* the reference: the lifted routine, or (region != 0) the extracted lifted
+ * loop; returns the exit it left by (1 for a routine) */
+static int r3nj_run_ref(spu_context* ctx, void (*lifted)(spu_context*), int (*region)(spu_context*))
+{
+    if (!region) { r3nj_run_lifted(ctx, lifted); return 1; }
+    t_r3nj_guard = 1;
+    const int rc = region(ctx);
+    t_r3nj_guard = 0;
+    return rc;
+}
 
 /* A sampled call whose native result differs from the lifted one: run both
  * once more on copies of the same input (pre). 1 = confirmed (each side
@@ -213,7 +234,8 @@ static void r3nj_run_lifted(spu_context* ctx, void (*lifted)(spu_context*))
  * sys_spu_thread_write_ls) still land there. */
 static SPU_THREAD_LOCAL spu_context* t_clone;
 
-static int r3nj_confirm(spu_context* ctx, int k, void (*lifted)(spu_context*), int nrc1)
+static int r3nj_confirm(spu_context* ctx, int k, void (*lifted)(spu_context*), int (*region)(spu_context*),
+                        int nrc1, int lrc1)
 {
     if (!t_clone && !(t_clone = (spu_context*)R3NJ_AALLOC(sizeof(spu_context)))) return 0;
     spu_context* const c = t_clone;
@@ -224,25 +246,30 @@ static int r3nj_confirm(spu_context* ctx, int k, void (*lifted)(spu_context*), i
     memcpy(c->gpr, t_buf.pre_gpr, 128 * sizeof(u128));
     c->ls = t_buf.rep_ls;
     c->int_enable = 0;   /* no interrupt handler on the copy */
-    r3nj_run_lifted(c, lifted);
-    const int lif_same = r3nj_first_ls_diff(t_buf.rep_ls, ctx->ls) < 0 && r3nj_reg_diff(c->gpr, ctx->gpr) < 0;
+    const int all = region != 0;
+    const int lrc2 = r3nj_run_ref(c, lifted, region);
+    const int lif_same = lrc2 == lrc1 && r3nj_first_ls_diff(t_buf.rep_ls, ctx->ls) < 0 &&
+                         r3nj_reg_diff(c->gpr, ctx->gpr, all) < 0;
     const int nrc2 = r3nj_kernel_run(k, t_buf.pre_ls, t_buf.pre_gpr);
     const int nat_same = nrc2 == nrc1 && r3nj_first_ls_diff(t_buf.pre_ls, t_buf.nat_ls) < 0 &&
-                         r3nj_reg_diff(t_buf.pre_gpr, t_buf.nat_gpr) < 0;
+                         r3nj_reg_diff(t_buf.pre_gpr, t_buf.nat_gpr, all) < 0;
     return lif_same && nat_same;
 }
 
 /* 0 = could not check (caller runs native normally), 1 = checked: the lifted
- * routine already ran on the real state */
-static int r3nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*))
+ * routine already ran on the real state (*exit_out = the exit it left by) */
+static int r3nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*), int (*region)(spu_context*),
+                      int* exit_out)
 {
+    const int all = region != 0;
     if (!r3nj_buf_ok()) return 0;
     memcpy(t_buf.pre_ls, ctx->ls, R3NJ_LS_SIZE);
     memcpy(t_buf.pre_gpr, ctx->gpr, 128 * sizeof(u128));
     memcpy(t_buf.nat_ls, t_buf.pre_ls, R3NJ_LS_SIZE);
     memcpy(t_buf.nat_gpr, t_buf.pre_gpr, 128 * sizeof(u128));
     const int nrc = r3nj_kernel_run(k, t_buf.nat_ls, t_buf.nat_gpr);
-    r3nj_run_lifted(ctx, lifted);
+    const int lrc = r3nj_run_ref(ctx, lifted, region);
+    *exit_out = lrc;
 
     int bad = 0, lsd = -1, rd = -1;
     if (!nrc) {
@@ -252,9 +279,10 @@ static int r3nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*))
     } else {
         lsd = r3nj_first_ls_diff(t_buf.nat_ls, ctx->ls);
         if (lsd >= 0) bad = 1;
-        else if ((rd = r3nj_reg_diff(t_buf.nat_gpr, ctx->gpr)) >= 0) bad = 1;
+        else if ((rd = r3nj_reg_diff(t_buf.nat_gpr, ctx->gpr, all)) >= 0) bad = 1;
+        else if (region && nrc != lrc) bad = 1;
     }
-    if (bad && !r3nj_confirm(ctx, k, lifted, nrc)) {
+    if (bad && !r3nj_confirm(ctx, k, lifted, region, nrc, lrc)) {
         if (!s_races[k]++)
             fprintf(stderr, "[native-jobs] %s self-check differed on call %u but did not repeat (input changed "
                             "during the check: race, not a kernel bug); kernel stays on\n",
@@ -264,6 +292,7 @@ static int r3nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*))
     if (bad) {
         s_vbad[k]++;
         g_r3nj_dead |= 1u << k;
+        if (k == R3NJ_K_LS_CLEAR) g_r3nj_lsclear_on = 0;
         if (!s_logged[k]++)
             fprintf(stderr, "[native-jobs] %s %s on call %u (first LS diff 0x%05X native=%02X lifted=%02X, reg r%d; "
                             "r3=%08X r4=%08X; repeated): kernel DISABLED, lifted code from now on\n",
@@ -293,8 +322,32 @@ int r3nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
     if (n == 0)
         fprintf(stderr, "[native-jobs] %s (LS 0x%X) native ON (self-check: first %u calls, then 1/%u)\n",
                 r3nj_kernel_name(k), r3nj_kernel_entry(k), R3NJ_FIRST_CHECKS, g_r3nj_check);
+    int x;
     if (g_r3nj_check && (n < R3NJ_FIRST_CHECKS || n % g_r3nj_check == 0))
-        if (r3nj_check(ctx, k, lifted)) return 1;
+        if (r3nj_check(ctx, k, lifted, 0, &x)) return 1;
+    const int rc = r3nj_kernel_run(k, ctx->ls, ctx->gpr);
+    if (rc) s_native[k]++; else s_declined[k]++;
+    return rc;
+}
+
+/* ---- the region-hook entry ----------------------------------------------- */
+/* The hook sits after the loop label's interrupt check, so no interrupt is
+ * pending on entry; the loop itself has no calls, DMA or channel ops. */
+int r3nj_region(spu_context* ctx, int k, int (*lifted)(spu_context*))
+{
+    int en = g_r3nj_en;
+    if (__builtin_expect(en == 0, 0)) return 0;
+    if (en < 0) { r3nj_init(); if (!g_r3nj_en) return 0; }
+    if (t_r3nj_guard || (unsigned)k >= R3NJ_K_COUNT) return 0;
+    if (!((g_r3nj_mask >> k) & 1u) || ((g_r3nj_dead >> k) & 1u)) return 0;
+    const uint32_t n = s_calls[k]++;
+    r3nj_stats_tick();
+    if (n == 0)
+        fprintf(stderr, "[native-jobs] %s (LS 0x%X) native ON (self-check: first %u calls, then 1/%u)\n",
+                r3nj_kernel_name(k), r3nj_kernel_entry(k), R3NJ_FIRST_CHECKS, g_r3nj_check);
+    int x;
+    if (g_r3nj_check && (n < R3NJ_FIRST_CHECKS || n % g_r3nj_check == 0))
+        if (r3nj_check(ctx, k, 0, lifted, &x)) return x;
     const int rc = r3nj_kernel_run(k, ctx->ls, ctx->gpr);
     if (rc) s_native[k]++; else s_declined[k]++;
     return rc;

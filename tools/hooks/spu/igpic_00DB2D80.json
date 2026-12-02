@@ -1,0 +1,16 @@
+{
+  "pre": {},
+  "post": {
+    "igpic_00DB2D80_spu_func_00000020": [
+      {
+        "at": 2063,
+        "ctx": "        if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) { ctx->ls_bias = _b; SPU_HOP(ctx, 0x1C90u + _b, igpic_00DB2D80_spu_func_00001C90); }",
+        "rm": [],
+        "add": [
+          "        { extern int r3nj_region(spu_context*, int, int (*)(spu_context*)); extern int r3nj_pgs_lifted(spu_context*); const int _nx = r3nj_region(ctx, 6 /* R3NJ_K_PGS_ROWS */, r3nj_pgs_lifted); if (_nx) { S_2 = ctx->gpr[2]; S_3 = ctx->gpr[3]; S_4 = ctx->gpr[4]; S_5 = ctx->gpr[5]; S_6 = ctx->gpr[6]; S_7 = ctx->gpr[7]; S_8 = ctx->gpr[8]; S_9 = ctx->gpr[9]; S_10 = ctx->gpr[10]; S_11 = ctx->gpr[11]; S_12 = ctx->gpr[12]; S_13 = ctx->gpr[13]; S_14 = ctx->gpr[14]; S_17 = ctx->gpr[17]; S_18 = ctx->gpr[18]; S_19 = ctx->gpr[19]; S_20 = ctx->gpr[20]; S_21 = ctx->gpr[21]; S_22 = ctx->gpr[22]; S_23 = ctx->gpr[23]; S_24 = ctx->gpr[24]; S_58 = ctx->gpr[58]; S_59 = ctx->gpr[59]; S_60 = ctx->gpr[60]; S_61 = ctx->gpr[61]; S_62 = ctx->gpr[62]; S_63 = ctx->gpr[63]; S_64 = ctx->gpr[64]; S_65 = ctx->gpr[65]; S_66 = ctx->gpr[66]; S_67 = ctx->gpr[67]; S_68 = ctx->gpr[68]; S_69 = ctx->gpr[69]; S_70 = ctx->gpr[70]; S_71 = ctx->gpr[71]; S_72 = ctx->gpr[72]; S_73 = ctx->gpr[73]; S_74 = ctx->gpr[74]; S_75 = ctx->gpr[75]; S_76 = ctx->gpr[76]; S_77 = ctx->gpr[77]; S_78 = ctx->gpr[78]; S_79 = ctx->gpr[79]; S_80 = ctx->gpr[80]; S_81 = ctx->gpr[81]; S_82 = ctx->gpr[82]; S_83 = ctx->gpr[83]; S_84 = ctx->gpr[84]; S_85 = ctx->gpr[85]; S_86 = ctx->gpr[86]; S_87 = ctx->gpr[87]; S_88 = ctx->gpr[88]; S_89 = ctx->gpr[89]; S_91 = ctx->gpr[91]; S_93 = ctx->gpr[93]; S_95 = ctx->gpr[95]; S_96 = ctx->gpr[96]; S_97 = ctx->gpr[97]; S_98 = ctx->gpr[98]; S_99 = ctx->gpr[99]; S_100 = ctx->gpr[100]; S_101 = ctx->gpr[101]; S_102 = ctx->gpr[102]; S_103 = ctx->gpr[103]; S_104 = ctx->gpr[104]; S_106 = ctx->gpr[106]; S_108 = ctx->gpr[108]; S_109 = ctx->gpr[109]; S_110 = ctx->gpr[110]; S_112 = ctx->gpr[112]; S_114 = ctx->gpr[114]; S_115 = ctx->gpr[115]; S_116 = ctx->gpr[116]; S_118 = ctx->gpr[118]; S_119 = ctx->gpr[119]; S_120 = ctx->gpr[120]; S_125 = ctx->gpr[125]; if (_nx == 1) goto loc_00001DF0; goto loc_00001E98; } }"
+        ]
+      }
+    ]
+  },
+  "preamble": []
+}
