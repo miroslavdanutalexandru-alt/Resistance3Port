@@ -1308,6 +1308,34 @@
     ]
    }
   ],
+  "func_006D4E58": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D4E58(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard(ppu_context* ctx);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D4E58(ppu_context* ctx) {",
+     "        r3_anim_blend_guard(ctx);"
+    ]
+   }
+  ],
+  "func_006D4E54": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D4E54(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard(ppu_context* ctx);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D4E54(ppu_context* ctx) {",
+     "        r3_anim_blend_guard(ctx);"
+    ]
+   }
+  ],
   "func_0079C810": [
    {
     "at": 0,
@@ -1531,6 +1559,90 @@
     "add": [
      "        ctx->gpr[7] = R_7 = vm_read8(R_7 + 0x8A);",
      "        ctx->gpr[7] = R_7 = r3_unlock_chapter((uint32_t)R_7);"
+    ]
+   }
+  ],
+  "func_006D4AEC": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D4AEC(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_t anim, uint32_t replay_lr);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D4AEC(ppu_context* ctx) {",
+     "        r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], 0x006D4BB0u);"
+    ]
+   }
+  ],
+  "func_006D4AF0": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D4AF0(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_t anim, uint32_t replay_lr);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D4AF0(ppu_context* ctx) {",
+     "        r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], 0x006D4BB0u);"
+    ]
+   }
+  ],
+  "func_006D53B4": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D53B4(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_t anim, uint32_t replay_lr);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D53B4(ppu_context* ctx) {",
+     "        r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[5], (uint32_t)ctx->gpr[6], 0x006D54B4u);"
+    ]
+   }
+  ],
+  "func_006D53B8": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D53B8(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_t anim, uint32_t replay_lr);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D53B8(ppu_context* ctx) {",
+     "        r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[5], (uint32_t)ctx->gpr[6], 0x006D54B4u);"
+    ]
+   }
+  ],
+  "func_006D57A4": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D57A4(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_t anim, uint32_t replay_lr);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D57A4(ppu_context* ctx) {",
+     "        r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[5], 0x006D5868u);"
+    ]
+   }
+  ],
+  "func_006D57A8": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006D57A8(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_t anim, uint32_t replay_lr);   /* R3: no crossfade into a full anim tree (r3_patches.cpp, R3_ANIM_BLEND_GUARD) */",
+     "void func_006D57A8(ppu_context* ctx) {",
+     "        r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[5], 0x006D5868u);"
     ]
    }
   ]
