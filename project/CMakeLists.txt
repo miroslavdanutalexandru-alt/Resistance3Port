@@ -332,8 +332,21 @@ if(SPU_SOURCES)
     list(APPEND SPU_SOURCES "${PS3RECOMP_DIR}/runtime/spu/native_edge_zlib.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_jobs.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_bink.c"
-                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_geom.c")
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_geom.c"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_j411.c")
     set(_r3nj_hooks 0)
+    # Kernel 5: job 411 (igjob_00DD0B00) 0xD2B0 MT19937 init_genrand (r3_native_j411.c; off unless
+    # R3_NATIVE_JOBS_MTSEED=1 / mask bit 5), hook from tools/hooks/spu/igjob_00DD0B00.json.
+    if(EXISTS "${SPU_DIR}/igjob_00DD0B00/spu_recomp.c")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SPU_DIR}/igjob_00DD0B00/spu_recomp.c")
+        file(STRINGS "${SPU_DIR}/igjob_00DD0B00/spu_recomp.c" _mts_hook REGEX "r3nj_gate\\(ctx, 5 /\\* R3NJ_K_MT_SEED")
+        if(_mts_hook)
+            math(EXPR _r3nj_hooks "${_r3nj_hooks} | 32")
+        else()
+            message(WARNING "igjob_00DD0B00/spu_recomp.c has no job 411 MT seed hook (regen dropped it?): "
+                            "R3_NATIVE_JOBS_MTSEED has no effect. Run tools/r3_regen.py (tools/hooks/spu/igjob_00DD0B00.json)")
+        endif()
+    endif()
     # Kernel 4: job 422 (igjob_00E29200, Edge-style geometry) 0x120 position transform + clip codes
     # (r3_native_geom.c, port of R2 dd413 0x4030; off unless R3_NATIVE_JOBS_GEOM=1 / mask bit 4).
     if(EXISTS "${SPU_DIR}/igjob_00E29200/spu_recomp.c")
