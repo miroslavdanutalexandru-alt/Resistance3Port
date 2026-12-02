@@ -21,6 +21,7 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 #define R3NJ_DEFAULT_MASK 0xFu      /* kernels proven byte-exact offline AND on game data (0-3) */
 #define R3NJ_GEOM_BIT (1u << R3NJ_K_GEOM_XFORM4)   /* fuzz-verified only: opt in (R3_NATIVE_JOBS_GEOM=1) */
 #define R3NJ_BKMC_BITS ((1u << R3NJ_K_BINK_MC_ADD) | (1u << R3NJ_K_BINK_RES_ADD))   /* opt in (R3_NATIVE_JOBS_BINK_MC=1) */
+#define R3NJ_CULL_BIT (1u << R3NJ_K_GEOM_CULL)     /* fuzz-verified only: opt in (R3_NATIVE_JOBS_CULL=1) */
 #define R3NJ_BLK_BITS R3NJ_BKMC_BITS   /* block kernels: r3nj_blk_gate only */
 #define R3NJ_FIRST_CHECKS 8u
 /* bit k: the lifted code of this build has kernel k's gate call (CMake scans
@@ -67,6 +68,7 @@ int r3nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R3NJ_K_GEOM_XFORM4: return r3nj_geom_xform4(ls, gpr);
     case R3NJ_K_BINK_MC_ADD: return r3nj_bink_mc_add(ls, gpr);
     case R3NJ_K_BINK_RES_ADD: return r3nj_bink_res_add(ls, gpr);
+    case R3NJ_K_GEOM_CULL: return r3nj_geom_cull(ls, gpr);
     default: return 0;
     }
 }
@@ -74,14 +76,16 @@ int r3nj_kernel_run(int k, uint8_t* ls, u128* gpr)
 const char* r3nj_kernel_name(int k)
 {
     static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4",
-                                                 "bink_mc_add", "bink_res_add" };
+                                                 "bink_mc_add", "bink_res_add", "geom_cull" };
     return (unsigned)k < R3NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r3nj_kernel_entry(int k)
 {
-    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0x7088u, 0xDEC4u };
+    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0x7088u, 0xDEC4u, 0x3C0u };
     return (unsigned)k < R3NJ_K_COUNT ? e[k] : 0;
 }
+/* the cull's caller reads its count in $r3 (liveness at its return 0xF28) */
+uint64_t r3nj_kernel_outregs(int k) { return k == R3NJ_K_GEOM_CULL ? 1ull << 3 : 0; }
 
 /* ---- switches ------------------------------------------------------------ */
 /* masks / counts: numbers (strtoul base 0) */
@@ -95,7 +99,8 @@ static int envb(const char* n, int def) { return port_native_parse_bool(getenv(n
 static uint32_t r3nj_default_mask(void)
 {
     return R3NJ_DEFAULT_MASK | (envb("R3_NATIVE_JOBS_GEOM", 0) ? R3NJ_GEOM_BIT : 0u) |
-           (envb("R3_NATIVE_JOBS_BINK_MC", 0) ? R3NJ_BKMC_BITS : 0u);
+           (envb("R3_NATIVE_JOBS_BINK_MC", 0) ? R3NJ_BKMC_BITS : 0u) |
+           (envb("R3_NATIVE_JOBS_CULL", 0) ? R3NJ_CULL_BIT : 0u);
 }
 
 static void r3nj_init(void)
@@ -109,7 +114,7 @@ static void r3nj_init(void)
     if (!envb("PORT_NATIVE_EDGE_ZLIB", 1)) g_r3nj_off_env |= 1u << R3NJ_K_EDGE_ZLIB;
     if (!r3nj_bink_built())
         g_r3nj_unbuilt = (1u << R3NJ_K_BINK_IDCT_PUT) | (1u << R3NJ_K_BINK_IDCT_PUT2X) | (1u << R3NJ_K_BINK_IDCT_ADD);
-    if (!r3nj_geom_built()) g_r3nj_unbuilt |= R3NJ_GEOM_BIT;
+    if (!r3nj_geom_built()) g_r3nj_unbuilt |= R3NJ_GEOM_BIT | R3NJ_CULL_BIT;
     if (on)
         for (int k = 0; k < R3NJ_K_COUNT; k++)
             if (((g_r3nj_mask & ~g_r3nj_off_env) >> k) & 1u && !((R3NJ_HOOKS >> k) & 1u))
@@ -132,6 +137,7 @@ const char* r3nj_kernel_why_off(int k)
     if (!envb("R3_NATIVE_JOBS", 1)) return "R3_NATIVE_JOBS=0";
     if (!((envu("R3_NATIVE_JOBS_MASK", r3nj_default_mask()) >> k) & 1u))
         return k == R3NJ_K_GEOM_XFORM4 ? "off by default (R3_NATIVE_JOBS_GEOM=1)" :
+               k == R3NJ_K_GEOM_CULL ? "off by default (R3_NATIVE_JOBS_CULL=1)" :
                ((R3NJ_BKMC_BITS >> k) & 1u) ? "off by default (R3_NATIVE_JOBS_BINK_MC=1)" : "R3_NATIVE_JOBS_MASK";
     if (!((R3NJ_HOOKS >> k) & 1u)) return "hook missing";
     if ((g_r3nj_unbuilt >> k) & 1u) return "needs an AVX2 build";
@@ -184,11 +190,13 @@ static int r3nj_first_ls_diff(const uint8_t* a, const uint8_t* b)
             for (uint32_t i = q; i < q + 4096; i++) if (a[i] != b[i]) return (int)i;
     return -1;
 }
-/* registers a kernel must reproduce: r0/r1 and r80..r127 (non-volatile) */
-static int r3nj_reg_diff(const u128* a, const u128* b)
+/* registers a kernel must reproduce: r0/r1, r80..r127 (non-volatile) and its
+ * output registers */
+static int r3nj_reg_diff(int k, const u128* a, const u128* b)
 {
+    const uint64_t out = r3nj_kernel_outregs(k);
     for (int r = 0; r < 128; r++)
-        if ((r < 2 || r >= 80) && memcmp(&a[r], &b[r], sizeof(u128))) return r;
+        if ((r < 2 || r >= 80 || (r < 64 && ((out >> r) & 1u))) && memcmp(&a[r], &b[r], sizeof(u128))) return r;
     return -1;
 }
 
@@ -228,10 +236,10 @@ static int r3nj_confirm(spu_context* ctx, int k, void (*lifted)(spu_context*), i
     c->ls = t_buf.rep_ls;
     c->int_enable = 0;   /* no interrupt handler on the copy */
     r3nj_run_lifted(c, lifted);
-    const int lif_same = r3nj_first_ls_diff(t_buf.rep_ls, ctx->ls) < 0 && r3nj_reg_diff(c->gpr, ctx->gpr) < 0;
+    const int lif_same = r3nj_first_ls_diff(t_buf.rep_ls, ctx->ls) < 0 && r3nj_reg_diff(k, c->gpr, ctx->gpr) < 0;
     const int nrc2 = r3nj_kernel_run(k, t_buf.pre_ls, t_buf.pre_gpr);
     const int nat_same = nrc2 == nrc1 && r3nj_first_ls_diff(t_buf.pre_ls, t_buf.nat_ls) < 0 &&
-                         r3nj_reg_diff(t_buf.pre_gpr, t_buf.nat_gpr) < 0;
+                         r3nj_reg_diff(k, t_buf.pre_gpr, t_buf.nat_gpr) < 0;
     return lif_same && nat_same;
 }
 
@@ -255,7 +263,7 @@ static int r3nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*))
     } else {
         lsd = r3nj_first_ls_diff(t_buf.nat_ls, ctx->ls);
         if (lsd >= 0) bad = 1;
-        else if ((rd = r3nj_reg_diff(t_buf.nat_gpr, ctx->gpr)) >= 0) bad = 1;
+        else if ((rd = r3nj_reg_diff(k, t_buf.nat_gpr, ctx->gpr)) >= 0) bad = 1;
     }
     if (bad && !r3nj_confirm(ctx, k, lifted, nrc)) {
         if (!s_races[k]++)

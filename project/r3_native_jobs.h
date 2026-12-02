@@ -26,6 +26,12 @@
  *                      offline (scratch\native2\harness_mc) but not yet on game
  *                      data, so OFF by default: R3_NATIVE_JOBS_BINK_MC=1 (or mask
  *                      bits 5/6) turns them on.
+ *   R3NJ_K_GEOM_CULL   job 422 0x3C0: triangle cull + index compaction
+ *                      (r3_native_geom.c, AVX2; port of R2 dd413 0x42E0). Output:
+ *                      LS + $r3 (also compared by the self-check). Fuzz-verified
+ *                      offline (scratch\native2\harness_cull) but not yet on game
+ *                      data, so OFF by default: R3_NATIVE_JOBS_CULL=1 (or mask
+ *                      bit 7) turns it on.
  *
  * Switches (read once):
  *   R3_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
@@ -45,6 +51,7 @@
  *   PORT_NATIVE_EDGE_ZLIB=0  still forces the zlib kernel off (old switch).
  *   R3_NATIVE_JOBS_GEOM=1    adds kernel 4 (job 422 xform) to the default mask.
  *   R3_NATIVE_JOBS_BINK_MC=1 adds kernels 5/6 (job 421 byte-add blocks) to it.
+ *   R3_NATIVE_JOBS_CULL=1    adds kernel 7 (job 422 triangle cull) to it.
  *
  * A kernel only runs where its gate call is in the lifted code: the hooks are
  * tools/hooks/spu/<module>.json, applied by tools/r3_regen.py (the player's
@@ -69,6 +76,7 @@ enum {
     R3NJ_K_GEOM_XFORM4 = 4,
     R3NJ_K_BINK_MC_ADD = 5,
     R3NJ_K_BINK_RES_ADD = 6,
+    R3NJ_K_GEOM_CULL = 7,
     R3NJ_K_COUNT
 };
 
@@ -85,7 +93,9 @@ int r3nj_bink_idct_put2x(uint8_t* ls, u128* gpr);
 int r3nj_bink_idct_add(uint8_t* ls, u128* gpr);
 int r3nj_bink_built(void);   /* 0: built without AVX2, the Bink kernels always decline (kept off) */
 int r3nj_geom_xform4(uint8_t* ls, u128* gpr);
+int r3nj_geom_cull(uint8_t* ls, u128* gpr);
 int r3nj_geom_built(void);   /* 0: built without AVX2 */
+uint64_t r3nj_kernel_outregs(int k);   /* bit r: kernel k's output registers (besides r0/r1/r80+) */
 int r3nj_bink_mc_add(uint8_t* ls, u128* gpr);
 int r3nj_bink_res_add(uint8_t* ls, u128* gpr);
 int r3nj_bink_blk_owns(int k, const u128* gpr, uint32_t lsa);   /* block k may store to lsa */

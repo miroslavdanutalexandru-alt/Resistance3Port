@@ -348,6 +348,14 @@ if(SPU_SOURCES)
             message(WARNING "igjob_00E29200/spu_recomp.c has no job 422 geom hook (regen dropped it?): "
                             "R3_NATIVE_JOBS_GEOM has no effect. Run tools/r3_regen.py (tools/hooks/spu/igjob_00E29200.json)")
         endif()
+        # Kernel 7: job 422 0x3C0 triangle cull + index compaction (off unless R3_NATIVE_JOBS_CULL=1 / mask bit 7).
+        file(STRINGS "${SPU_DIR}/igjob_00E29200/spu_recomp.c" _cull_hook REGEX "r3nj_gate\\(ctx, 7 /\\* R3NJ_K_GEOM_CULL")
+        if(_cull_hook)
+            math(EXPR _r3nj_hooks "${_r3nj_hooks} | 128")
+        else()
+            message(WARNING "igjob_00E29200/spu_recomp.c has no job 422 cull hook: R3_NATIVE_JOBS_CULL has no effect. "
+                            "Run tools/r3_regen.py (tools/hooks/spu/igjob_00E29200.json)")
+        endif()
     endif()
     if(EXISTS "${SPU_DIR}/spuelf0/spu_recomp.c")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SPU_DIR}/spuelf0/spu_recomp.c")

@@ -1,8 +1,8 @@
 @echo off
-rem Test of wip/r3-native2: Bink motion-block kernels (job 421) and the job 403/406 wait spin.
+rem Test of wip/r3-native2: Bink motion-block kernels (job 421), geometry cull kernel (job 422) and the job 403/406 wait spin.
 rem Runs THIS worktree's build with the game folder of the main install (D:\Games\Resistance3Port).
 rem Play the intro / a cutscene movie and some gameplay, then look in D:\Games\Resistance3Port\logs\run.log for:
-rem   [native-jobs] ... bink_mc_add / bink_res_add   (calls, native, declined, checked; MISMATCH = bad)
+rem   [native-jobs] ... bink_mc_add / bink_res_add / geom_cull   (calls, native, declined, checked; MISMATCH = bad)
 rem   [spu-waitstat] 10s img 403 / img 406           (time blocked, "lr-spin caught")
 rem   [spu-sched] / SPU job timing lines              (403/406 run times, for A/B against a run without the spin)
 setlocal
@@ -12,6 +12,8 @@ if not exist "%PORT_GAME_EXE%" (echo %PORT_GAME_EXE% not built & pause & exit /b
 
 rem task 1: Bink motion-block kernels 5/6 on, self-check the first 8 calls then 1 in 64, counters on
 set "R3_NATIVE_JOBS_BINK_MC=1"
+rem job 422 triangle cull kernel 7 on
+set "R3_NATIVE_JOBS_CULL=1"
 set "R3_NATIVE_JOBS_CHECK=64"
 set "R3_NATIVE_JOBS_STATS=1"
 
