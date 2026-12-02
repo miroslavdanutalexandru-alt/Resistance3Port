@@ -397,3 +397,42 @@ extern "C" void r3_move_start_hook(ppu_context* ctx, uint64_t vel_zero, uint64_t
     ctx->fpr[2] = (double)(float)(ctx->fpr[2] * k);
     ctx->fpr[3] = (double)(float)(ctx->fpr[3] * k);
 }
+/* R3_ANIM_BLEND_GUARD (default on; 0 = the game's original behaviour). RL 160363 / RPCS3 #16005
+ * ("access violation writing 0x8c at 0x006d8c98"). The play-animation functions (func_006D4E58,
+ * func_006D4AF0, func_006D53B8, func_006D57A8 and their entries 4 bytes earlier; f3 = crossfade
+ * seconds) take a leaf and a blend node from the model's 32-slot animation tree (model+0x94:
+ * slot table +0x1D0, free head +0x2E0, used count u8 +0x2F0) for each crossfade (f3 > 0) until the
+ * fade ends. An animation restarted every frame piles crossfades up faster than they finish (more
+ * so at high frame rates); at 32 the slot allocators (func_006D8878 / func_006D8C2C) carry on with a
+ * NULL node, write through address 0 and the game exits. When the tree is nearly full the start is
+ * made a hard switch (f3 = 0): each function's own path then frees the pending crossfades (the whole
+ * tree, or the anim's layer) and replays the anim with a short 0.05 s fade. Below 28 used slots
+ * nothing changes. R3_ANIM_BLEND_LOG=1 logs each time it steps in. */
+extern "C" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_t anim, uint32_t replay_lr)
+{
+    static int on = -1, log = 0;
+    if (on < 0) {
+        log = env_flag("R3_ANIM_BLEND_LOG") == 1;
+        on = env_flag("R3_ANIM_BLEND_GUARD") != 0;
+        if (log) fprintf(stderr, "[patch] anim blend-tree guard (R3_ANIM_BLEND_GUARD): %s\n", on ? "on" : "off");
+    }
+    if (!on || !(ctx->fpr[3] > 0.0) || !anim || !model) return;
+    if ((uint32_t)ctx->lr == replay_lr) return;   /* the hard-switch path's own replay */
+    const uint32_t tree = vm_read32(model + 0x94);
+    if (!tree) return;
+    const uint32_t used = vm_read8(tree + 0x2F0);
+    if (vm_read32(tree + 0x2E0) != 0 && used < 28) return;
+    if (log) {
+        static unsigned n = 0;
+        if (n < 200 && (++n <= 20 || n % 20 == 0))
+            fprintf(stderr, "[anim-guard] tree %08X %u/32 slots used: anim %08X fade %.3f -> hard switch (lr %08X) #%u\n",
+                    tree, used, anim, ctx->fpr[3], (uint32_t)ctx->lr, n);
+    }
+    ctx->fpr[3] = 0.0;
+}
+
+/* func_006D4E54 / func_006D4E58 entry (tools/hooks/r3.json): r3 = model, r4 = anim */
+extern "C" void r3_anim_blend_guard(ppu_context* ctx)
+{
+    r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], 0x006D4F14u);
+}
