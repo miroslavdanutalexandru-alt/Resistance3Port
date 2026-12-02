@@ -1858,6 +1858,15 @@ static void r3ml_follow_game(uint32_t hero, uint32_t sp)
     ml_follow_axis(ml_rdf(slot + 0x1C), ml_rdf(sp + 0x220), &s_r3ml_sx, &cand[0], &run[0], "yaw");
     ml_follow_axis(ml_rdf(slot + 0x18), ml_rdf(sp + 0x224), &s_r3ml_sy, &cand[1], &run[1], "pitch");
 }
+/* Split screen: the mouse only drives the keyboard & mouse player's hero; the
+ * other player's controller stick turns their view as on PS3 (issue #49: the
+ * keyboard pad's mouse look zeroed player 2's stick turning). Unknown pad: as before. */
+static int r3ml_hero_on_kbm(uint32_t hero)
+{
+    if (port_local_players() <= 1) return 1;
+    const int pad = aim_assist_hero_pad(hero);
+    return pad < 0 || pad == cellpad_kbm_guest_port();
+}
 extern "C" void r3_cheats_hero(uint32_t hero, int local);   /* r3_cheats.cpp */
 extern "C" void r3_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t sp)
 {
@@ -1870,7 +1879,7 @@ extern "C" void r3_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t sp)
     if (!g_ml_mode || !hero) return;
     r3ml_load();
     const int dbg = r3ml_dbg();
-    const int mouse = ml_stick_is_mouse();
+    const int mouse = ml_stick_is_mouse() && r3ml_hero_on_kbm(hero);
     /* the directions are shared: take them only from the keyboard & mouse player's
      * hero (split-screen: player 2's stick and Invert options must not change them) */
     const int follow = r3ml_learn_mode() == 3 &&
