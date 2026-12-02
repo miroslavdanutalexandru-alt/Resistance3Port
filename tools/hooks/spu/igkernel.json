@@ -1,0 +1,16 @@
+{
+  "pre": {},
+  "post": {
+    "igkernel_spu_func_0003F8C0": [
+      {
+        "at": 11,
+        "ctx": "        u128 S_59 = ctx->gpr[59];",
+        "rm": [],
+        "add": [
+          "        { extern volatile int g_r3nj_lsclear_on; extern int r3nj_region(spu_context*, int, int (*)(spu_context*)); extern int r3nj_ls_clear_lifted(spu_context*); if (g_r3nj_lsclear_on && S_4._u32[0] - 4u <= 16380u && !(ctx->int_enable && (ctx->event_status & ctx->event_mask)) && r3nj_region(ctx, 7 /* R3NJ_K_LS_CLEAR */, r3nj_ls_clear_lifted)) { S_3 = ctx->gpr[3]; S_4 = ctx->gpr[4]; S_56 = ctx->gpr[56]; } }"
+        ]
+      }
+    ]
+  },
+  "preamble": []
+}

@@ -22,6 +22,7 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 #define R3NJ_GEOM_BIT (1u << R3NJ_K_GEOM_XFORM4)   /* fuzz-verified only: opt in (R3_NATIVE_JOBS_GEOM=1) */
 #define R3NJ_MTSEED_BIT (1u << R3NJ_K_MT_SEED)     /* fuzz-verified only: opt in (R3_NATIVE_JOBS_MTSEED=1) */
 #define R3NJ_PGS_BIT (1u << R3NJ_K_PGS_ROWS)       /* fuzz-verified only: opt in (R3_NATIVE_JOBS_PGS=1) */
+#define R3NJ_LSCLEAR_BIT (1u << R3NJ_K_LS_CLEAR)   /* trivial, fuzz-verified: on (R3_NATIVE_JOBS_LSCLEAR=0 = off) */
 #define R3NJ_FIRST_CHECKS 8u
 /* bit k: the lifted code of this build has kernel k's gate call (CMake scans
  * the lifted sources; the tools/hooks/spu JSON files, applied by tools/r3_regen.py).
@@ -37,6 +38,7 @@ static uint32_t g_r3nj_unbuilt;              /* bit k: kernel compiled out (no A
 static uint32_t g_r3nj_check = 4096;          /* every Nth call (after the first few) */
 static int      g_r3nj_stats = 0;
 static volatile uint32_t g_r3nj_dead;         /* bit k: kernel k disabled after a mismatch */
+volatile int g_r3nj_lsclear_on = 1;          /* 1 until r3nj_init says otherwise */
 
 static SPU_THREAD_LOCAL int t_r3nj_guard;    /* lifted reference running: gate off */
 
@@ -67,18 +69,19 @@ int r3nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R3NJ_K_GEOM_XFORM4: return r3nj_geom_xform4(ls, gpr);
     case R3NJ_K_MT_SEED: return r3nj_mt_seed(ls, gpr);
     case R3NJ_K_PGS_ROWS: return r3nj_pgs_rows(ls, gpr);
+    case R3NJ_K_LS_CLEAR: return r3nj_ls_clear(ls, gpr);
     default: return 0;
     }
 }
 #endif
 const char* r3nj_kernel_name(int k)
 {
-    static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4", "mt_seed", "pgs_rows" };
+    static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4", "mt_seed", "pgs_rows", "ls_clear" };
     return (unsigned)k < R3NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r3nj_kernel_entry(int k)
 {
-    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0xD2B0u, 0x1C90u };
+    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0xD2B0u, 0x1C90u, 0x3F8C0u };
     return (unsigned)k < R3NJ_K_COUNT ? e[k] : 0;
 }
 
@@ -95,7 +98,8 @@ static uint32_t r3nj_default_mask(void)
 {
     return R3NJ_DEFAULT_MASK | (envb("R3_NATIVE_JOBS_GEOM", 0) ? R3NJ_GEOM_BIT : 0u)
                              | (envb("R3_NATIVE_JOBS_MTSEED", 0) ? R3NJ_MTSEED_BIT : 0u)
-                             | (envb("R3_NATIVE_JOBS_PGS", 0) ? R3NJ_PGS_BIT : 0u);
+                             | (envb("R3_NATIVE_JOBS_PGS", 0) ? R3NJ_PGS_BIT : 0u)
+                             | (envb("R3_NATIVE_JOBS_LSCLEAR", 1) ? R3NJ_LSCLEAR_BIT : 0u);
 }
 
 static void r3nj_init(void)
@@ -117,6 +121,7 @@ static void r3nj_init(void)
                                 "(regenerate with tools/r3_regen.py)\n", r3nj_kernel_name(k), r3nj_kernel_entry(k));
     g_r3nj_mask &= ~g_r3nj_off_env & ~g_r3nj_unbuilt & (uint32_t)(R3NJ_HOOKS);
     g_r3nj_en = (on && g_r3nj_mask) ? 1 : 0;
+    g_r3nj_lsclear_on = g_r3nj_en && (g_r3nj_mask & R3NJ_LSCLEAR_BIT);
 }
 
 int r3nj_kernel_active(int k)
@@ -133,7 +138,8 @@ const char* r3nj_kernel_why_off(int k)
     if (!((envu("R3_NATIVE_JOBS_MASK", r3nj_default_mask()) >> k) & 1u))
         return k == R3NJ_K_GEOM_XFORM4 ? "off by default (R3_NATIVE_JOBS_GEOM=1)"
              : k == R3NJ_K_MT_SEED ? "off by default (R3_NATIVE_JOBS_MTSEED=1)"
-             : k == R3NJ_K_PGS_ROWS ? "off by default (R3_NATIVE_JOBS_PGS=1)" : "R3_NATIVE_JOBS_MASK";
+             : k == R3NJ_K_PGS_ROWS ? "off by default (R3_NATIVE_JOBS_PGS=1)"
+             : k == R3NJ_K_LS_CLEAR ? "R3_NATIVE_JOBS_LSCLEAR=0" : "R3_NATIVE_JOBS_MASK";
     if (!((R3NJ_HOOKS >> k) & 1u)) return "hook missing";
     if ((g_r3nj_unbuilt >> k) & 1u) return "needs an AVX2 build";
     return "disabled by self-check";
@@ -286,6 +292,7 @@ static int r3nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*), int
     if (bad) {
         s_vbad[k]++;
         g_r3nj_dead |= 1u << k;
+        if (k == R3NJ_K_LS_CLEAR) g_r3nj_lsclear_on = 0;
         if (!s_logged[k]++)
             fprintf(stderr, "[native-jobs] %s %s on call %u (first LS diff 0x%05X native=%02X lifted=%02X, reg r%d; "
                             "r3=%08X r4=%08X; repeated): kernel DISABLED, lifted code from now on\n",

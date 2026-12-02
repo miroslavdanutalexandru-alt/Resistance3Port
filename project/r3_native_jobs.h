@@ -28,6 +28,12 @@
  *                      at loc_00001C90). Fuzz-verified offline
  *                      (scratch\nj408\test_pgs), OFF by default:
  *                      R3_NATIVE_JOBS_PGS=1 (or mask bit 6).
+ *   R3NJ_K_LS_CLEAR    igkernel 0x3F8B8/0x3F8C0: the job kernel's LS fill loop
+ *                      (zeroes a job's LS area before it runs; 16 bytes per
+ *                      two hops lifted). r3_native_lsclear.c, a region kernel
+ *                      hooked at the top of 0x3F8C0. Verified offline
+ *                      (scratch\hot\test_lsclear), ON by default:
+ *                      R3_NATIVE_JOBS_LSCLEAR=0 turns it off.
  *
  * Switches (read once):
  *   R3_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
@@ -49,6 +55,7 @@
  *   R3_NATIVE_JOBS_GEOM=1    adds kernel 4 (job 422 xform) to the default mask.
  *   R3_NATIVE_JOBS_MTSEED=1  adds kernel 5 (job 411 MT seed) to the default mask.
  *   R3_NATIVE_JOBS_PGS=1     adds kernel 6 (job 408 solver rows) to the default mask.
+ *   R3_NATIVE_JOBS_LSCLEAR=0 drops kernel 7 (job kernel LS fill) from the default mask.
  *
  * A kernel only runs where its gate call is in the lifted code: the hooks are
  * tools/hooks/spu/<module>.json, applied by tools/r3_regen.py (the player's
@@ -73,6 +80,7 @@ enum {
     R3NJ_K_GEOM_XFORM4 = 4,
     R3NJ_K_MT_SEED = 5,
     R3NJ_K_PGS_ROWS = 6,
+    R3NJ_K_LS_CLEAR = 7,
     R3NJ_K_COUNT
 };
 
@@ -95,6 +103,11 @@ int r3nj_mt_seed(uint8_t* ls, u128* gpr);
  * loop left by; r3nj_pgs_lifted is the lifted loop itself (reference) */
 int r3nj_pgs_rows(uint8_t* ls, u128* gpr);
 int r3nj_pgs_lifted(spu_context* ctx);
+int r3nj_ls_clear(uint8_t* ls, u128* gpr);
+int r3nj_ls_clear_lifted(spu_context* ctx);
+/* 1 while kernel 7 may run (the hook's cheap pre-test: the hook sits in a
+ * loop that runs ~3M times a second, so it must not call the gate when off) */
+extern volatile int g_r3nj_lsclear_on;
 /* Gate called from the hook line at the top of each lifted target function
  * (tools/hooks/spu/<module>.json). 1 = handled (the hook does SPU_RET). */
 int r3nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*));
