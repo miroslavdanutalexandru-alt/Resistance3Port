@@ -18,6 +18,14 @@
  *                      (scratch\spu_native\test_geom) but NOT yet on captured game
  *                      inputs, so OFF by default: R3_NATIVE_JOBS_GEOM=1 (or mask
  *                      bit 4) turns it on.
+ *   R3NJ_K_BINK_MC_ADD  job 421 0x7088 (block of 0x7068): 8x8 dst += src bytes
+ *   R3NJ_K_BINK_RES_ADD job 421 0xDEC4 (rest of 0xDDA8): 8x8 dst = ref + residue
+ *                      bytes + epilogue (r3_native_bink_mc.c + generated
+ *                      r3_native_bink_slices.h). Block kernels: they replace the
+ *                      middle of a lifted function, see r3nj_blk_gate. Fuzz-verified
+ *                      offline (scratch\native2\harness_mc) but not yet on game
+ *                      data, so OFF by default: R3_NATIVE_JOBS_BINK_MC=1 (or mask
+ *                      bits 5/6) turns them on.
  *
  * Switches (read once):
  *   R3_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
@@ -36,6 +44,7 @@
  *   R3_NATIVE_JOBS_STATS=1   periodic per-kernel counters on stderr.
  *   PORT_NATIVE_EDGE_ZLIB=0  still forces the zlib kernel off (old switch).
  *   R3_NATIVE_JOBS_GEOM=1    adds kernel 4 (job 422 xform) to the default mask.
+ *   R3_NATIVE_JOBS_BINK_MC=1 adds kernels 5/6 (job 421 byte-add blocks) to it.
  *
  * A kernel only runs where its gate call is in the lifted code: the hooks are
  * tools/hooks/spu/<module>.json, applied by tools/r3_regen.py (the player's
@@ -58,6 +67,8 @@ enum {
     R3NJ_K_BINK_IDCT_PUT2X = 2,
     R3NJ_K_BINK_IDCT_ADD = 3,
     R3NJ_K_GEOM_XFORM4 = 4,
+    R3NJ_K_BINK_MC_ADD = 5,
+    R3NJ_K_BINK_RES_ADD = 6,
     R3NJ_K_COUNT
 };
 
@@ -75,10 +86,25 @@ int r3nj_bink_idct_add(uint8_t* ls, u128* gpr);
 int r3nj_bink_built(void);   /* 0: built without AVX2, the Bink kernels always decline (kept off) */
 int r3nj_geom_xform4(uint8_t* ls, u128* gpr);
 int r3nj_geom_built(void);   /* 0: built without AVX2 */
+int r3nj_bink_mc_add(uint8_t* ls, u128* gpr);
+int r3nj_bink_res_add(uint8_t* ls, u128* gpr);
+int r3nj_bink_blk_owns(int k, const u128* gpr, uint32_t lsa);   /* block k may store to lsa */
 
 /* Gate called from the hook line at the top of each lifted target function
  * (tools/hooks/spu/<module>.json). 1 = handled (the hook does SPU_RET). */
 int r3nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*));
+
+/* Block kernels (5, 6) replace a straight-line block in the middle of a
+ * lifted function. r3nj_blk_gate sits at the block start: 1 = the kernel ran
+ * on the live state (the hook continues where the block ends). On a sampled
+ * call it runs the kernel on a copy and returns 0; the lifted block then runs
+ * for real and r3nj_blk_end (hooked at the block end) compares LS + the
+ * block's live-out registers, with the same disable-on-repeatable-mismatch
+ * rule as r3nj_gate (the repeat re-runs the kernel; the lifted block cannot be
+ * re-run on its own, so a lifted-side race is told apart by the kernel's
+ * write set: see r3nj_blk_end). */
+int  r3nj_blk_gate(spu_context* ctx, int k);
+void r3nj_blk_end(spu_context* ctx, int k);
 
 /* Is kernel k on right now (switch + mask + hook compiled in, not disabled by
  * a self-check)? If not, a short reason ("hook missing", "R3_NATIVE_JOBS=0",

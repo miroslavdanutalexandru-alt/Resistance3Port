@@ -329,9 +329,12 @@ if(SPU_SOURCES)
     # (bit k = kernel k): a kernel without its hook reports "hook missing" and the [native] line shows it off.
     # Kernels 1-3: job 421 (igjob_00E0A480, Bink video) 8x8 IDCT put / 2x put / add (r3_native_bink.c, AVX2
     # builds only; without AVX2 they report "needs an AVX2 build"), hooks from tools/hooks/spu/igjob_00E0A480.json.
+    # Kernels 5/6: job 421 8x8 byte-add blocks (r3_native_bink_mc.c + generated r3_native_bink_slices.h,
+    # r3nj_blk_gate/r3nj_blk_end hooks; off unless R3_NATIVE_JOBS_BINK_MC=1 / mask bits 5-6).
     list(APPEND SPU_SOURCES "${PS3RECOMP_DIR}/runtime/spu/native_edge_zlib.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_jobs.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_bink.c"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_bink_mc.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_geom.c")
     set(_r3nj_hooks 0)
     # Kernel 4: job 422 (igjob_00E29200, Edge-style geometry) 0x120 position transform + clip codes
@@ -366,6 +369,22 @@ if(SPU_SOURCES)
             message(WARNING "igjob_00E0A480/spu_recomp.c has ${_bk_have} of 3 Bink IDCT hooks (regen dropped them?): "
                             "those kernels stay off. Run tools/r3_regen.py (tools/hooks/spu/igjob_00E0A480.json)")
         endif()
+        # Kernels 5/6 (block kernels, r3_native_bink_mc.c): a gate hook at the block start AND an end hook.
+        file(STRINGS "${SPU_DIR}/igjob_00E0A480/spu_recomp.c" _bkmc_hooks REGEX "r3nj_blk_(gate|end)\\(ctx, [56][ )]")
+        foreach(_k 5 6)
+            set(_g 0)
+            set(_e 0)
+            foreach(_bk_line IN LISTS _bkmc_hooks)
+                if(_bk_line MATCHES "r3nj_blk_gate\\(ctx, ${_k} ")
+                    set(_g 1)
+                elseif(_bk_line MATCHES "r3nj_blk_end\\(ctx, ${_k}\\)")
+                    set(_e 1)
+                endif()
+            endforeach()
+            if(_g AND _e)
+                math(EXPR _r3nj_hooks "${_r3nj_hooks} | (1 << ${_k})")
+            endif()
+        endforeach()
     endif()
     math(EXPR _ezl_bit "${_r3nj_hooks} & 1")
     if(NOT _ezl_bit)

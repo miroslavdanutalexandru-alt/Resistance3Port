@@ -30,7 +30,43 @@
           "        { extern int r3nj_gate(spu_context*, int, void (*)(spu_context*)); if (r3nj_gate(ctx, 3 /* R3NJ_K_BINK_IDCT_ADD */, igjob_00E0A480_spu_func_0000CF30)) SPU_RET(ctx); }"
         ]
       }
+    ],
+    "igjob_00E0A480_spu_func_00007068": [
+      {
+        "at": 133,
+        "ctx": "        if (SPU_H0(S_89) == 0) { SPU_HOP(ctx, 0x6F00, igjob_00E0A480_spu_func_00006F00); }",
+        "rm": [],
+        "add": [
+          "        { extern int r3nj_blk_gate(spu_context*, int); if (r3nj_blk_gate(ctx, 5 /* R3NJ_K_BINK_MC_ADD */)) { if (SPU_W0(ctx->gpr[68]) == 0) { SPU_HOP(ctx, 0x702C, igjob_00E0A480_spu_func_0000702C); } SPU_HOP(ctx, 0x7DA8, igjob_00E0A480_spu_func_00007DA8); } }"
+        ]
+      },
+      {
+        "at": 972,
+        "ctx": "        spu_ls_write128(ctx, SPU_W0(S_127) + 0x510, S_98);",
+        "rm": [],
+        "add": [
+          "        { extern void r3nj_blk_end(spu_context*, int); r3nj_blk_end(ctx, 5); }"
+        ]
+      }
+    ],
+    "igjob_00E0A480_spu_func_0000DEC4": [
+      {
+        "at": 1,
+        "ctx": "void igjob_00E0A480_spu_func_0000DEC4(spu_context* ctx) {",
+        "rm": [],
+        "add": [
+          "        { extern int r3nj_blk_gate(spu_context*, int); if (r3nj_blk_gate(ctx, 6 /* R3NJ_K_BINK_RES_ADD */)) SPU_RET(ctx); }"
+        ]
+      },
+      {
+        "at": 908,
+        "ctx": "        ctx->gpr[127] = S_127 = spu_ls_read128(ctx, SPU_W0(S_1) + -0x2F0);",
+        "rm": [],
+        "add": [
+          "        { extern void r3nj_blk_end(spu_context*, int); r3nj_blk_end(ctx, 6); }"
+        ]
+      }
     ]
   },
   "preamble": []
-}
+}

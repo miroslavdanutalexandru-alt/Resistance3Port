@@ -20,6 +20,8 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 
 #define R3NJ_DEFAULT_MASK 0xFu      /* kernels proven byte-exact offline AND on game data (0-3) */
 #define R3NJ_GEOM_BIT (1u << R3NJ_K_GEOM_XFORM4)   /* fuzz-verified only: opt in (R3_NATIVE_JOBS_GEOM=1) */
+#define R3NJ_BKMC_BITS ((1u << R3NJ_K_BINK_MC_ADD) | (1u << R3NJ_K_BINK_RES_ADD))   /* opt in (R3_NATIVE_JOBS_BINK_MC=1) */
+#define R3NJ_BLK_BITS R3NJ_BKMC_BITS   /* block kernels: r3nj_blk_gate only */
 #define R3NJ_FIRST_CHECKS 8u
 /* bit k: the lifted code of this build has kernel k's gate call (CMake scans
  * the lifted sources; the tools/hooks/spu JSON files, applied by tools/r3_regen.py).
@@ -63,18 +65,21 @@ int r3nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R3NJ_K_BINK_IDCT_PUT2X: return r3nj_bink_idct_put2x(ls, gpr);
     case R3NJ_K_BINK_IDCT_ADD: return r3nj_bink_idct_add(ls, gpr);
     case R3NJ_K_GEOM_XFORM4: return r3nj_geom_xform4(ls, gpr);
+    case R3NJ_K_BINK_MC_ADD: return r3nj_bink_mc_add(ls, gpr);
+    case R3NJ_K_BINK_RES_ADD: return r3nj_bink_res_add(ls, gpr);
     default: return 0;
     }
 }
 #endif
 const char* r3nj_kernel_name(int k)
 {
-    static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4" };
+    static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4",
+                                                 "bink_mc_add", "bink_res_add" };
     return (unsigned)k < R3NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r3nj_kernel_entry(int k)
 {
-    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u };
+    static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0x7088u, 0xDEC4u };
     return (unsigned)k < R3NJ_K_COUNT ? e[k] : 0;
 }
 
@@ -88,7 +93,10 @@ static uint32_t envu(const char* n, uint32_t def)
 /* on/off switches: the [native] line's rules (1/on/true/yes, 0/off/false/no, numbers, else the default) */
 static int envb(const char* n, int def) { return port_native_parse_bool(getenv(n), def); }
 static uint32_t r3nj_default_mask(void)
-{ return R3NJ_DEFAULT_MASK | (envb("R3_NATIVE_JOBS_GEOM", 0) ? R3NJ_GEOM_BIT : 0u); }
+{
+    return R3NJ_DEFAULT_MASK | (envb("R3_NATIVE_JOBS_GEOM", 0) ? R3NJ_GEOM_BIT : 0u) |
+           (envb("R3_NATIVE_JOBS_BINK_MC", 0) ? R3NJ_BKMC_BITS : 0u);
+}
 
 static void r3nj_init(void)
 {
@@ -123,7 +131,8 @@ const char* r3nj_kernel_why_off(int k)
     if ((g_r3nj_off_env >> k) & 1u) return "own switch";
     if (!envb("R3_NATIVE_JOBS", 1)) return "R3_NATIVE_JOBS=0";
     if (!((envu("R3_NATIVE_JOBS_MASK", r3nj_default_mask()) >> k) & 1u))
-        return k == R3NJ_K_GEOM_XFORM4 ? "off by default (R3_NATIVE_JOBS_GEOM=1)" : "R3_NATIVE_JOBS_MASK";
+        return k == R3NJ_K_GEOM_XFORM4 ? "off by default (R3_NATIVE_JOBS_GEOM=1)" :
+               ((R3NJ_BKMC_BITS >> k) & 1u) ? "off by default (R3_NATIVE_JOBS_BINK_MC=1)" : "R3_NATIVE_JOBS_MASK";
     if (!((R3NJ_HOOKS >> k) & 1u)) return "hook missing";
     if ((g_r3nj_unbuilt >> k) & 1u) return "needs an AVX2 build";
     return "disabled by self-check";
@@ -278,7 +287,7 @@ int r3nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
     if (en < 0) { r3nj_init(); if (!g_r3nj_en) return 0; }
     /* a group re-entry (loop back-edge via trampoline) is not a call */
     if (g_spu_grp_entry != 0 || t_r3nj_guard) return 0;
-    if ((unsigned)k >= R3NJ_K_COUNT) return 0;
+    if ((unsigned)k >= R3NJ_K_COUNT || ((R3NJ_BLK_BITS >> k) & 1u)) return 0;
     /* a pending SPU interrupt is taken by the lifted code's first check */
     if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) return 0;
     if (!((g_r3nj_mask >> k) & 1u) || ((g_r3nj_dead >> k) & 1u)) return 0;
@@ -292,4 +301,111 @@ int r3nj_gate(spu_context* ctx, int k, void (*lifted)(spu_context*))
     const int rc = r3nj_kernel_run(k, ctx->ls, ctx->gpr);
     if (rc) s_native[k]++; else s_declined[k]++;
     return rc;
+}
+
+/* ---- block kernels (r3nj_blk_gate / r3nj_blk_end) ---------------------------
+ * The hook at the block start calls r3nj_blk_gate; the block itself is
+ * straight-line lifted code ending at the r3nj_blk_end hook. A sampled call
+ * runs the kernel on copies (pre -> nat) and leaves a pending check; the
+ * lifted block runs on the real state and r3nj_blk_end compares. */
+typedef struct { spu_context* ctx; int k; int nrc; uint32_t call; } r3nj_blk_pend;
+static SPU_THREAD_LOCAL r3nj_blk_pend t_blk;   /* ctx == 0: nothing pending */
+
+/* registers the code after each block reads (liveness at its exits) */
+static int r3nj_blk_live(int k, int r)
+{
+    if (k == R3NJ_K_BINK_MC_ADD)
+        return r == 0 || r == 1 || r == 68 || r == 77 || r == 78 || r == 79 || r == 122 || r == 126 || r == 127;
+    return r < 2 || r >= 80;   /* 0xDEC4 returns: callee-saved + r0/r1 */
+}
+static int r3nj_blk_reg_diff(int k, const u128* a, const u128* b)
+{
+    for (int r = 0; r < 128; r++)
+        if (r3nj_blk_live(k, r) && memcmp(&a[r], &b[r], sizeof(u128))) return r;
+    return -1;
+}
+
+int r3nj_blk_gate(spu_context* ctx, int k)
+{
+    int en = g_r3nj_en;
+    if (__builtin_expect(en == 0, 0)) return 0;
+    if (en < 0) { r3nj_init(); if (!g_r3nj_en) return 0; }
+    t_blk.ctx = 0;
+    if ((unsigned)k >= R3NJ_K_COUNT || !((R3NJ_BLK_BITS >> k) & 1u) || t_r3nj_guard) return 0;
+    if (!((g_r3nj_mask >> k) & 1u) || ((g_r3nj_dead >> k) & 1u)) return 0;
+    const uint32_t n = s_calls[k]++;
+    r3nj_stats_tick();
+    if (n == 0)
+        fprintf(stderr, "[native-jobs] %s (LS 0x%X) native ON (self-check: first %u calls, then 1/%u)\n",
+                r3nj_kernel_name(k), r3nj_kernel_entry(k), R3NJ_FIRST_CHECKS, g_r3nj_check);
+    if (g_r3nj_check && (n < R3NJ_FIRST_CHECKS || n % g_r3nj_check == 0) && r3nj_buf_ok()) {
+        memcpy(t_buf.pre_ls, ctx->ls, R3NJ_LS_SIZE);
+        memcpy(t_buf.pre_gpr, ctx->gpr, 128 * sizeof(u128));
+        memcpy(t_buf.nat_ls, t_buf.pre_ls, R3NJ_LS_SIZE);
+        memcpy(t_buf.nat_gpr, t_buf.pre_gpr, 128 * sizeof(u128));
+        t_blk.nrc = r3nj_kernel_run(k, t_buf.nat_ls, t_buf.nat_gpr);
+        t_blk.k = k; t_blk.call = n; t_blk.ctx = ctx;
+        return 0;   /* the lifted block runs on the real state; r3nj_blk_end checks */
+    }
+    const int rc = r3nj_kernel_run(k, ctx->ls, ctx->gpr);
+    if (rc) s_native[k]++; else s_declined[k]++;
+    return rc;
+}
+
+void r3nj_blk_end(spu_context* ctx, int k)
+{
+    if (__builtin_expect(t_blk.ctx == 0, 1)) return;
+    if (t_blk.ctx != ctx || t_blk.k != k) { t_blk.ctx = 0; return; }
+    t_blk.ctx = 0;
+    const int nrc = t_blk.nrc;
+    int bad = 0, lsd = -1, rd = -1, race = 0;
+    if (!nrc) {
+        s_declined[k]++;
+        lsd = r3nj_first_ls_diff(t_buf.nat_ls, t_buf.pre_ls);
+        if (lsd >= 0 || memcmp(t_buf.nat_gpr, t_buf.pre_gpr, 128 * sizeof(u128))) bad = 2;
+    } else {
+        /* every differing byte: one the kernel wrote (nat != pre), or one the
+         * block could have written, is a kernel error; any other byte changed
+         * under us (another writer of this LS during the block): race */
+        for (uint32_t i = 0; i < R3NJ_LS_SIZE; i += 4096) {
+            if (!memcmp(t_buf.nat_ls + i, ctx->ls + i, 4096)) continue;
+            for (uint32_t j = i; j < i + 4096; j++) {
+                if (t_buf.nat_ls[j] == ctx->ls[j]) continue;
+                if (t_buf.nat_ls[j] != t_buf.pre_ls[j] || r3nj_bink_blk_owns(k, t_buf.pre_gpr, j)) {
+                    if (lsd < 0) lsd = (int)j;
+                    bad = 1;
+                } else race = 1;
+            }
+        }
+        if (!bad && (rd = r3nj_blk_reg_diff(k, t_buf.nat_gpr, ctx->gpr)) >= 0) bad = 1;
+    }
+    if (bad) {
+        /* the kernel must repeat its result on the same input (the lifted block
+         * cannot be re-run alone; its side is covered by the write-set rule) */
+        memcpy(t_buf.rep_ls, t_buf.pre_ls, R3NJ_LS_SIZE);
+        if (!t_clone && !(t_clone = (spu_context*)R3NJ_AALLOC(sizeof(spu_context)))) return;
+        u128* g = t_clone->gpr;
+        memcpy(g, t_buf.pre_gpr, 128 * sizeof(u128));
+        const int nrc2 = r3nj_kernel_run(k, t_buf.rep_ls, g);
+        if (nrc2 != nrc || r3nj_first_ls_diff(t_buf.rep_ls, t_buf.nat_ls) >= 0 ||
+            memcmp(g, t_buf.nat_gpr, 128 * sizeof(u128))) {
+            if (!s_races[k]++)
+                fprintf(stderr, "[native-jobs] %s self-check: the kernel did not repeat its result (call %u); kernel stays on\n",
+                        r3nj_kernel_name(k), t_blk.call);
+            return;
+        }
+        s_vbad[k]++;
+        g_r3nj_dead |= 1u << k;
+        if (!s_logged[k]++)
+            fprintf(stderr, "[native-jobs] %s %s on call %u (first LS diff 0x%05X native=%02X lifted=%02X, reg r%d; "
+                            "r80=%08X r3=%08X; repeated): kernel DISABLED, lifted code from now on\n",
+                    r3nj_kernel_name(k), bad == 2 ? "declined but wrote" : "MISMATCH", t_blk.call,
+                    lsd < 0 ? 0 : lsd, lsd < 0 ? 0 : t_buf.nat_ls[lsd], lsd < 0 ? 0 : ctx->ls[lsd], rd,
+                    t_buf.pre_gpr[80]._u32[0], t_buf.pre_gpr[3]._u32[0]);
+        return;
+    }
+    if (race && !s_races[k]++)
+        fprintf(stderr, "[native-jobs] %s self-check: LS bytes outside the block changed during it (another "
+                        "writer: race, not a kernel bug); kernel stays on\n", r3nj_kernel_name(k));
+    if (nrc && !race) s_vok[k]++;
 }
