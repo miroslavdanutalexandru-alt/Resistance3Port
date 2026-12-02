@@ -28436,7 +28436,7 @@ new file mode 100644
 index 0000000..4fde84e
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,648 @@
 +// R2PORT (GitHub issue #10): breadcrumb, quarantine and SEH guard of the shader preload (see port_r2preload.h).
 +
 +#include "Emu/RSX/port_r2preload.h"
@@ -28476,7 +28476,9 @@ index 0000000..4fde84e
 +		bool g_use_quarantine = true;
 +		bool g_use_breadcrumb = true;
 +		bool g_use_seh = true;
-+		bool g_serial = false;
++		std::atomic<bool> g_serial{ false }; // can be switched on mid-session by a driver fault (serial_after_fault)
++		std::atomic<bool> g_serial_fault{ false }; // g_serial forced on by a driver fault (this run, or the marker file)
++		std::string g_fault_marker_path;     // <shaders_cache>\driver_fault_serial.txt (issue #33)
 +		std::atomic<bool> g_faulted{ false };
 +
 +		// PORT_PIPE_SERIAL: the driver lock. Background creations yield to the others (port_r2pipe.h serial_policy).
@@ -28678,6 +28680,36 @@ index 0000000..4fde84e
 +			t_stage = stage;
 +			if (g_use_breadcrumb && !t_name) set_slot(stage);
 +		}
++
++		// Issue #33: the same driver instruction (nvoglv64.dll+0x11E0C26, GTX 1050) faulted on four different pipelines
++		// linked by two preload threads and a play-time compiler thread at once, and one play-time fault was followed by
++		// a deadlock inside the driver. Concurrent creates are the trigger, as on AMD (issue #10): after a fault every
++		// later creation goes through the PORT_PIPE_SERIAL gate, this run and the next ones (marker file). An explicit
++		// PORT_PIPE_SERIAL wins; PORT_PIPE_SERIAL_AFTER_FAULT=0 turns this off.
++		bool serial_after_fault_allowed()
++		{
++			const char* s = std::getenv("PORT_PIPE_SERIAL");
++			return !(s && *s) && ::r2pipe::env_int("PORT_PIPE_SERIAL_AFTER_FAULT", 1) != 0;
++		}
++
++		void serial_after_fault()
++		{
++			if (g_serial.load() || !serial_after_fault_allowed()) return;
++			g_serial_fault = true;
++			g_serial = true;
++			if (!g_fault_marker_path.empty())
++			{
++				if (FILE* f = std::fopen(g_fault_marker_path.c_str(), "ab"))
++				{
++					std::fprintf(f, "the driver faulted while creating a pipeline: pipelines are created one at a time "
++						"(delete this file to go back to parallel creation)\n");
++					std::fclose(f);
++				}
++			}
++			std::printf("[r2rsx] pipelines: created one at a time from now on, also in the next runs, after a driver fault "
++				"(shaders_cache\\driver_fault_serial.txt; delete it to retry in parallel; PORT_PIPE_SERIAL_AFTER_FAULT=0 off)\n");
++			std::fflush(stdout);
++		}
 +	}
 +
 +	void init(const std::string& cache_root)
@@ -28685,6 +28717,23 @@ index 0000000..4fde84e
 +		ensure_breadcrumb();
 +		std::call_once(g_init, [&]
 +		{
++			if (!cache_root.empty())
++			{
++				g_fault_marker_path = cache_root + "driver_fault_serial.txt";
++				if (!g_serial.load() && serial_after_fault_allowed())
++				{
++					if (FILE* f = std::fopen(g_fault_marker_path.c_str(), "rb"))
++					{
++						std::fclose(f);
++						g_serial_fault = true;
++						g_serial = true;
++						std::printf("[r2rsx] pipelines: created one at a time (the driver faulted on parallel creation in an earlier run; "
++							"delete shaders_cache\\driver_fault_serial.txt to retry in parallel, PORT_PIPE_SERIAL=0 / PORT_PIPE_SERIAL_AFTER_FAULT=0 off)\n");
++						std::fflush(stdout);
++					}
++				}
++			}
++
 +			if (g_use_quarantine && !cache_root.empty())
 +			{
 +				g_quarantine_path = cache_root + "preload_quarantine.txt";
@@ -28762,7 +28811,7 @@ index 0000000..4fde84e
 +	void configure(uint32_t vendor_id)
 +	{
 +		ensure_breadcrumb();
-+		g_serial = ::r2pipe::pipe_serialize(vendor_id);
++		g_serial = ::r2pipe::pipe_serialize(vendor_id) || g_serial_fault.load();
 +		g_policy = ::r2pipe::serial_policy_from_env();
 +		if (g_serial)
 +		{
@@ -28878,6 +28927,7 @@ index 0000000..4fde84e
 +		log_line("[r2rsx] shader preload: the driver faulted while linking %s: %s; pipeline skipped, preload stopped "
 +			"(PORT_PRELOAD_SEH=0 disables this guard)\n", name, what);
 +		if (t_name && !t_name->empty()) add_quarantine(name, "the driver faulted while a preload thread linked it");
++		serial_after_fault();
 +		return false;
 +#else
 +		*result = fn(ctx);
