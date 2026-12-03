@@ -371,6 +371,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Fight crash fix (animation tree) | **On**, Off | `R3_ANIM_BLEND_GUARD` (`0` = old) |
 | Advanced › Testing: new fixes | Ladder / Haven freeze fix (job 403) | **On**, Off | `SPU_J403_POP_FIX` (`0` = old) |
 | Advanced › Testing: new fixes | Audio stutter fix on 4-core CPUs (#33) | **On**, Off | `PORT_SCARCE_ZCULL_APPROX` (`0` = exact ZCULL counts even on CPUs with fewer than 6 cores) |
+| Advanced › Testing: new fixes | Mississippi freeze escape (#33) | **On** (10 s), Off | `R3_LEVELEND_ESCAPE` (seconds; `0` = old: wait forever) |
 | Advanced › Testing: new fixes | Smooth aiming with aim blur | **On**, Off | `R3_DOF_GPU_SELFCHECK` (`0` = old) |
 | Advanced › Testing: new fixes | Faster texture check | **On**, Off | `RSX_TEX_EXPIRY_FAST` (`0` = old) |
 | Advanced › Testing: new fixes | Native random-number job | **On** (test builds), Off | `R3_NATIVE_JOBS_MTSEED` (`1` = on; the game's own default is off) |

@@ -607,6 +607,11 @@ static void register_test_options()
                "visibility counts are estimated instead of waiting for the graphics card each frame (no effect on "
                "6+ cores). Off: exact counts on every CPU, as before.",
                "PORT_SCARCE_ZCULL_APPROX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // stubs.cpp (#33): chapter-end fios wait escape (func_00922304 hook)
+    add_option(SEC_PC, "t_levelescape", "Mississippi freeze escape (#33)",
+               "Black-screen freeze at the end of the Mississippi chapter. On: if the game's end-of-level wait makes "
+               "no progress for 10 seconds, the game moves on to the next chapter. Off: it waits forever, as before.",
+               "R3_LEVELEND_ESCAPE", { {"On  (fix, 10 s)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_scalemin", "Lines on the ground fix",
                "Black lines on the ground and noise lines at the bottom / right edge above 1x render resolution. "
                "On: the game's small helper images (240 pixels or less) stay at the PS3 size, as RPCS3 advises. "
