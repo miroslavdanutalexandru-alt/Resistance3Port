@@ -541,6 +541,11 @@ static void register_test_options()
                "boat) keep the fast blur. Off: the old behaviour, which gave up there and used the slow PS3 method "
                "(black or purple aim frames, stutter) for the rest of the session.",
                "R3_DOF_DEPTH_RELEARN", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    add_option(SEC_PC, "t_dofps3fix", "Aim blur fallback fix (firing)",
+               "Aiming down sights while the game's own aim blur runs (before the fast blur starts, or after it "
+               "gave up). On: black or purple blur frames, often while firing, show the previous good frame "
+               "instead. Off: the old behaviour.",
+               "R3_DOF_PS3_FALLBACK_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // port_rbattr.h (renderer, per-draw texture check)
     add_option(SEC_PC, "t_texexpiry", "Faster texture check  (performance)",
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
