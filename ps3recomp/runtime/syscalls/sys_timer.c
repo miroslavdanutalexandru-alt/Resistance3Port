@@ -526,9 +526,13 @@ static void write_be64(uint32_t addr, uint64_t val)
  *
  * r3 = microseconds
  * -----------------------------------------------------------------------*/
+/* Opt-in game diagnostic (R3: R3_LEVELEND_DIAG) that sees every usleep; unset = one null check. */
+void (*volatile g_ps3_usleep_diag)(void* ctx, uint64_t usec) = 0;
+
 int64_t sys_timer_usleep(ppu_context* ctx)
 {
     uint64_t usec = LV2_ARG_U64(ctx, 0);
+    { void (*d)(void*, uint64_t) = g_ps3_usleep_diag; if (d) d(ctx, usec); }
     { extern unsigned long long ps3_qpc_us(void);
       static int n=0; if (PS3_LOG_FIRST(n, 60))
         fprintf(stderr, "[WAIT] t=%lluus timer_usleep(%llu us) lr=0x%08llX cia=0x%08llX\n", ps3_qpc_us(),
