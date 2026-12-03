@@ -425,6 +425,7 @@ static long long fc_us(void)
 
 extern "C" void r2pf_toast(const char* title, const char* text, char badge);   /* r3_pcfeat.cpp */
 extern "C" void ps3_vfs_ps3game_fallback_ex(char* path, size_t cap, int reading);   /* sys_fs.c: guest path fallbacks */
+extern "C" void port_ft_exit(void);   /* port_frametime.h (r3_crash.inc, below) */
 static DWORD WINAPI frame_clock(LPVOID)
 {
     port_place_walker();
@@ -443,6 +444,7 @@ static DWORD WINAPI frame_clock(LPVOID)
         fprintf(stderr, "[rsx] RPCS3 RSX core (Vulkan) -- window open\n");
         while (rsx_null_backend_pump_messages() == 0) Sleep(4);
         rsx_featcov_dump("exit");
+        port_ft_exit();   /* frametimes_*.txt: ExitProcess skips atexit */
         ExitProcess(0);
     }
 
@@ -544,6 +546,7 @@ static DWORD WINAPI frame_clock(LPVOID)
                  * (frame_clock above); only clearing rsx_ok left it running headless */
                 fprintf(stderr, "[rsx] window closed -- exiting\n");
                 rsx_featcov_dump("exit");
+                port_ft_exit();
                 fflush(stdout); fflush(stderr);
                 ExitProcess(0);
             }
