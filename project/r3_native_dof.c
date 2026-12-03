@@ -1543,11 +1543,12 @@ static const char* fast_cmp_name(int st) { return st == 1 ? "exact" : st == 2 ? 
  * running does it wait, up to R3_DOF_GUARD_WAIT_MS (default 10), for that
  * job's label-77 store. Copies expire after R3_DOF_GUARD_MAX_MS (default 100)
  * or 2 flips. */
+static int s_ps3fix = 1;   /* R3_DOF_PS3_FALLBACK_FIX, see fuse_ps3_check */
 typedef struct {
     uint8_t* buf;
     long long t, frame;
     uint32_t serial;
-    int ps3, valid;
+    int ps3, valid, have;   /* have: buf holds an output (kept after valid expires) */
     uint64_t comp;     /* composite that used it, 0 = not used yet */
 } guard_copy;
 static int s_guard = 0, s_guard_wait_ms = 10, s_guard_max_ms = 100;
@@ -1561,6 +1562,7 @@ static volatile long s_guard_checks, s_guard_fixes, s_guard_waits, s_guard_late,
 /* frame of the last job 419 start / output: with no job for a while the composite reading 0x30030000 is the
  * game's normal non-aim frame (menus, loads, hip fire), not an unguarded aim-blur frame */
 static volatile long long s_gjob_frame = -0x40000000LL;
+static volatile int s_gjob_ps3;   /* the last job 419 ran on the PS3 path (not PC fast / GPU) */
 #define GUARD_IDLE_FRAMES 8
 
 static void guard_stamp(char* b, size_t n)
@@ -1574,6 +1576,7 @@ static void guard_begin(uint32_t serial, int ps3)
 {
     if (!s_gc[1].buf) return;
     s_gjob_frame = (long long)g_port_frame_no;
+    s_gjob_ps3 = ps3;
     s_gpend_serial = ps3 ? serial : 0;
 }
 
@@ -1588,7 +1591,7 @@ static void guard_take(uint32_t serial, int ps3)
                     (int32_t)(s_gc[0].serial - s_gc[1].serial) <= 0 ? &s_gc[0] : &s_gc[1];
     memcpy(c->buf, (vm_sudo_base ? vm_sudo_base : vm_base) + R3DOF_FAST_EA, R3DOF_FAST_REGION);
     LARGE_INTEGER t; QueryPerformanceCounter(&t);
-    c->t = t.QuadPart; c->frame = (long long)g_port_frame_no; c->serial = serial; c->ps3 = ps3; c->comp = 0; c->valid = 1;
+    c->t = t.QuadPart; c->frame = (long long)g_port_frame_no; c->serial = serial; c->ps3 = ps3; c->comp = 0; c->valid = 1; c->have = 1;
     if (s_gtimed_serial && s_gtimed_serial == serial) { c->comp = s_gtimed_comp ? s_gtimed_comp : ~0ull; s_gtimed_serial = 0; }
     /* older unused copies: their composite has gone (or never sampled guest memory) */
     for (int i = 0; i < 2; i++)
@@ -1651,6 +1654,14 @@ int r3_dof_guest_guard(uint8_t* sudo, uint32_t size, uint64_t comp)
             fflush(stderr);
         }
     }
+    if (!c && s_ps3fix && s_gjob_ps3 && (long long)g_port_frame_no - s_gjob_frame <= 2) {
+        /* R3_DOF_PS3_FALLBACK_FIX: aim frames, but no unused output (job still running, or this composite
+         * has no job of its own): the newest output of the last 2 frames instead of the light buffer */
+        for (int i = 0; i < 2; i++) {
+            guard_copy* k = &s_gc[i];
+            if (k->have && (long long)g_port_frame_no - k->frame <= 2 && (!c || (int32_t)(k->serial - c->serial) > 0)) c = k;
+        }
+    }
     if (!c) {
         ReleaseSRWLockExclusive(&s_gslock);
         if (!pend) {
@@ -1707,6 +1718,22 @@ int r3_dof_guest_guard(uint8_t* sudo, uint32_t size, uint64_t comp)
  * the output is replaced by a neutral one (A = 0: the composite shows the sharp
  * scene) and the probe is not counted. The fast path's first frame (no last good
  * output to hold) gets the same neutral output. */
+/* R3_DOF_PS3_FALLBACK_FIX (default 1; 0 = the checks above only): once PC fast
+ * gave up (or before it armed) every aim frame runs job 419 on the PS3 path, and
+ * its input was only checked on probe frames. When firing (muzzle flash,
+ * explosions) the job often read a black or FP16-garbled light buffer and its
+ * blurred black / purple output covered the scene (black frames with magenta
+ * blobs, 2026-12-03 run after the boat). Now every PS3-path job's input is
+ * checked from the job's own linear colour copy (s_ccopy, still intact at its
+ * label-77 store), a bad frame shows the last good PS3 output (at most 3 frames
+ * in a row, from the last 3 frames) or else the sharp scene, and a composite
+ * that finds no unused output (job still running or none this frame) right
+ * after aim frames gets the newest output again instead of the light buffer. */
+static uint8_t* s_pgood;
+static r3dof_fast_geom s_pgood_geo;
+static long long s_pgood_frame = -0x40000000LL;
+static int s_phold_run;
+
 static int s_fuse = 1;
 static volatile uint32_t s_fuse_serial;      /* PS3-path job whose output is checked before its label-77 store */
 static volatile uint32_t s_fuse_bad_serial;  /* neutralised: its probe is not counted */
@@ -1734,6 +1761,8 @@ static void fuse_ps3_check(uint32_t serial)
     AcquireSRWLockExclusive(&s_flock);
     r3dof_fast_geom g = s_geo;
     const int probe = s_probe_serial == serial && s_preg_ok;
+    const fast_copy cc = s_ccopy;
+    const uint32_t cin = s_geo_cin;
     int dof_off = 0;
     for (int i = 0; i < FAST_NREC; i++) if (s_frec[i].serial == serial) { dof_off = s_frec[i].dof_off; break; }
     ReleaseSRWLockExclusive(&s_flock);
@@ -1742,26 +1771,44 @@ static void fuse_ps3_check(uint32_t serial)
     const uint32_t npx = g.w * g.h;
     AcquireSRWLockExclusive(&s_fwork);
     InterlockedIncrement(&s_fuse_checks);
-    int dark = 0, fp16 = 0;
+    int dark = 0, fp16 = 0, inknown = probe;
     if (probe) {
         r3dof_fast_detile(&g, s_preg, 0, s_wc);
         dark = r3dof_fast_dark_permille(s_wc, npx, 7);
         fp16 = dark < R3DOF_FAST_BLACK_PM && r3dof_fast_fp16_garbled(s_wc, g.w, g.h);
+    } else if (s_ps3fix && cc.ea && cc.in == cin && cc.pitch >= g.w * 4u) {
+        /* R3_DOF_PS3_FALLBACK_FIX: the input this job used, from its linear colour copy */
+        const uint8_t* src = hj_mem(cc.ea, (g.h - 1u) * cc.pitch + g.w * 4u);
+        if (src) {
+            for (uint32_t y = 0; y < g.h; y++) memcpy(s_wc + (size_t)y * g.w * 4u, src + (size_t)y * cc.pitch, g.w * 4u);
+            dark = r3dof_fast_dark_permille(s_wc, npx, 7);
+            fp16 = dark < R3DOF_FAST_BLACK_PM && r3dof_fast_fp16_garbled(s_wc, g.w, g.h);
+            inknown = 1;
+        }
     }
     r3dof_fast_detile(&g, rd, 0, s_wo);
     const int sat = r3dof_fast_coc_sat_permille(s_wo, npx, 7);
     /* Zero parameters: on the SPU the CoC is sat(x*0 + 0) * 0 = 0 everywhere (no inf/NaN in SPU floats), so the
      * PS3 shows the sharp scene; the recompiled job's IEEE maths turns the zero depth terms into inf/NaN and a
      * partly garbled output that the saturation test lets through (purple hip-fire frames). Neutral = the PS3's output. */
-    const int why = dof_off ? 4 : r3dof_fast_bad_frame(probe, dark, fp16, sat);
+    const int why = dof_off ? 4 : r3dof_fast_bad_frame(inknown, dark, fp16, sat);
+    int held = 0;
     if (why) {
-        memset(s_wo, 0, (size_t)npx * 4u);
+        if (s_pgood && why != 4 && s_phold_run < 3 && !memcmp(&s_pgood_geo, &g, sizeof g) &&
+            (long long)g_port_frame_no - s_pgood_frame <= 3) {
+            memcpy(s_wo, s_pgood, (size_t)npx * 4u);   /* R3_DOF_PS3_FALLBACK_FIX: the last good PS3 output */
+            s_phold_run++;
+            held = 1;
+        } else memset(s_wo, 0, (size_t)npx * 4u);
         r3dof_fast_encode(&g, vm_base + R3DOF_FAST_EA, s_wo);
         if (g_spu_put_hook) g_spu_put_hook(R3DOF_FAST_EA, R3DOF_FAST_REGION);
         if (probe) s_fuse_bad_serial = serial;
+    } else if (s_pgood) {
+        memcpy(s_pgood, s_wo, (size_t)npx * 4u);
+        s_pgood_geo = g; s_pgood_frame = (long long)g_port_frame_no; s_phold_run = 0;
     }
     ReleaseSRWLockExclusive(&s_fwork);
-    if (why) fuse_log(serial, probe ? "PS3-path probe" : "PS3 path", why, dark, sat);
+    if (why) fuse_log(serial, held ? "PS3 path, last good output shown instead" : probe ? "PS3-path probe" : "PS3 path", why, dark, sat);
 }
 
 /* semfix: an SPU stored a label. Label 77 during a probe = job 419 is done. */
@@ -2716,6 +2763,8 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
                     s_fgate, s_fgate_ms, s_bhold, 10);
     s_block_stale = port_native_parse_bool(getenv("R3_DOF_FAST_BLOCK_STALE"), 1);
             s_zrelearn = port_native_parse_bool(getenv("R3_DOF_DEPTH_RELEARN"), 1);
+            s_ps3fix = port_native_parse_bool(getenv("R3_DOF_PS3_FALLBACK_FIX"), 1);
+            if (s_ps3fix && !(s_pgood = (uint8_t*)_aligned_malloc(img, 64))) s_ps3fix = 0;
             s_guard = port_native_parse_bool(getenv("R3_DOF_GUEST_GUARD"), 1);
             s_guard_wait_ms = env_int("R3_DOF_GUARD_WAIT_MS", 10); if (s_guard_wait_ms < 0) s_guard_wait_ms = 0;
             s_guard_max_ms = env_int("R3_DOF_GUARD_MAX_MS", 100); if (s_guard_max_ms < 1) s_guard_max_ms = 1;
