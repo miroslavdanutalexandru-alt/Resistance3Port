@@ -632,6 +632,34 @@ static void register_test_options()
                "60 frames and that newer ones have fully drawn over are released once render targets use more than "
                "a quarter of video memory. Off: they are all kept, as before.",
                "RSX_SURFACE_TRIM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKRecordThread.cpp / VKSplit2.h / VKR2Upscaler.cpp: RSX_RECORD_THREAD, RSX_SPLIT2 and RSX_PIPE_SPLIT default to
+    // RSX_HELPER_THREADS (unset = on); each still wins when set by hand
+    add_option(SEC_PC, "t_helperthreads", "Renderer helper threads  (frame rate)",
+               "The graphics thread hands its Vulkan command recording and per-draw constant work to helper threads "
+               "(as in Resistance 2). In busy scenes the graphics thread is the bottleneck, so this raises the frame "
+               "rate on CPUs with 6 or more cores. Turn it off if you see flicker, missing objects or crashes. "
+               "Off: everything on the graphics thread, as before.",
+               "RSX_HELPER_THREADS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2PcExtras.cpp r2pc_reflex_skip / VKR2FrameGen.cpp (game-thread waits measured in r3_pcextra.cpp)
+    add_option(SEC_PC, "t_reflex_auto", "Skip Reflex wait when the game already waits  (frame rate)",
+               "With Reflex on, the game thread was also put to sleep before each frame even when it then waited for "
+               "the graphics thread anyway, losing up to several ms a frame. On: that sleep is skipped while the game "
+               "thread already waits 2 ms or more a frame. Off: always sleep, as before.",
+               "R3_REFLEX_SLEEP_AUTO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXZCULL.cpp RSX_OCC_PRECISE
+    add_option(SEC_PC, "t_occ_precise_hot", "Send awaited visibility checks sooner  (frame rate)",
+               "Visibility checks (light flares, occlusion) that the game recently waited for are sent to the GPU "
+               "straight away instead of waiting their turn, so the game waits less. Same picture. Off: as before.",
+               "RSX_OCC_PRECISE_HOT", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXZCULL.cpp find_query / r2_pop_retired
+    add_option(SEC_PC, "t_zcull_find", "Faster occlusion checks  (performance)",
+               "The graphics thread no longer searches the whole list of pending visibility checks when the answer "
+               "is already known. Same picture. Off: the old search.",
+               "RSX_ZCULL_FIND_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_zcull_retire", "Faster occlusion clean-up  (performance)",
+               "Finished visibility checks are removed from the front of the list instead of moving the whole list "
+               "each time. Same picture. Off: the old way.",
+               "RSX_ZCULL_RETIRE_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
