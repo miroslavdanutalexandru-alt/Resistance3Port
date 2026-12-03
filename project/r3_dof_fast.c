@@ -67,7 +67,7 @@ int r3dof_fast_geom_ok(const r3dof_fast_geom* g)
         return 0;
     for (uint32_t y = 0; y < g->h; y++)
         for (uint32_t x = 0; x < g->w * 4u; x += 32)
-            if (r3dof_tile_off(g->bank, y, x) + 32u > R3DOF_FAST_REGION || r3dof_tile_off(g->bank, y, g->zx + x) + 32u > R3DOF_FAST_REGION)
+            if (r3dof_tile_off(g->bank, y, x) + 32u > R3DOF_FAST_REGION || r3dof_tile_off(g->bank, y, g->zx + x) + 32u > R3DOF_FAST_READ)
                 return 0;
     return 1;
 }
