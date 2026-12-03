@@ -6973,10 +6973,10 @@ index 8044044..dd1ab5d 100644
  		std::vector<u32> constant_offsets;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
-index 37bbff0..d55c3cb 100644
+index 37bbff0..ea05dfc 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
-@@ -163,8 +163,45 @@ namespace glsl
+@@ -163,8 +163,49 @@ namespace glsl
  			;
  	}
  
@@ -7008,6 +7008,10 @@ index 37bbff0..d55c3cb 100644
 +					"\n#ifdef R3_OWNER_OK\n"
 +					"\t// ...and the owner buffer to pixels where this very triangle was the nearest one (exact, no window)\n"
 +					"\tif (!eq_pass && _test_bit(rop_control, 27)) eq_pass = R3_OWNER_OK;\n"
++					"#ifdef R3_OWNER_EDGE_OK\n"
++					"\t// RSX_EQ_SKIN_ID_EDGE: an edge pixel the pre-pass gave to a neighbour triangle of the same draw at the same depth\n"
++					"\tif (!eq_pass && _test_bit(rop_control, 27)) eq_pass = R3_OWNER_EDGE_OK(srcDepth, r3_fw);\n"
++					"#endif\n"
 +					"#else\n"
 +					"\tif (!eq_pass && _test_bit(rop_control, 27) && dstDepth <= srcDepth)\n"
 +					"\t{\n"
@@ -7023,7 +7027,7 @@ index 37bbff0..d55c3cb 100644
  		OS <<
  			#include "GLSLSnippets/RSXProg/RSXROPEpilogue.glsl"
  			;
-@@ -216,6 +253,7 @@ namespace glsl
+@@ -216,6 +257,7 @@ namespace glsl
  				{ "FRAG_DEPTH_24_BIT           ", rsx::ROP_control_bits::FRAG_DEPTH_24_BIT },
  				{ "FRAG_DEPTH_FLOAT_BIT        ", rsx::ROP_control_bits::FRAG_DEPTH_FLOAT_BIT },
  				{ "DEPTH_CLAMP_ENABLE_BIT      ", rsx::ROP_control_bits::DEPTH_CLAMP_ENABLE_BIT },
@@ -7031,7 +7035,7 @@ index 37bbff0..d55c3cb 100644
  				{ "MRT_CHANNEL_REMAP_OFFSET    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET },
  				{ "MRT_CHANNEL_REMAP_LENGTH    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_NUM_BITS },
  				{ "MRT_BLEND_TARGETS_OFFSET    ", rsx::ROP_control_bits::MRT_BLEND_TARGETS_OFFSET },
-@@ -223,6 +261,25 @@ namespace glsl
+@@ -223,6 +265,25 @@ namespace glsl
  				{ "ROP_CMD_MASK                ", rsx::ROP_control_bits::ROP_CMD_MASK }
  			});
  
@@ -7057,7 +7061,7 @@ index 37bbff0..d55c3cb 100644
  			if (props.ROP_channel_remap)
  			{
  				program_common::define_glsl_constants<rsx::ROP_channel_remap>(OS,
-@@ -739,11 +796,22 @@ namespace glsl
+@@ -739,11 +800,22 @@ namespace glsl
  				(reg.name.starts_with("diff_color"sv) || reg.name.starts_with("spec_color"sv));
  		};
  
@@ -7081,7 +7085,7 @@ index 37bbff0..d55c3cb 100644
  					<< reg.type << " " << reg.name << ";\n";
  			}
  
-@@ -768,6 +836,25 @@ namespace glsl
+@@ -768,6 +840,25 @@ namespace glsl
  			"	const vec4 p20 = v[2] - v[0];\n"
  			"	return v[0] + p10 * $gl_BaryCoord.y + p20 * $gl_BaryCoord.z;\n"
  			"}\n\n";
@@ -7107,7 +7111,7 @@ index 37bbff0..d55c3cb 100644
  		OS << fmt::replace_all(interpolate_function_block, {{ "$gl_BaryCoord", "gl_BaryCoord"s + std::string(ext_flavour) }});
  
  		for (const auto& reg : varying_list)
-@@ -776,6 +863,10 @@ namespace glsl
+@@ -776,6 +867,10 @@ namespace glsl
  			{
  				OS << "vec4 " << reg.name << " = " << reg.name << "_raw[2];\n";
  			}
@@ -7119,7 +7123,7 @@ index 37bbff0..d55c3cb 100644
  			{
  				OS << "vec4 " << reg.name << " = _interpolate_varying3(" << reg.name << "_raw);\n";
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.h b/rpcs3/Emu/RSX/Program/GLSLCommon.h
-index 5d929dc..b86154d 100644
+index 5d929dc..473cd8f 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.h
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.h
 @@ -1,4 +1,5 @@
@@ -7145,7 +7149,7 @@ index 5d929dc..b86154d 100644
  
  		void set_alpha_test_func(uint func) { value |= (func << ROP_control_bits::ALPHA_FUNC_OFFSET); }
  		void set_msaa_control(uint ctrl) { value |= (ctrl << ROP_control_bits::MSAA_SAMPLE_CTRL_OFFSET); }
-@@ -60,6 +64,205 @@ namespace rsx
+@@ -60,6 +64,225 @@ namespace rsx
  		void set_output_remap(uint remap) { value |= (remap << ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET); }
  		void set_blend_target_mask(uint mask) { value |= ((mask & 0xF) << ROP_control_bits::MRT_BLEND_TARGETS_OFFSET); }
  	};
@@ -7347,6 +7351,26 @@ index 5d929dc..b86154d 100644
 +			return static_cast<float>(n < 0.1 ? 0.1 : n > 200. ? 200. : n);
 +		}();
 +		return pm;
++	}
++
++	// R3PORT #43 RSX_EQ_SKIN_ID_EDGE (default 1.5 px, 0 = off): with the per-triangle owner buffer, the redraw and its
++	// pre-pass rasterise the shared edges of neighbouring triangles slightly differently (different vertex programs),
++	// so an edge pixel can belong to triangle A in the pre-pass and to triangle B in the redraw: no triangle redraws it
++	// and the pre-pass colour shows as a lattice of rainbow lines along the triangle edges of the neck (#43, test run 1).
++	// The redraw also passes where the owner is another triangle OF THE SAME DRAW whose stored depth lies within this many
++	// pixels of depth slope of the fragment (a neighbour sharing the edge); the mouth / eye sockets lie far behind it.
++	inline float r3_skin_id_edge()
++	{
++		static const float k = []() -> float
++		{
++			const char* e = std::getenv("RSX_EQ_SKIN_ID_EDGE");
++			if (!e || !*e) return 1.5f;
++			char* end = nullptr;
++			const double n = std::strtod(e, &end);
++			if (end == e || *end || !(n >= 0.)) return 1.5f;
++			return static_cast<float>(n > 16. ? 16. : n);
++		}();
++		return k;
 +	}
  }
  
@@ -12196,7 +12220,7 @@ index 2c736de..80602cb 100644
  	return true;
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
-index 439cd37..a3044ff 100644
+index 439cd37..e5b0105 100644
 --- a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
 @@ -5,6 +5,45 @@
@@ -12284,7 +12308,7 @@ index 439cd37..a3044ff 100644
  	glsl::insert_subheader_block(OS);
  }
  
-@@ -271,6 +328,49 @@ void VKFragmentDecompilerThread::insertConstants(std::stringstream & OS)
+@@ -271,6 +328,64 @@ void VKFragmentDecompilerThread::insertConstants(std::stringstream & OS)
  		));
  	}
  
@@ -12320,6 +12344,21 @@ index 439cd37..a3044ff 100644
 +				"	return unpackUint2x32(~r3_own[i]).x == _r3_own_id(rop);\n"
 +				"}\n\n"
 +				"#define R3_OWNER_OK _r3_owner_ok(rop_control)\n\n";
++
++			if (rsx::r3_skin_id_edge() > 0.f)
++			{
++				// RSX_EQ_SKIN_ID_EDGE (GLSLCommon.h): the edge pixel's owner is a neighbour of this draw at the same depth
++				OS <<
++					"bool _r3_owner_edge_ok(const in uint rop, const in float z, const in float fw)\n"
++					"{\n"
++					"	const uint i = _r3_own_index();\n"
++					"	if (i >= uint(r3_own.length())) return false;\n"
++					"	const uvec2 o = unpackUint2x32(~r3_own[i]);\n"
++					"	if ((o.x >> 28) != ((rop >> 4) & 15u)) return false;\n"
++					"	return abs(z - uintBitsToFloat(o.y)) <= fw * float(" << rsx::r3_skin_id_edge() << ");\n"
++					"}\n\n"
++					"#define R3_OWNER_EDGE_OK(z, fw) _r3_owner_edge_ok(rop_control, z, fw)\n\n";
++			}
 +		}
 +
 +		inputs.push_back(vk::glsl::program_input::make(
@@ -12334,7 +12373,7 @@ index 439cd37..a3044ff 100644
  	if (m_prog.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING)
  	{
  		const std::string_view att_type = (m_prog.ctrl & RSX_SHADER_CONTROL_ROP_MULTISAMPLED)
-@@ -449,6 +549,49 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
+@@ -449,6 +564,49 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
  		"#define texture_base_index _fs_texture_base_index\n"
  		"#define TEX_PARAM(index) texture_parameters_##index\n\n";
  
@@ -12384,7 +12423,7 @@ index 439cd37..a3044ff 100644
  	glsl::insert_glsl_legacy_function(OS, m_shader_props);
  }
  
-@@ -557,9 +700,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -557,9 +715,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  		RSX_SHADER_CONTROL_EMULATE_DEPTH_COMPARE |
  		RSX_SHADER_CONTROL_ROP_OUTPUT_REMAP |
  		RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING |
@@ -12401,7 +12440,7 @@ index 439cd37..a3044ff 100644
  	{
  		OS << "	const uint rop_control = fs_contexts[_fs_context_offset].rop_control;\n";
  
-@@ -573,6 +721,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -573,6 +736,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  
  	::glsl::insert_rop_init(OS, m_prog.mrt_buffers_count);
  
@@ -12412,7 +12451,7 @@ index 439cd37..a3044ff 100644
  	OS << "\n" << "	fs_main();\n\n";
  
  	if (m_prog.ctrl & RSX_SHADER_CONTROL_DISABLE_EARLY_Z)
-@@ -594,6 +746,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -594,6 +761,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  			// https://www.khronos.org/registry/OpenGL/extensions/NV/NV_fragment_program.txt
  
  			// NOTE: Depth writes are unclamped. Targeted hardware tests disprove the theory that depth must be clamped.
@@ -12431,7 +12470,7 @@ index 439cd37..a3044ff 100644
  			OS << "	gl_FragDepth = r1.z;\n";
  		}
  		else
-@@ -603,6 +767,22 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -603,6 +782,22 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  		}
  	}
  
@@ -12454,7 +12493,7 @@ index 439cd37..a3044ff 100644
  	glsl::insert_fragment_epilogue(OS, m_shader_props);
  
  	OS << "}\n";
-@@ -633,7 +813,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
+@@ -633,7 +828,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
  		decompiler.device_props.has_native_half_support = pdev->get_shader_types_support().allow_float16;
  	}
  
@@ -12494,7 +12533,7 @@ index ea9144b..9005db1 100644
  	} binding_table;
  
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..838c71d 100644
+index b101a27..587e99d 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -21,10 +21,30 @@
@@ -13873,7 +13912,7 @@ index b101a27..838c71d 100644
  	if (!m_program)
  	{
  		fmt::throw_exception("Unreachable right now");
-@@ -2042,21 +3000,136 @@ void VKGSRender::load_program_env()
+@@ -2042,21 +3000,137 @@ void VKGSRender::load_program_env()
  
  	const bool update_transform_constants = m_stale_constants.test(rsx::draw_state_t::group::transform_constants);
  	const bool update_fragment_constants = m_stale_constants.test(rsx::draw_state_t::group::fragment_constants);
@@ -13935,8 +13974,9 @@ index b101a27..838c71d 100644
 +			if (!g_r3_sid.surfs.contains(key) && !g_r3_sid.denied.contains(key) && g_r3_sid.surfs.size() < 8)
 +			{
 +				g_r3_sid.surfs.try_emplace(key);
-+				std::printf("[r2rsx] R3 #43 RSX_EQ_SKIN_ID: owner tags on depth surface %u:0x%08X (slope %.1f px, cap %.1f permille; RSX_EQ_SKIN_ID=0 disables)\n",
-+					static_cast<u32>(key >> 32), static_cast<u32>(key), static_cast<double>(rsx::r3_skin_id_slope()), static_cast<double>(rsx::r3_skin_id_permille()));
++				std::printf("[r2rsx] R3 #43 RSX_EQ_SKIN_ID: owner tags on depth surface %u:0x%08X (slope %.1f px, cap %.1f permille, edge %.1f px; RSX_EQ_SKIN_ID=0 disables)\n",
++					static_cast<u32>(key >> 32), static_cast<u32>(key), static_cast<double>(rsx::r3_skin_id_slope()), static_cast<double>(rsx::r3_skin_id_permille()),
++					static_cast<double>(rsx::r3_skin_id_edge()));
 +				std::fflush(stdout);
 +			}
 +		}
@@ -14013,7 +14053,7 @@ index b101a27..838c71d 100644
  
  		m_vertex_env_ring_info.unmap();
  		m_vertex_env_dynamic_offset = mem;
-@@ -2067,6 +3140,7 @@ void VKGSRender::load_program_env()
+@@ -2067,6 +3141,7 @@ void VKGSRender::load_program_env()
  
  	if (update_instancing_data)
  	{
@@ -14021,7 +14061,7 @@ index b101a27..838c71d 100644
  		// Combines transform load + instancing lookup table
  		const auto alignment = m_device->gpu().get_limits().minStorageBufferOffsetAlignment;
  		usz indirection_table_offset = 0;
-@@ -2093,6 +3167,22 @@ void VKGSRender::load_program_env()
+@@ -2093,6 +3168,22 @@ void VKGSRender::load_program_env()
  	}
  	else if (update_transform_constants)
  	{
@@ -14044,7 +14084,7 @@ index b101a27..838c71d 100644
  		// Transform constants
  		usz mem_offset = 0;
  		auto alloc_storage = [&](usz size) -> std::pair<void*, usz>
-@@ -2102,15 +3192,44 @@ void VKGSRender::load_program_env()
+@@ -2102,15 +3193,44 @@ void VKGSRender::load_program_env()
  		};
  
  		auto io_buf = rsx::io_buffer(alloc_storage);
@@ -14090,7 +14130,7 @@ index b101a27..838c71d 100644
  		}
  	}
  
-@@ -2119,6 +3238,7 @@ void VKGSRender::load_program_env()
+@@ -2119,6 +3239,7 @@ void VKGSRender::load_program_env()
  		// Fragment constants
  		if (fragment_constants_size)
  		{
@@ -14098,7 +14138,7 @@ index b101a27..838c71d 100644
  			m_fragment_constants_dynamic_offset = m_fragment_constants_allocator->alloc_bytes(fragment_constants_size);
  			auto buf = m_fragment_constants_ring_info.map(m_fragment_constants_dynamic_offset, fragment_constants_size);
  
-@@ -2134,10 +3254,23 @@ void VKGSRender::load_program_env()
+@@ -2134,10 +3255,23 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_env)
  	{
@@ -14123,7 +14163,7 @@ index b101a27..838c71d 100644
  		m_fragment_env_ring_info.unmap();
  
  		m_fragment_env_buffer_info = m_fragment_env_ring_info.window<32>(m_fragment_env_dynamic_offset, 32, gpu_limits.maxUniformBufferRange);
-@@ -2146,10 +3279,12 @@ void VKGSRender::load_program_env()
+@@ -2146,10 +3280,12 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_texture_env)
  	{
@@ -14136,7 +14176,7 @@ index b101a27..838c71d 100644
  		m_fragment_texture_params_ring_info.unmap();
  
  		m_fragment_texture_params_buffer_info = m_fragment_texture_params_ring_info.window<768>(m_texture_parameters_dynamic_offset, 768, gpu_limits.maxUniformBufferRange);
-@@ -2198,12 +3333,18 @@ void VKGSRender::load_program_env()
+@@ -2198,12 +3334,18 @@ void VKGSRender::load_program_env()
  		}
  	}
  
@@ -14155,7 +14195,7 @@ index b101a27..838c71d 100644
  	if (m_vs_binding_table->cbuf_location != umax)
  	{
  		m_program->bind_uniform(m_vertex_constants_buffer_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->cbuf_location);
-@@ -2420,6 +3561,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
+@@ -2420,6 +3562,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
  void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore wait_semaphore, VkSemaphore signal_semaphore, VkPipelineStageFlags pipeline_stage_flags)
  {
  	ensure(!m_queue_status.test_and_set(flush_queue_state::flushing));
@@ -14163,7 +14203,7 @@ index b101a27..838c71d 100644
  
  	// Host MM sync before executing anything on the GPU
  	rsx::mm_flush();
-@@ -2473,6 +3615,8 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2473,6 +3616,8 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_current_command_buffer->flags &= ~vk::command_buffer::cb_has_open_query;
  	}
  
@@ -14172,7 +14212,7 @@ index b101a27..838c71d 100644
  	if (m_host_dma_ctrl && m_host_dma_ctrl->host_ctx()->needs_label_release())
  	{
  		vkCmdUpdateBuffer(*m_current_command_buffer,
-@@ -2484,8 +3628,10 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2484,8 +3629,10 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_host_dma_ctrl->host_ctx()->on_label_release();
  	}
  
@@ -14183,7 +14223,7 @@ index b101a27..838c71d 100644
  
  	// Supporting concurrent access vastly simplifies this logic.
  	// Instead of doing CB slice injection, we can just chain these together logically with the async stream going first
-@@ -2518,7 +3664,12 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2518,7 +3665,12 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		primary_submit_info.queue_signal(signal_semaphore);
  	}
  
@@ -14196,7 +14236,7 @@ index b101a27..838c71d 100644
  
  	m_queue_status.clear(flush_queue_state::flushing);
  }
-@@ -2533,9 +3684,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2533,9 +3685,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	if (m_draw_fbo && layout.ignore_change)
  	{
  		// Nothing has changed, we're still using the same framebuffer
@@ -14243,7 +14283,7 @@ index b101a27..838c71d 100644
  	res()->surface_cache.prepare_render_target(*m_current_command_buffer,
  		m_ctx->fb.layout.color_format, m_ctx->fb.layout.depth_format,
  		m_ctx->fb.layout.width, m_ctx->fb.layout.height,
-@@ -2544,18 +3732,69 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2544,18 +3733,69 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.layout.actual_color_pitch, m_ctx->fb.layout.actual_zeta_pitch,
  		RSX(m_ctx)->resolution_scaling_config);
  
@@ -14317,7 +14357,7 @@ index b101a27..838c71d 100644
  		}
  
  		m_ctx->fb.surface_info[i].address = m_ctx->fb.surface_info[i].pitch = 0;
-@@ -2573,6 +3812,8 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2573,6 +3813,8 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			const utils::address_range32 surface_range = m_ctx->fb.depth_surface_info.get_memory_range();
  			res()->texture_cache.set_memory_read_flags(surface_range, rsx::memory_read_flags::flush_once);
  			res()->texture_cache.flush_if_cache_miss_likely(*m_current_command_buffer, surface_range);
@@ -14326,7 +14366,7 @@ index b101a27..838c71d 100644
  		}
  
  		m_ctx->fb.depth_surface_info.address = m_ctx->fb.depth_surface_info.pitch = 0;
-@@ -2583,6 +3824,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2583,6 +3825,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.depth_surface_info.samples = samples;
  	}
  
@@ -14338,7 +14378,7 @@ index b101a27..838c71d 100644
  	// Bind created rtts as current fbo...
  	const auto draw_buffers = rsx::utility::get_rtt_indexes(m_ctx->fb.layout.target);
  	m_draw_buffers.clear();
-@@ -2618,11 +3864,28 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2618,11 +3865,28 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	// Before messing with memory properties, flush command queue if there are dma transfers queued up
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  	{
@@ -14367,7 +14407,7 @@ index b101a27..838c71d 100644
  		for (auto& surface : res()->surface_cache.superseded_surfaces)
  		{
  			res()->texture_cache.discard_framebuffer_memory_region(*m_current_command_buffer, surface->get_memory_range());
-@@ -2630,13 +3893,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2630,13 +3894,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.superseded_surfaces.clear();
  	}
@@ -14383,7 +14423,7 @@ index b101a27..838c71d 100644
  
  			if (lock &&
  #ifdef TEXTURE_CACHE_DEBUG
-@@ -2666,13 +3930,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2666,13 +3931,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.orphaned_surfaces.clear();
  	}
@@ -14399,7 +14439,7 @@ index b101a27..838c71d 100644
  		{
  			res()->texture_cache.lock_memory_region(
  				*m_current_command_buffer, res()->surface_cache.m_bound_render_targets[index].second, surface_range, true,
-@@ -2684,6 +3949,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2684,6 +3950,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			res()->texture_cache.commit_framebuffer_memory_region(*m_current_command_buffer, surface_range);
  		}
  	}
@@ -14407,7 +14447,7 @@ index b101a27..838c71d 100644
  
  	if (m_ctx->fb.depth_surface_info.address && m_ctx->fb.depth_surface_info.pitch)
  	{
-@@ -2701,6 +3967,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2701,6 +3968,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		}
  	}
  
@@ -14424,7 +14464,7 @@ index b101a27..838c71d 100644
  	std::vector<u8> input_attachments{};
  	if ((m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) &&
  		!m_ctx->draw_state.dirty.test(rsx::draw_state_t::group::fragment_program))
-@@ -2737,6 +4013,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2737,6 +4014,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	m_draw_fbo->add_ref();
  
  	set_viewport();
@@ -14432,7 +14472,7 @@ index b101a27..838c71d 100644
  	return true;
  }
  
-@@ -2758,11 +4035,28 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,11 +4036,28 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -14461,7 +14501,7 @@ index b101a27..838c71d 100644
  		if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  		{
  			// A dma transfer has been queued onto this cb
-@@ -2826,20 +4120,65 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,20 +4121,65 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -14527,7 +14567,7 @@ index b101a27..838c71d 100644
  			std::lock_guard lock(m_flush_queue_mutex);
  			flush_command_queue();
  
-@@ -2852,7 +4191,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4192,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
