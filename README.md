@@ -365,6 +365,9 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Interface & Notifications › Movies | Skip unwatched movies | **On**, Off | `R3_CUTSCENE_SKIP_ALL` (`0` = off: only movies already seen; needs Hold to skip movies) |
 | Interface & Notifications › Movies | Show cutscene skip hint | **Auto**, On, Off | `PORT_SKIP_HINT` (unset = Auto: shown when Skip unwatched movies is on, since every story movie can then be skipped; `1` = on; `0` = off; `R3_SKIP_HINT` also read) |
 | Advanced › Testing: new fixes | Rainbow neck fix (owner buffer) | **On**, Off | `RSX_EQ_SKIN_ID` (`0` = old depth test; issue #43) |
+| Advanced › Testing: new fixes | Green surfaces: exact vertex math | **Skinned only**, All, Off | `RSX_VP_PRECISE_ALL` (empty = 1, `2` = every vertex program, try for #48 green surfaces; `0` = old) |
+| Advanced › Testing: new fixes | Rainbow neck: wider depth window | **Off**, On | `RSX_EQ_SKIN_FAR=1` (A/B for #43 / #48) |
+| Advanced › Testing: new fixes | Dark bodies fix | **On**, Off | `RSX_FX_SMAP_SKIP` (`0` = old: effect targets over a shadow map's memory were scaled too; #41) |
 | Advanced › Testing: new fixes | Fight crash fix (animation tree) | **On**, Off | `R3_ANIM_BLEND_GUARD` (`0` = old) |
 | Advanced › Testing: new fixes | Ladder / Haven freeze fix (job 403) | **On**, Off | `SPU_J403_POP_FIX` (`0` = old) |
 | Advanced › Testing: new fixes | Smooth aiming with aim blur | **On**, Off | `R3_DOF_GPU_SELFCHECK` (`0` = old) |

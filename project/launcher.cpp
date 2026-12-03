@@ -500,6 +500,24 @@ static void register_test_options()
                "character marks its own pixels, so its second (material) pass lands exactly on them. Off: the old "
                "depth test (the neck can show the rainbow again).",
                "RSX_EQ_SKIN_ID", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Gfx.cpp RSX_VP_PRECISE_ALL (issue #48 green surfaces; A/B, game default "skinned only")
+    add_option(SEC_PC, "t_vpprecise", "Green surfaces: exact vertex math  (try)",
+               "Issue #48: green patches on walls, floors or objects. Skinned only: the normal setting (exact math for "
+               "characters). All: exact math for every 3D model so both drawing passes line up; try it if you see green "
+               "surfaces (the first start recompiles all shaders once). Off: the old 0.3.1 behaviour.",
+               "RSX_VP_PRECISE_ALL", { {"Skinned only  (normal)", ""}, {"All  (try for green)", "2"}, {"Off  (old)", "0"} },
+               0, {}, "rpcs3");
+    add_option(SEC_PC, "t_skinfar", "Rainbow neck: wider depth window  (try)",
+               "Issue #43 / #48: if the rainbow neck or green skin still shows, On also lets a character's material pass "
+               "land slightly behind the earlier pass. Off: the normal setting (a hand or collar can never be painted "
+               "over by the neck).",
+               "RSX_EQ_SKIN_FAR", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0, {}, "rpcs3");
+    // VKR2Gfx.cpp RSX_FX_SMAP_SKIP (issue #41)
+    add_option(SEC_PC, "t_fxsmap", "Dark bodies fix  (effects resolution)",
+               "Issue #41: dead bodies and the gun turning nearly black in sunlight with Effects resolution set to Full or Full (all). "
+               "On: effect images that share memory with a shadow map stay at the normal scale, so shadows are read "
+               "correctly. Off: the old scaling (the dark bodies can come back).",
+               "RSX_FX_SMAP_SKIP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // r3_patches.cpp r3_anim_blend_guard (RL 160363, RPCS3 #16005)
     add_option(SEC_PC, "t_animguard", "Fight crash fix  (animation tree)",
                "The \"internal error\" crash in fights, mostly in New York and at higher frame rates. On: when a "
