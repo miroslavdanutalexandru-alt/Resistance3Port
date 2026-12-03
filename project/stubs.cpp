@@ -3919,11 +3919,76 @@ static void r3_levelend_diag(void* vctx, uint64_t usec)
     fprintf(stderr, "%s\n", ln);
     fflush(stderr);
 }
+/* R3_LEVELEND_ESCAPE=<s> (default 10; 0 = off; issue #33): loop 1 above waits for every operation the
+   streamers' fios scheduler ever allocated to be deleted again. On the reporter's 4-core laptop one
+   operation was never deleted at the Mississippi chapter end (all fios threads idle, the count frozen at
+   1 for minutes), so main polled usleep(30) forever behind a black screen. When the counts and the
+   scheduler's live-operation list stay exactly the same for <s> seconds, nothing is in flight any more,
+   so func_00922304 ("no operations outstanding?") answers yes for loop 1's six call sites and the chapter
+   transition continues. The forgotten operation stays allocated (no I/O is outstanding on it); nothing
+   is freed or rewritten. One [levelend] line is logged when it fires. */
+static int s_lvx_secs;
+static bool s_lvx_armed;
+static unsigned long long s_lvx_t0, s_lvx_tlast;
+static uint64_t s_lvx_sig;
+static void r3_levelend_escape_track(const ppu_context* ctx)
+{
+    if ((uint32_t)ctx->lr != 0x003E4A8Cu) return;
+    const unsigned long long now = GetTickCount64();
+    auto ok = [](uint32_t a) { return a >= 0x10000u && a < 0xDFFFFF00u; };
+    static const uint32_t objs[3] = { 0x01059038u, 0x01059160u, 0x01059288u };
+    uint64_t sig = 0;
+    bool waiting = false;
+    for (uint32_t obj : objs) {
+        const uint32_t p = vm_read32(obj + 0x10);
+        const uint32_t s = ok(p) ? vm_read32(p + 8) : 0;
+        if (!ok(s)) continue;
+        const uint32_t n = vm_read32(s + 0x278), head = vm_read32(s + 0x274);
+        if (n) waiting = true;
+        sig = (sig ^ n) * 0x100000001B3ull;
+        sig = (sig ^ head) * 0x100000001B3ull;
+        sig = (sig ^ vm_read32(s + 0x284)) * 0x100000001B3ull;
+    }
+    if (!s_lvx_tlast || now - s_lvx_tlast > 1000 || sig != s_lvx_sig || !waiting) {
+        s_lvx_t0 = now;
+        s_lvx_sig = sig;
+        s_lvx_armed = false;
+    }
+    s_lvx_tlast = now;
+    if (!s_lvx_armed && waiting && now - s_lvx_t0 >= (unsigned long long)s_lvx_secs * 1000ull) {
+        s_lvx_armed = true;
+        fprintf(stderr, "[levelend] chapter-end wait: a fios operation was never released and nothing changed for "
+                        "%d s; continuing the transition (R3_LEVELEND_ESCAPE=0 off)\n", s_lvx_secs);
+        fflush(stderr);
+    }
+}
+/* hook at the top of func_00922304 (tools/hooks/r3.json): 1 = answered "none outstanding" */
+extern "C" int r3_levelend_escape(ppu_context* ctx)
+{
+    if (!s_lvx_armed) return 0;
+    switch ((uint32_t)ctx->lr) {
+    case 0x003E49F0u: case 0x003E4A14u: case 0x003E4A44u:
+    case 0x003E4AA4u: case 0x003E4AC0u: case 0x003E4AF4u: break;
+    default: return 0;
+    }
+    if (GetTickCount64() - s_lvx_tlast > 1000) { s_lvx_armed = false; return 0; }
+    ctx->gpr[3] = 1;
+    return 1;
+}
+static bool s_lvx_diag;
+static void r3_levelend_usleep(void* vctx, uint64_t usec)
+{
+    if (s_lvx_secs > 0) r3_levelend_escape_track((const ppu_context*)vctx);
+    if (s_lvx_diag) r3_levelend_diag(vctx, usec);
+}
 extern "C" void (*volatile g_ps3_usleep_diag)(void* ctx, uint64_t usec);
 static const int s_r3_levelend_diag_install = [] {
-    if (port_native_parse_bool(getenv("R3_LEVELEND_DIAG"), 0)) {
-        g_ps3_usleep_diag = r3_levelend_diag;
+    const char* e = getenv("R3_LEVELEND_ESCAPE");
+    s_lvx_secs = (e && *e) ? atoi(e) : 10;
+    if (s_lvx_secs < 0) s_lvx_secs = 0;
+    s_lvx_diag = port_native_parse_bool(getenv("R3_LEVELEND_DIAG"), 0);
+    if (s_lvx_diag)
         fprintf(stderr, "[levelend] R3_LEVELEND_DIAG=1: chapter-end stream-drain waits over 5 s are logged\n");
-    }
+    if (s_lvx_secs > 0 || s_lvx_diag) g_ps3_usleep_diag = r3_levelend_usleep;
     return 0;
 }();
