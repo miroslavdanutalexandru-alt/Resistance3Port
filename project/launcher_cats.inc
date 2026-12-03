@@ -31,7 +31,7 @@ static const CatGroup g_cat[] = {
     { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
     { P_UI,       "PHOTO MODE AND DISCORD",        "photo discord" },
     { P_ADVANCED, "TESTING: NEW FIXES  (ON = FIX, OFF = OLD)",
-      "t_skinid t_vpprecise t_skinfar t_fxsmap t_animguard t_j403pop t_zcullapprox t_levelescape t_dofself t_dofdepth t_dofps3fix t_texexpiry t_mtseed t_pgs t_lsclear t_binkmc t_cull t_lrspin t_njcheck t_ftexclude t_scalemin t_scalematch t_surftrim t_evqdestroy t_locksleep t_sigpoll" },
+      "t_skinid t_vpprecise t_skinfar t_fxsmap t_animguard t_j403pop t_zcullapprox t_levelescape t_dofself t_dofdepth t_dofps3fix t_dofrecover t_dofps3gate t_texexpiry t_mtseed t_pgs t_lsclear t_binkmc t_cull t_lrspin t_njcheck t_ftexclude t_scalemin t_scalematch t_surftrim t_evqdestroy t_locksleep t_sigpoll" },
     { P_ADVANCED, "TESTING: DIAGNOSTIC LOGS  (OFF UNLESS A TEST ASKS)",
       "t_frametime t_hitchlog t_fgdiag t_probediag t_animlog t_j403log t_njstats t_waitstat t_vramlog t_levelend" },
     { P_ADVANCED, "START-UP",                      "skipintro" },

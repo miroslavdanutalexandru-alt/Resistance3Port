@@ -546,6 +546,14 @@ static void register_test_options()
                "gave up). On: black or purple blur frames, often while firing, show the previous good frame "
                "instead. Off: the old behaviour.",
                "R3_DOF_PS3_FALLBACK_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    add_option(SEC_PC, "t_dofrecover", "Aim blur: retry fast blur next level",
+               "On: if the fast aim blur gave up in one scene, it tries again after the next level loads (up to "
+               "4 times). Off: a give-up lasts until the game is restarted (old).",
+               "R3_DOF_FAST_RECOVER", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    add_option(SEC_PC, "t_dofps3gate", "Aim blur: wait for the GPU (game's blur)",
+               "On: the game's own aim blur waits (at most 20 ms) until the GPU finished the picture it blurs, "
+               "so firing while aiming no longer gives black or purple frames. Off: the old behaviour.",
+               "R3_DOF_PS3_RSX_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // port_rbattr.h (renderer, per-draw texture check)
     add_option(SEC_PC, "t_texexpiry", "Faster texture check  (performance)",
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "

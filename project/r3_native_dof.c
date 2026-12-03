@@ -803,14 +803,26 @@ static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_
 
 static void fast_cache_drop(const char* why);
 
+/* R3_DOF_FAST_RECOVER (default 1; 0 = a give-up lasts the session): PC fast
+ * learns again after a give-up once the game opens another level (r3_level_gen)
+ * or 3600 frames later, at most 4 times a session. A give-up in one scene (the
+ * Haven boat dialogue, 2026-12-03) kept every later level on the PS3 path. */
+extern int r3_level_gen(void);
+static int s_recover = 1, s_recover_n, s_off_gen;
+static long long s_off_frame;
+#define FAST_RECOVER_MAX 4
+#define FAST_RECOVER_FRAMES 3600
+
 static void fast_off(const char* why)
 {
     if (s_fast_state < 0) return;
     s_fast_state = -1;
     s_sw_ea = 0;
+    s_off_frame = (long long)g_port_frame_no; s_off_gen = r3_level_gen();
     gpu_clear();
     fast_cache_drop(why);
-    fprintf(stderr, "[dof-fast] GAVE UP: %s -> PS3 exact aim blur (job 419) for the session%c", why, 10);
+    fprintf(stderr, "[dof-fast] GAVE UP: %s -> PS3 exact aim blur (job 419) %s%c", why,
+            s_recover && s_recover_n < FAST_RECOVER_MAX ? "until the next level (or 3600 frames)" : "for the session", 10);
     fflush(stderr);
 }
 
@@ -2288,6 +2300,51 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
 }
 
 /* job entry (indirect branch with link FAST_LINK into image 419): 1 = skipped */
+/* lock held: R3_DOF_FAST_RECOVER after a give-up (see fast_off) */
+static void fast_recover(void)
+{
+    if (!s_recover || s_fast_state >= 0 || s_recover_n >= FAST_RECOVER_MAX) return;
+    if (s_kdesc_bad || s_kpar_bad) return;   /* job layout differs from the one PC fast was written for: stays off */
+    const int lg = r3_level_gen();
+    if (lg == s_off_gen && (long long)g_port_frame_no - s_off_frame < FAST_RECOVER_FRAMES) return;
+    s_recover_n++;
+    s_fast_state = 0;
+    s_probe_serial = 0; s_probe_ok = 0; s_probe_blur = 0; s_since_check = 0;
+    s_inconc = 0; s_indiff = 0; s_qfail = 0; s_sl_bad = 0; s_sl_n = 0; s_sl_nobs = 0; s_end_n = 0; s_label_n = 0;
+    memset(s_sl_wkind, 0, sizeof s_sl_wkind);
+    s_probe_after = g_port_frame_no;
+    fprintf(stderr, "[dof-fast] R3_DOF_FAST_RECOVER: %s since the give-up -> learning PC fast again (%d of %d)%c",
+            lg != s_off_gen ? "another level" : "3600 frames", s_recover_n, FAST_RECOVER_MAX, 10);
+    fflush(stderr);
+}
+
+/* R3_DOF_PS3_RSX_GATE (default 1; 0 = off): the PS3-path job reads the light
+ * buffer only after the RSX's label-77 reset release, as the PC fast path does
+ * (R3_DOF_FAST_RSX_GATE). On PS3 the RSX is ahead of the SPU; here firing
+ * (muzzle-flash lighting) puts it behind, and the job read the cleared light
+ * buffer (black aim frame) or FP16 lighting before the post blit (purple). */
+static int s_ps3gate = 1, s_ps3gate_tmo_run;
+static void ps3_rsx_gate(void)
+{
+    extern uint8_t* vm_base;
+    const uint32_t base = g_semfix_base;
+    if (!s_ps3gate || !base || !s_label_n) return;
+    const volatile uint32_t* lab = (const volatile uint32_t*)(vm_base + base + FAST_LABEL * 16u);
+    const uint32_t mine = __builtin_bswap32(s_label_val);
+    if (*lab != mine) { s_ps3gate_tmo_run = 0; return; }
+    LARGE_INTEGER t0, t; QueryPerformanceCounter(&t0);
+    const long long cap = (long long)s_fgate_ms * s_qf / 1000;
+    for (unsigned spin = 0; *lab == mine; spin++) {
+        QueryPerformanceCounter(&t);
+        if (t.QuadPart - t0.QuadPart > cap) {
+            if (++s_ps3gate_tmo_run >= 5) s_ps3gate = 0;   /* the label never moves here: not the cycle assumed */
+            return;
+        }
+        if (spin < 256) YieldProcessor(); else SwitchToThread();
+    }
+    s_ps3gate_tmo_run = 0;
+}
+
 static int fast_entry(spu_context* ctx)
 {
     extern uint8_t* vm_base;
@@ -2305,6 +2362,12 @@ static int fast_entry(spu_context* ctx)
     const uint8_t* ls = (const uint8_t*)ctx->ls;
     const uint32_t ea = dof_be32(ls + FAST_DESC), serial = dof_be32(ls + FAST_DESC + 8);
     if ((ea & 127u) || !serial || !hj_mem(ea, 128)) return 0;
+    if (s_ps3gate && s_fast_state != 1 && off == s_entry_off) {
+        /* a new serial that will run on the PS3 path: its input only after the RSX's blits (R3_DOF_PS3_RSX_GATE) */
+        int seen = 0;
+        for (int i = 0; i < FAST_NREC; i++) if (s_frec[i].serial == serial) { seen = 1; break; }
+        if (!seen) ps3_rsx_gate();
+    }
     AcquireSRWLockExclusive(&s_flock);
     if (s_entry_off == 0xFFFFFFFFu) s_entry_off = off;
     if (off != s_entry_off) { ReleaseSRWLockExclusive(&s_flock); return 0; }   /* not the entry: a jump inside the job */
@@ -2328,6 +2391,7 @@ static int fast_entry(spu_context* ctx)
         LARGE_INTEGER t; QueryPerformanceCounter(&t);
         if (s_probe_serial && t.QuadPart - s_probe_t > s_qf / 2) s_probe_serial = 0;   /* job never stored the label */
         if (!s_ads_t0) { s_ads_t0 = t.QuadPart; s_ads_f0 = (long)g_port_frame_no; }
+        if (s_fast_state < 0) fast_recover();
         if (s_fast_state == 0) fast_cache_try_arm(serial, ea);
         if (s_fast_state == 0) {
             if (!s_probe_serial && (long)(g_port_frame_no - s_probe_after) >= 0) fast_probe_begin(serial, ea);
@@ -2764,6 +2828,8 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
     s_block_stale = port_native_parse_bool(getenv("R3_DOF_FAST_BLOCK_STALE"), 1);
             s_zrelearn = port_native_parse_bool(getenv("R3_DOF_DEPTH_RELEARN"), 1);
             s_ps3fix = port_native_parse_bool(getenv("R3_DOF_PS3_FALLBACK_FIX"), 1);
+            s_recover = port_native_parse_bool(getenv("R3_DOF_FAST_RECOVER"), 1);
+            s_ps3gate = port_native_parse_bool(getenv("R3_DOF_PS3_RSX_GATE"), 1);
             if (s_ps3fix && !(s_pgood = (uint8_t*)_aligned_malloc(img, 64))) s_ps3fix = 0;
             s_guard = port_native_parse_bool(getenv("R3_DOF_GUEST_GUARD"), 1);
             s_guard_wait_ms = env_int("R3_DOF_GUARD_WAIT_MS", 10); if (s_guard_wait_ms < 0) s_guard_wait_ms = 0;
