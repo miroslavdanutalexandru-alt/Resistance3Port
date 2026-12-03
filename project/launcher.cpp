@@ -601,6 +601,12 @@ static void register_test_options()
                "Off: the old 1-second wait.",
                "PS3RECOMP_SPU_SIGNAL_POLL_MS", { {"On  (fix)", ""}, {"Off  (old)", "1000"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
+    // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
+    add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
+               "Crackling / stuttering sound on CPUs with fewer than 6 cores. On: on such CPUs the light / flare "
+               "visibility counts are estimated instead of waiting for the graphics card each frame (no effect on "
+               "6+ cores). Off: exact counts on every CPU, as before.",
+               "PORT_SCARCE_ZCULL_APPROX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_scalemin", "Lines on the ground fix",
                "Black lines on the ground and noise lines at the bottom / right edge above 1x render resolution. "
                "On: the game's small helper images (240 pixels or less) stay at the PS3 size, as RPCS3 advises. "
@@ -653,6 +659,10 @@ static void register_test_options()
                "Writes an [rsx] VRAM line to logs\\run.log every 5 seconds: video memory in use and what holds it, "
                "to see whether it still grows. Off: nothing is logged.",
                "RSX_VRAM_LOG", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_levelend", "Level-end freeze log (Mississippi)",
+               "For the freeze at the end of the Mississippi chapter: logs a [levelend] line to logs\\run.log each "
+               "time the game waits more than 5 seconds for the level to finish. Off: nothing is logged.",
+               "R3_LEVELEND_DIAG", { {"Off", ""}, {"On", "1"} }, 0);
 }
 // Controls page
 static void register_input_options()

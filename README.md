@@ -370,6 +370,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Dark bodies fix | **On**, Off | `RSX_FX_SMAP_SKIP` (`0` = old: effect targets over a shadow map's memory were scaled too; #41) |
 | Advanced › Testing: new fixes | Fight crash fix (animation tree) | **On**, Off | `R3_ANIM_BLEND_GUARD` (`0` = old) |
 | Advanced › Testing: new fixes | Ladder / Haven freeze fix (job 403) | **On**, Off | `SPU_J403_POP_FIX` (`0` = old) |
+| Advanced › Testing: new fixes | Audio stutter fix on 4-core CPUs (#33) | **On**, Off | `PORT_SCARCE_ZCULL_APPROX` (`0` = exact ZCULL counts even on CPUs with fewer than 6 cores) |
 | Advanced › Testing: new fixes | Smooth aiming with aim blur | **On**, Off | `R3_DOF_GPU_SELFCHECK` (`0` = old) |
 | Advanced › Testing: new fixes | Faster texture check | **On**, Off | `RSX_TEX_EXPIRY_FAST` (`0` = old) |
 | Advanced › Testing: new fixes | Native random-number job | **On** (test builds), Off | `R3_NATIVE_JOBS_MTSEED` (`1` = on; the game's own default is off) |
@@ -380,7 +381,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Frame-time report: gameplay only | **On**, Off | `PORT_FT_EXCLUDE` (`0` = old counting) |
 | Advanced › Testing: new fixes | Lines on the ground fix / Lines fix: matching pixel positions / Video memory growth fix | **On**, Off | `RSX_SCALE_MIN_DIM=0`, `RSX_SCALE_MATCH=0`, `RSX_SURFACE_TRIM=0` (Off = old) |
 | Advanced › Testing: new fixes | Safe event queues / Less spinning on SPU locks / No 1-second task freezes | **On**, Off | `PS3_EVQ_DESTROY_LEGACY=1`, `SPU_LOCKLINE_SLEEP=0`, `PS3RECOMP_SPU_SIGNAL_POLL_MS=1000` (Off = old) |
-| Advanced › Testing: diagnostic logs | Frame-time report / Hitch log / Frame generation log / Lens flare log / Fight crash fix log / Ladder / Haven freeze fix log / Native jobs counters / Processor job wait counters / Video memory log | **Off**, On | `PORT_FRAMETIME=1`, `PORT_HITCH_LOG=1`, `R3_FG_DIAG=3`, `RSX_AA_PROBE_DIAG=1`, `R3_ANIM_BLEND_LOG=1`, `SPU_J403_POP_LOG=1`, `R3_NATIVE_JOBS_STATS=1`, `PORT_SPU_WAIT_STATS=1`, `RSX_VRAM_LOG=1` |
+| Advanced › Testing: diagnostic logs | Frame-time report / Hitch log / Frame generation log / Lens flare log / Fight crash fix log / Ladder / Haven freeze fix log / Native jobs counters / Processor job wait counters / Video memory log / Level-end freeze log (Mississippi) | **Off**, On | `PORT_FRAMETIME=1`, `PORT_HITCH_LOG=1`, `R3_FG_DIAG=3`, `RSX_AA_PROBE_DIAG=1`, `R3_ANIM_BLEND_LOG=1`, `SPU_J403_POP_LOG=1`, `R3_NATIVE_JOBS_STATS=1`, `PORT_SPU_WAIT_STATS=1`, `RSX_VRAM_LOG=1`, `R3_LEVELEND_DIAG=1` |
 | Advanced › Start-up | Skip intro movies | **On**, Off | `SKIP_INTRO` |
 | Advanced › Cheats (single player) | God mode / Infinite ammo / Infinite grenades | **Off**, On | `PORT_CHEAT_GODMODE`, `PORT_CHEAT_AMMO`, `PORT_CHEAT_GRENADES` (`1` = on; also F9 rows; never online (`PORT_ONLINE`) or in a benchmark run; trophies are off from the first use until the game is restarted) |
 | Advanced › Cheats (single player) | Cheat hotkeys | **Off**, On | `PORT_CHEAT_KEYS` (`1`: Ctrl+F1 toggles God mode, Ctrl+F2 Infinite ammo and grenades; ignored if that F key is bound in `controls.txt`) |
