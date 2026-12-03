@@ -56,6 +56,7 @@ extern "C" void cpu_replay_rsx_replay(uint32_t dma_control_ea); // cpu-replay: r
 extern "C" int (*g_vm_access_violation_hook)(uint32_t guest_addr, int is_write);
 // project/stubs.cpp: R2_FPS target (0 = uncapped) and the display refresh, as main.cpp uses them
 extern "C" double r2_fps_target(void);
+extern "C" int ps3_host_core_scarce(void); // sys_ppu_thread.c, PORT_CORE_SCARCE
 extern "C" double r2_display_refresh_hz(void);
 
 typedef void (*ps3_guest_caller_fn)(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t,
@@ -491,6 +492,15 @@ namespace
 			{
 				if (const int b = penv_bool("R2_ZCULL_ACCURATE"); b >= 0) { approx = b ? 0 : 1; why = "R2_ZCULL_ACCURATE"; }
 				else { approx = PORT_ZCULL_COUNT_APPROX_DEFAULT ? 1 : 0; why = "default"; }
+			}
+			// R3PORT (issue #33): audio stutter from 0.3.2 on a 4-core/4-thread CPU, where 0.3.1 (approx) was
+			// clean. Exact counts add RSX/GPU sync work every frame; on a core-scarce host (PORT_CORE_SCARCE,
+			// < 6 CPUs) that steals time from the guest sound threads. Keep 0.3.1's approximate counts there
+			// unless asked for explicitly. PORT_SCARCE_ZCULL_APPROX=0: exact counts on every CPU.
+			if (approx == 0 && !std::strcmp(why, "default") && ps3_host_core_scarce())
+			{
+				const int sc = penv_bool("PORT_SCARCE_ZCULL_APPROX");
+				if (sc != 0) { approx = 1; why = "default on a CPU with < 6 cores (PORT_CORE_SCARCE); PORT_SCARCE_ZCULL_APPROX=0 keeps precise"; }
 			}
 			g_cfg.video.precise_zpass_count.set(approx == 0);
 			std::printf("[r2rsx] ZCULL counts: %s (%s; RSX_ZCULL_COUNT=approx|precise)\n",

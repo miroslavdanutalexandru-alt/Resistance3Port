@@ -3877,3 +3877,53 @@ static const int s_r3_jobwait_install = [] {
     }
     return 0;
 }();
+
+/* R3_LEVELEND_DIAG=1 (diag, off; issue #33): the Mississippi chapter-end hang (main thread polling usleep(30)
+   in func_003E4718 until the three streamers 0x01059038/0x01059160/0x01059288 report no outstanding
+   fios operations: [[obj+0x10]+8]+0x278 == 0, loop 1, lr 0x003E4A8C; loop 2, lr 0x003E4B80, waits on
+   func_00806E64). After 5 s in either loop, logs every 5 s which streamer still counts operations and the
+   loop-2 inputs, so a run.log names what the transition waits on. */
+static void r3_levelend_diag(void* vctx, uint64_t usec)
+{
+    const ppu_context* ctx = (const ppu_context*)vctx;
+    const uint32_t lr = (uint32_t)ctx->lr;
+    if (lr != 0x003E4A8Cu && lr != 0x003E4B80u) return;
+    static unsigned long long t_first, t_last, t_next;
+    static unsigned s_reports;
+    const unsigned long long now = GetTickCount64();
+    if (!t_last || now - t_last > 1000) { t_first = now; t_next = now + 5000; }
+    t_last = now;
+    if (now < t_next || s_reports >= 120) return;
+    t_next = now + 5000;
+    s_reports++;
+    auto ok = [](uint32_t a) { return a >= 0x10000u && a < 0xDFFFFF00u; };
+    char ln[1400];
+    int o = snprintf(ln, sizeof ln, "[levelend] main waiting %.0f s in func_003E4718 loop %d (usleep %llu us):",
+                     (double)(now - t_first) / 1000.0, lr == 0x003E4A8Cu ? 1 : 2, (unsigned long long)usec);
+    static const uint32_t objs[3] = { 0x01059038u, 0x01059160u, 0x01059288u };
+    for (uint32_t obj : objs) {
+        const uint32_t p = vm_read32(obj + 0x10);
+        const uint32_t s = ok(p) ? vm_read32(p + 8) : 0;
+        o += snprintf(ln + o, sizeof ln - o, " | %08X: +10=%08X sched=%08X", obj, p, s);
+        if (ok(s)) {
+            o += snprintf(ln + o, sizeof ln - o, " pending=%d hw=%d +240..",
+                          (int32_t)vm_read32(s + 0x278), (int32_t)vm_read32(s + 0x284));
+            for (uint32_t w = 0x240; w < 0x2A0 && o < (int)sizeof ln - 12; w += 4)
+                o += snprintf(ln + o, sizeof ln - o, "%s%08X", w == 0x240 ? "" : " ", vm_read32(s + w));
+        }
+    }
+    const uint32_t c = 0x0133698Cu;
+    snprintf(ln + o, sizeof ln - o, " | loop2: flag=%02X counters %08X %08X %08X %08X",
+             vm_read32(0x01336B20u) >> 24, vm_read32(c + 0x11C), vm_read32(c + 0x120), vm_read32(c + 0x158),
+             vm_read32(c + 0x15C));
+    fprintf(stderr, "%s\n", ln);
+    fflush(stderr);
+}
+extern "C" void (*volatile g_ps3_usleep_diag)(void* ctx, uint64_t usec);
+static const int s_r3_levelend_diag_install = [] {
+    if (port_native_parse_bool(getenv("R3_LEVELEND_DIAG"), 0)) {
+        g_ps3_usleep_diag = r3_levelend_diag;
+        fprintf(stderr, "[levelend] R3_LEVELEND_DIAG=1: chapter-end stream-drain waits over 5 s are logged\n");
+    }
+    return 0;
+}();
