@@ -536,6 +536,11 @@ static void register_test_options()
                "aimed frame and checks itself a few frames later, without waiting. Off: the old check that could "
                "stall the first aimed frames and fall back to the slow path for a while.",
                "R3_DOF_GPU_SELFCHECK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    add_option(SEC_PC, "t_dofdepth", "Aim blur depth fix (boat)",
+               "Aiming down sights with Aim blur: PC fast. On: scenes that keep the depth image elsewhere (Haven "
+               "boat) keep the fast blur. Off: the old behaviour, which gave up there and used the slow PS3 method "
+               "(black or purple aim frames, stutter) for the rest of the session.",
+               "R3_DOF_DEPTH_RELEARN", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // port_rbattr.h (renderer, per-draw texture check)
     add_option(SEC_PC, "t_texexpiry", "Faster texture check  (performance)",
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "

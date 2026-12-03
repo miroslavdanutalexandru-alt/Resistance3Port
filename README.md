@@ -373,6 +373,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Audio stutter fix on 4-core CPUs (#33) | **On**, Off | `PORT_SCARCE_ZCULL_APPROX` (`0` = exact ZCULL counts even on CPUs with fewer than 6 cores) |
 | Advanced › Testing: new fixes | Mississippi freeze escape (#33) | **On** (10 s), Off | `R3_LEVELEND_ESCAPE` (seconds; `0` = old: wait forever) |
 | Advanced › Testing: new fixes | Smooth aiming with aim blur | **On**, Off | `R3_DOF_GPU_SELFCHECK` (`0` = old) |
+| Advanced › Testing: new fixes | Aim blur depth fix (boat) | **On**, Off | `R3_DOF_DEPTH_RELEARN` (`0` = old: trust the depth column in the game's block; PC fast gave up in scenes that move it) |
 | Advanced › Testing: new fixes | Faster texture check | **On**, Off | `RSX_TEX_EXPIRY_FAST` (`0` = old) |
 | Advanced › Testing: new fixes | Native random-number job | **On** (test builds), Off | `R3_NATIVE_JOBS_MTSEED` (`1` = on; the game's own default is off) |
 | Advanced › Testing: new fixes | Native physics solver loop / Native movie decoding, part 2 / Native triangle culling | **On** (test builds), Off | `R3_NATIVE_JOBS_PGS=1`, `R3_NATIVE_JOBS_BINK_MC=1`, `R3_NATIVE_JOBS_CULL=1` (the game's own defaults are off) |

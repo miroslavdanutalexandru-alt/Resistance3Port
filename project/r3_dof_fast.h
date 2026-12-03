@@ -18,14 +18,18 @@ extern uint32_t g_gcm_io_base; /* cellGcmSys.c: the ioAddress cellGcmInit was gi
 #define R3DOF_FAST_EA (g_gcm_io_base + R3DOF_FAST_IO_OFF)
 #define R3DOF_FAST_PITCH 8192u
 #define R3DOF_FAST_Z_XBYTE 2048u  /* usual depth image column: same rows, byte column 2048 */
-#define R3DOF_FAST_REGION 0x2C0000u /* bytes of the tiled region the images may touch */
+#define R3DOF_FAST_REGION 0x2C0000u /* bytes of the tiled region the colour image (and the job's output) may touch */
+/* bytes the depth image may be read from: some scenes (Haven boat) keep it at byte column 4096,
+ * whose tiles reach 0x2DE000; the job's linear copies start at +0x300000 */
+#define R3DOF_FAST_READ 0x300000u
 
 /* the frame's image: w x h pixels (job 419 kernel 618's per-frame block: 480 x 320
  * at 960x640), depth at byte column zx of the same rows, RSX tile bank */
 typedef struct { uint32_t w, h, zx, bank; } r3dof_fast_geom;
 
 /* 1 = usable: w multiple of 8 and h even within the maxima, zx 32-aligned past
- * the colour and inside the pitch, bank < 4, every byte inside the region */
+ * the colour and inside the pitch, bank < 4, every colour byte inside the region
+ * and every depth byte inside R3DOF_FAST_READ */
 int r3dof_fast_geom_ok(const r3dof_fast_geom* g);
 
 /* lowest region offset of the image starting at byte column xbyte0: where
