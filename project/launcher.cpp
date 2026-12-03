@@ -500,6 +500,12 @@ static void register_test_options()
                "character marks its own pixels, so its second (material) pass lands exactly on them. Off: the old "
                "depth test (the neck can show the rainbow again).",
                "RSX_EQ_SKIN_ID", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // GLSLCommon.h r3_skin_id_edge (issue #43, test run 1: thin rainbow lines along the neck's triangle edges)
+    add_option(SEC_PC, "t_skinedge", "Rainbow neck: triangle-edge lines",
+               "Issue #43: thin pink / yellow lines in a net pattern on a character's neck in close-ups, with the owner "
+               "buffer fix on. On: pixels on the edge between two triangles of the same character are painted too. "
+               "Off: the owner buffer as in the first test build (the lines can show).",
+               "RSX_EQ_SKIN_ID_EDGE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Gfx.cpp RSX_VP_PRECISE_ALL (issue #48 green surfaces; A/B, game default "skinned only")
     add_option(SEC_PC, "t_vpprecise", "Green surfaces: exact vertex math  (try)",
                "Issue #48: green patches on walls, floors or objects. Skinned only: the normal setting (exact math for "
