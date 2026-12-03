@@ -1645,6 +1645,20 @@
      "        r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[5], 0x006D5868u);"
     ]
    }
+  ],
+  "func_00922304": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00922304(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int r3_levelend_escape(ppu_context* ctx);   /* R3: chapter-end fios wait escape (stubs.cpp, R3_LEVELEND_ESCAPE, issue #33) */",
+     "void func_00922304(ppu_context* ctx) {",
+     "        if (r3_levelend_escape(ctx)) return;"
+    ]
+   }
   ]
  },
  "preamble": [],
