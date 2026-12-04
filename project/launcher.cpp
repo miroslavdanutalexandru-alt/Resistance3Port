@@ -652,6 +652,12 @@ static void register_test_options()
                "job briefly spins (up to 50 microseconds) instead of going to sleep, so it does not pay a Windows "
                "wake-up each time; it stops spinning by itself where waits are long. Off: it sleeps at once, as before.",
                "PORT_SPU_LR_SPIN_US", { {"On  (50 us)", "50"}, {"Off  (old)", ""} }, 0);
+    // sys_timer.c R3_JOBWAIT_HELP (napping SPU pollers woken by the store they wait for / the game thread's job wait)
+    add_option(SEC_PC, "t_jobhelp", "Wake waiting jobs early  (performance)",
+               "The game thread often waits for processor jobs that are themselves waiting for new data and take short naps "
+               "between checks. On: a napping job is woken the moment the data it watches is written, or the moment the game "
+               "thread starts waiting for it, instead of finishing its nap. Only the timing changes. Off: the old naps.",
+               "R3_JOBWAIT_HELP", { {"Off", ""}, {"On", "1"} }, 0);
     // r3_native_jobs.c g_r3nj_check
     add_option(SEC_PC, "t_njcheck", "Native jobs self-check",
                "How often the native PC versions of PS3 jobs are compared with the original code while you play "

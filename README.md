@@ -388,6 +388,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Native physics solver loop / Native movie decoding, part 2 / Native triangle culling | **On** (test builds), Off | `R3_NATIVE_JOBS_PGS=1`, `R3_NATIVE_JOBS_BINK_MC=1`, `R3_NATIVE_JOBS_CULL=1` (the game's own defaults are off) |
 | Advanced › Testing: new fixes | Faster job start-up | **On**, Off | `R3_NATIVE_JOBS_LSCLEAR` (`0` = off) |
 | Advanced › Testing: new fixes | Native job memory fill | **Off**, On | `R3_NATIVE_JOBS_FILL` (`1` = on; jobs 403/406 fill loops, kernels 11/12) |
+| Advanced ? Testing: new fixes | Wake waiting jobs early | **Off**, On | `R3_JOBWAIT_HELP` (`1` = on; a napping SPU DMA poll ends on an SPU store to the polled range or when the game thread starts its job-list wait at 0x0082C340, with the old nap timer as the fallback; `R3_JOBWAIT_HELP_STATS=1` = a `[jobwait-help]` line every 10 s) |
 | Advanced › Testing: new fixes | Faster job hand-off | **On** (test builds), Off | `PORT_SPU_LR_SPIN_US=50` (empty = off, the game's own default) |
 | Advanced › Testing: new fixes | Native jobs self-check | **On**, Every call, Off | `R3_NATIVE_JOBS_CHECK` (empty = first 8 calls then 1/4096, `1` = every call, `0` = off) |
 | Advanced › Testing: new fixes | Frame-time report: gameplay only | **On**, Off | `PORT_FT_EXCLUDE` (`0` = old counting) |
