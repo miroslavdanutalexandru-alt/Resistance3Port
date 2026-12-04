@@ -506,6 +506,13 @@ static void register_test_options()
                "buffer fix on. On: pixels on the edge between two triangles of the same character are painted too. "
                "Off: the owner buffer as in the first test build (the lines can show).",
                "RSX_EQ_SKIN_ID_EDGE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp / rsx_cache.h R3_PRELOAD_SID_VARIANTS (pipelines of the #43 neck fix in the boot preload)
+    add_option(SEC_PC, "t_sidpreload", "Haven freezes fix  (shader preload)",
+               "The 0.3 - 5 second freezes when first entering Haven areas (town defense, boat, town center). The "
+               "neck fix above draws characters and scenery with its own version of each graphics pipeline, built "
+               "the first time it is needed, in the middle of play. On: the start-up shader preload also builds "
+               "those versions (the first start after this update takes longer once). Off: the old behaviour.",
+               "R3_PRELOAD_SID_VARIANTS", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Gfx.cpp RSX_VP_PRECISE_ALL (issue #48 green surfaces; A/B, game default "skinned only")
     add_option(SEC_PC, "t_vpprecise", "Green surfaces: exact vertex math  (try)",
                "Issue #48: green patches on walls, floors or objects. Skinned only: the normal setting (exact math for "
