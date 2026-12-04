@@ -9565,7 +9565,7 @@ index d0611bc..cb85c1f 100644
  			u32 get_remaining_args_count() const { return m_remaining_commands; }
  			void restore_state(u32 cmd, u32 count, u32 position);
 diff --git a/rpcs3/Emu/RSX/RSXOffload.cpp b/rpcs3/Emu/RSX/RSXOffload.cpp
-index 493fc8c..ce182fa 100644
+index 493fc8c..9cc6c8c 100644
 --- a/rpcs3/Emu/RSX/RSXOffload.cpp
 +++ b/rpcs3/Emu/RSX/RSXOffload.cpp
 @@ -1,12 +1,16 @@
@@ -9711,7 +9711,7 @@ index 493fc8c..ce182fa 100644
  		default:
  			fmt::throw_exception("Unreachable");
  		}
-@@ -240,3 +300,122 @@ namespace rsx
+@@ -240,3 +300,169 @@ namespace rsx
  		return utils::address_range32::start_length(vm::get_addr(address), range);
  	}
  }
@@ -9772,6 +9772,38 @@ index 493fc8c..ce182fa 100644
 +		return v;
 +	}
 +
++	// A moved job runs exactly once, on whichever thread claims it first: the offloader when it reaches it in its queue,
++	// or a draining thread. The offloader queue also holds MTRSX raw copies that can fault; during that fault recovery
++	// the offloader waits for rsx::thread, so a drain on rsx::thread must not wait for the offloader -- it runs every
++	// unclaimed moved job itself and waits only for the ones the offloader already started (sudo reads, cannot fault).
++	struct job_t
++	{
++		std::function<void()> fn;
++		std::atomic<bool> claimed{ false };
++		std::atomic<bool> done{ false };
++	};
++
++	static std::mutex g_jobs_mutex;
++	static std::vector<std::shared_ptr<job_t>> g_jobs; // queued, possibly already claimed; pruned by drain
++
++	static void run_job(job_t& j)
++	{
++		if (j.claimed.exchange(true, std::memory_order_acq_rel))
++		{
++			return;
++		}
++
++		const u64 t0 = g_port_hitch.off ? 0 : __rdtsc();
++		j.fn();
++		j.fn = nullptr;
++		if (t0)
++		{
++			_InterlockedExchangeAdd64(reinterpret_cast<volatile long long*>(&g_port_rsxmt.work), static_cast<s64>(__rdtsc() - t0));
++		}
++		j.done.store(true, std::memory_order_release);
++		g_done.fetch_add(1, std::memory_order_release);
++	}
++
 +	void run(std::function<void()>&& fn, u32 bytes)
 +	{
 +		g_enqueued.fetch_add(1, std::memory_order_relaxed);
@@ -9781,15 +9813,23 @@ index 493fc8c..ce182fa 100644
 +			_InterlockedExchangeAdd64(reinterpret_cast<volatile long long*>(&g_port_rsxmt.bytes), bytes);
 +		}
 +
-+		g_fxo->get<rsx::dma_manager>().run([f = std::move(fn)]()
++		auto j = std::make_shared<job_t>();
++		j->fn = std::move(fn);
 +		{
-+			const u64 t0 = g_port_hitch.off ? 0 : __rdtsc();
-+			f();
-+			if (t0)
++			std::lock_guard lock(g_jobs_mutex);
++			g_jobs.push_back(j);
++		}
++
++		g_fxo->get<rsx::dma_manager>().run([j]()
++		{
++			run_job(*j);
++
++			// Claimed by a draining thread: later offloader packets (MTRSX queue submits) must still see it complete
++			rsx::port_backoff backoff;
++			while (!j->done.load(std::memory_order_acquire))
 +			{
-+				_InterlockedExchangeAdd64(reinterpret_cast<volatile long long*>(&g_port_rsxmt.work), static_cast<s64>(__rdtsc() - t0));
++				backoff();
 +			}
-+			g_done.fetch_add(1, std::memory_order_release);
 +		}, 0, bytes);
 +	}
 +
@@ -9803,15 +9843,22 @@ index 493fc8c..ce182fa 100644
 +		}
 +
 +		const u64 t0 = g_port_hitch.off ? 0 : __rdtsc();
-+		const bool on_rsx = rsx::get_current_renderer() && rsx::get_current_renderer()->is_current_thread();
++		std::vector<std::shared_ptr<job_t>> list;
 +		rsx::port_backoff backoff;
 +		while (pending())
 +		{
-+			if (!dma.sync() && on_rsx)
 +			{
-+				// Offloader fault recovery: rsx::thread has to service it (same as close_and_submit's MTRSX workaround)
-+				break;
++				std::lock_guard lock(g_jobs_mutex);
++				list.swap(g_jobs);
 +			}
++
++			// In queue order; jobs the offloader already claimed are skipped and finish on the offloader
++			for (auto& j : list)
++			{
++				run_job(*j);
++			}
++			list.clear();
++
 +			if (pending())
 +			{
 +				backoff();
@@ -58659,10 +58706,10 @@ index 0000000..4d0998d
 +}
 diff --git a/rpcs3/Emu/RSX/port_rsx_mt.h b/rpcs3/Emu/RSX/port_rsx_mt.h
 new file mode 100644
-index 0000000..57c57b4
+index 0000000..a8705bb
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_rsx_mt.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,64 @@
 +#pragma once
 +
 +// R3PORT R3_RSX_MT / R2_RSX_MT (default 0 = off; 1 = on; needs "Multithreaded RSX", which the port turns on):
@@ -58712,7 +58759,9 @@ index 0000000..57c57b4
 +	// Queue fn on the offloader thread (FIFO order with the other offloader jobs, including MTRSX queue submits)
 +	void run(std::function<void()>&& fn, u32 bytes);
 +
-+	// Wait until every moved job has run (no-op on the offloader thread itself, whose queue is ordered)
++	// Wait until every moved job has run (no-op on the offloader thread itself, whose queue is ordered). Jobs the
++	// offloader has not started yet run inline on the calling thread, so a drain never waits behind an offloader
++	// fault (MTRSX raw copy) that rsx::thread itself has to service.
 +	void drain_impl(drain_reason reason);
 +	inline void drain(drain_reason reason)
 +	{
