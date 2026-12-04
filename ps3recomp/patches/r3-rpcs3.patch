@@ -47114,7 +47114,7 @@ index 1513d74..46d15b8 100644
  
  	bool is_renderpass_open(const vk::command_buffer& cmd)
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp b/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
-index aca6799..e2b0799 100644
+index aca6799..96cf5f7 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
 @@ -9,6 +9,10 @@
@@ -47128,7 +47128,29 @@ index aca6799..e2b0799 100644
  namespace vk
  {
  	namespace surface_cache_utils
-@@ -245,6 +249,156 @@ namespace vk
+@@ -68,11 +72,21 @@ namespace vk
+ 		}
+ 
+ 		// Resolve target does exist. Scan through the entire collapse chain
++		// R3PORT RSX_INHERIT_CYCLE_GUARD (R3 #50): a cyclic chain is not collapsible (and must not recurse forever)
++		static const bool s_cycle_guard = [] { const char* e = std::getenv("RSX_INHERIT_CYCLE_GUARD"); return !(e && *e == '0'); }();
++		thread_local u32 s_depth = 0;
++		if (s_cycle_guard && s_depth >= 64) [[unlikely]]
++		{
++			return false;
++		}
++
+ 		for (auto& region : surface->old_contents)
+ 		{
+ 			// FIXME: This is just lazy
+ 			auto proxy = std::unique_ptr<vk::render_target>(vk::as_rtt(region.source));
++			++s_depth;
+ 			const bool collapsible = can_collapse_surface(proxy, severity);
++			--s_depth;
+ 			proxy.release();
+ 
+ 			if (!collapsible)
+@@ -245,6 +259,156 @@ namespace vk
  		);
  	}
  
@@ -47285,7 +47307,7 @@ index aca6799..e2b0799 100644
  	bool surface_cache::is_overallocated()
  	{
  		const auto surface_cache_vram_load = vmm_get_application_pool_usage(VMM_ALLOCATION_POOL_SURFACE_CACHE);
-@@ -252,15 +406,15 @@ namespace vk
+@@ -252,15 +416,15 @@ namespace vk
  		return (surface_cache_vram_load > surface_cache_allocation_quota);
  	}
  
@@ -47304,7 +47326,7 @@ index aca6799..e2b0799 100644
  		{
  			rsx_log.warning("Surface cache memory usage is very low. Will not spill contents to RAM");
  			return false;
-@@ -890,6 +1044,12 @@ namespace vk
+@@ -890,6 +1054,12 @@ namespace vk
  		}
  	}
  
@@ -47317,7 +47339,7 @@ index aca6799..e2b0799 100644
  	void render_target::post_texture_barrier(vk::command_buffer& cmd)
  	{
  		// This is a fall-out barrier after a cyclic ref when the same surface is still bound.
-@@ -899,6 +1059,7 @@ namespace vk
+@@ -899,6 +1069,7 @@ namespace vk
  		{
  			// Barrier ellided if triggered by a chain of cyclic references with no actual writes
  			m_cyclic_ref_tracker.reset();
@@ -47325,7 +47347,37 @@ index aca6799..e2b0799 100644
  			return;
  		}
  
-@@ -1068,9 +1229,58 @@ namespace vk
+@@ -1042,10 +1213,29 @@ namespace vk
+ 		bool optimize_copy = true;
+ 		u64  newest_tag = 0;
+ 
++		// R3PORT RSX_INHERIT_CYCLE_GUARD (default on, 0 = off; R3 #50): two overlapping targets can end up waiting on
++		// each other's pending copy (A.old_contents -> B, B.old_contents -> A). Resolving one then recursed between the
++		// two until the RSX thread's stack overflowed. A source whose own barrier is already being resolved further up
++		// this call chain is skipped: its data is the one waiting on us.
++		static const bool s_cycle_guard = [] { const char* e = std::getenv("RSX_INHERIT_CYCLE_GUARD"); return !(e && *e == '0'); }();
++		thread_local std::vector<const render_target*> s_barrier_chain;
++		struct chain_scope_t
++		{
++			bool on;
++			chain_scope_t(bool o, const render_target* rt) : on(o) { if (on) s_barrier_chain.push_back(rt); }
++			~chain_scope_t() { if (on) s_barrier_chain.pop_back(); }
++		} chain_scope(s_cycle_guard, this);
++		bool cycle_skipped = false;
++
+ 		for (auto i = first; i < old_contents.size(); ++i)
+ 		{
+ 			auto& section = old_contents[i];
+ 			auto src_texture = static_cast<vk::render_target*>(section.source);
++			if (s_cycle_guard && std::find(s_barrier_chain.begin(), s_barrier_chain.end(), src_texture) != s_barrier_chain.end()) [[unlikely]]
++			{
++				cycle_skipped = true;
++				continue;
++			}
+ 			src_texture->memory_barrier(cmd, rsx::surface_access::transfer_read);
+ 
+ 			if (!accept_all && !src_texture->test()) [[likely]]
+@@ -1068,9 +1258,58 @@ namespace vk
  				typeless_info.src_scaling_hint = f32(src_bpp) / dst_bpp;
  			}
  
@@ -47384,7 +47436,7 @@ index aca6799..e2b0799 100644
  
  			if (g_cfg.video.antialiasing_level != msaa_level::none)
  			{
-@@ -1114,13 +1324,29 @@ namespace vk
+@@ -1114,18 +1353,40 @@ namespace vk
  				src_texture->get_resolve_target_safe(cmd);
  			}
  
@@ -47415,6 +47467,17 @@ index aca6799..e2b0799 100644
  
  			optimize_copy = optimize_copy && !memory_load;
  			newest_tag = src_texture->last_use_tag;
+ 		}
+ 
++		if (!newest_tag && cycle_skipped && !(state_flags & rsx::surface_state_flags::erase_bkgnd)) [[unlikely]]
++		{
++			// R3PORT RSX_INHERIT_CYCLE_GUARD: only the cyclic source was pending and our own contents are valid; keep them
++			newest_tag = last_use_tag;
++		}
++
+ 		if (!newest_tag) [[unlikely]]
+ 		{
+ 			// Underlying memory has been modified and we could not find valid data to fill it
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderTargets.h b/rpcs3/Emu/RSX/VK/VKRenderTargets.h
 index 6de3e15..e375c4b 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderTargets.h

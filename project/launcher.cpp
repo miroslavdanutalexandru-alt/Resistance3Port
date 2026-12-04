@@ -686,6 +686,12 @@ static void register_test_options()
                "Finished visibility checks are removed from the front of the list instead of moving the whole list "
                "each time. Same picture. Off: the old way.",
                "RSX_ZCULL_RETIRE_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKRenderTargets.cpp render_target::memory_barrier / can_collapse_surface (issue #50)
+    add_option(SEC_PC, "t_inheritcycle", "Overlapping render targets crash  (#50)",
+               "Two overlapping graphics images could each wait for a copy from the other, and preparing one then "
+               "looped between the two until the game crashed (stack overflow). On: that loop is broken and the copy "
+               "that waits on itself is skipped. Off: the old code.",
+               "RSX_INHERIT_CYCLE_GUARD", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
