@@ -680,6 +680,15 @@ static void register_test_options()
                "stencil, cull and render-target settings the renderer now skips the check that would find nothing "
                "to do. Off: the check runs every time.",
                "RSX_METHOD_SAME_SKIP", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // RSXOffload.cpp / VKTexture.cpp R3_RSX_MT: texture staging copies on the RSX offloader thread (port_rsx_mt.h)
+    add_option(SEC_PC, "t_rsxmt", "Texture loading on a helper thread  (performance, test)",
+               "The renderer thread copies every new texture from game memory itself, which adds to the stutters when "
+               "a new area or many effects appear (hundreds of textures in one frame). On: those copies run on the "
+               "renderer's helper thread while the renderer carries on, and it waits for them only before the GPU or "
+               "the game can see the result. Same pictures expected; report any wrong, flickering or garbled textures. "
+               "Needs 8 or more CPU threads (on smaller CPUs it costs about as much as it saves, so On does nothing there; "
+               "Force runs it anyway). Off: the old behaviour.",
+               "R3_RSX_MT", { {"Off  (old)", ""}, {"On  (8+ CPU threads, test)", "1"}, {"Force  (test)", "2"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
