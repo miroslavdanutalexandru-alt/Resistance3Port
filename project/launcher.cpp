@@ -666,6 +666,13 @@ static void register_test_options()
                "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
                "the full command reader (old).",
                "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+    // port_guest_kick.h: RSX label / report / REF / flip writes wake parked guest polls (RSX_LABEL_KICK)
+    add_option(SEC_PC, "t_labelkick", "Wake the game when the renderer signals  (performance, test)",
+               "The game often waits for the renderer to reach a marker by checking it in a loop, and after a "
+               "short while it sleeps between checks. On: the renderer wakes those waits as soon as it writes the "
+               "marker, so the game does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake "
+               "on their timer only (old).",
+               "RSX_LABEL_KICK", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
