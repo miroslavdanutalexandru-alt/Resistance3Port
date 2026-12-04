@@ -631,6 +631,12 @@ static void register_test_options()
                "Shorter stalls: a background task whose wake-up was missed waits at most 2 ms instead of 1 second. "
                "Off: the old 1-second wait.",
                "PS3RECOMP_SPU_SIGNAL_POLL_MS", { {"On  (fix)", ""}, {"Off  (old)", "1000"} }, 0);
+    // ppu_sysprx.cpp lwm_try/lwm_acquire/lwm_release (ps3recomp #577 / #822)
+    add_option(SEC_PC, "t_lwmutex", "Faster game locks  (upstream, performance)",
+               "The small locks the game takes many times a frame no longer call into Windows when no other thread "
+               "holds them, and a freed lock goes to the thread that has waited longest. Off: the old Windows "
+               "semaphore for every lock.",
+               "PS3_LWMUTEX_ATOMIC", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
