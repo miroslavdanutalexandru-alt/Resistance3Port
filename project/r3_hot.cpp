@@ -647,6 +647,71 @@ int occ_nw_step(uint32_t site_lr, uint32_t obj, int32_t b, uint32_t frame, const
     }
     return -1;
 }
+
+/* ---- R3_OCC_FLARE_HOLD=<frames> (default 0 = off; R3_OCC_BLOCKING=1 path, NOWAIT / SPEC_VISIBLE off) ---------------
+   Lens flares / light glows of far lights flickered on and off frame to frame (Chapter 4, the Chimera tower's
+   green flare walking towards it; steady in the close-up cutscene). Each light's visibility is the pixel count of a
+   tiny occlusion box: flag = max(count - thr, 0) (func_0074EAB0 loc_0074EC30, thr = obj+0x20). A far light's box is
+   only a few pixels, drawn at the DLSS/FSR scale with a sub-pixel jitter that moves every frame (RSX_AA_OCC_JITTER
+   shifts the box like the jittered depth copy it tests against), so its count swings across the threshold from
+   one jitter phase to the next and the flare pops. Hold: the set is evaluated here exactly like the lifted body
+   (same native wait as R3_OCC_NOWAIT's tail, 1 s cap = the lifted timeout, after which nothing is written, as
+   the lifted timeout path), then a drawable of tables A/B whose value is now 0 but was > 0 at most N guest frames
+   ago keeps that last value. Per table entry, not per set (sets rotate; entry indices are stable, see occ_nw_prev).
+   Cost: something that really went behind a wall hides up to N frames late. */
+int g_fh_frames = 0;
+NwRec g_fh_ra[kNwEnt], g_fh_rb[kNwEnt];
+std::atomic<long long> g_fh_sets{0}, g_fh_held{0}, g_fh_vis{0};
+unsigned long long g_fh_next = 0;
+
+/* 1: set b evaluated and marked read (or the report wait timed out: nothing written, as the lifted timeout);
+   0: layout unexpected, run the lifted body */
+int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint64_t* ts, uint32_t rep)
+{
+    uint32_t cap;
+    if (obj != kNwObj || b >= kNwSets || !occ_set_writable(obj, b)) return 0;
+    cap = ld_be32(obj + 0x28);
+    if (!cap || cap > kNwCap || !span_ok(ld_be32(obj + 0x0), 4 * (uint64_t)cap)) return 0;
+    const uint32_t count = ld_be16(obj + 0x84 + 2 * b), list = ld_be32(obj + 0x74 + 4 * b);
+    if (count > kNwCap) return 0;
+    if (*ts) g_occ_ready.fetch_add(1, std::memory_order_relaxed);
+    else {
+        g_occ_waited.fetch_add(1, std::memory_order_relaxed);
+        if (g_occ_gw) r2rsx_occ_guest_wait(rep);
+        if (occ_native_wait(ts, 1000000)) return 1;   /* the lifted timeout: no flags written, set not marked */
+    }
+    const uint32_t base = ld_be32(0x012D6F74), thr = ld_be32(obj + 0x20), flags = ld_be32(obj + 0x0);
+    const uint32_t gen = ++g_nw_gen;
+    for (uint32_t i = 0; i < count; i++) {   /* the lifted body's writes */
+        const uint32_t idx = ld_be16(list + 2 * i);
+        const uint32_t c = ld_be32(base + (idx << 4) + 8);
+        const uint32_t v = c > thr ? c - thr : 0;   /* loc_0074EC30 (unsigned 64-bit difference, clamped) */
+        st_be32(flags + (idx << 2), v);
+        if (idx < kNwCap) { g_nw_mval[idx] = v; g_nw_mgen[idx] = gen; }
+    }
+    long long held = 0, vis = 0;
+    nw_tables(b, cap, [&](int t, uint32_t i, uint32_t idx, uint32_t) {
+        if (g_nw_mgen[idx] != gen) return;
+        NwRec& r = (t ? g_fh_rb : g_fh_ra)[i];
+        const uint32_t v = g_nw_mval[idx];
+        if (v) { r.frame = frame; r.val = v; vis++; }
+        else if (r.frame && frame - r.frame <= (uint32_t)g_fh_frames) { st_be32(flags + (idx << 2), r.val); held++; }
+    });
+    st_be16(obj + 0x6, (uint16_t)(ld_be16(obj + 0x6) | (1u << b)));   /* marked read: func_0074EAB0 loc_0074EB24 */
+    g_fh_sets.fetch_add(1, std::memory_order_relaxed);
+    g_fh_held.fetch_add(held, std::memory_order_relaxed);
+    g_fh_vis.fetch_add(vis, std::memory_order_relaxed);
+    {   /* every 10 s while the hold is on */
+        const unsigned long long now = GetTickCount64();
+        if (now >= g_fh_next) {
+            g_fh_next = now + 10000;
+            fprintf(stderr, "[occ] flare hold: sets %lld, drawables visible %lld, kept visible by the hold %lld "
+                            "(R3_OCC_FLARE_HOLD=%d frames, 0 = off)\n",
+                    g_fh_sets.load(), g_fh_vis.load(), g_fh_held.load(), g_fh_frames);
+        }
+    }
+    return 1;
+}
 }  // namespace
 
 /* 1: return from func_0074EAB0 at once (its timeout path: no flags written, set not marked);
@@ -714,6 +779,18 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
                 fprintf(stderr, "[occ] R3_OCC_NOWAIT: off (needs R3_OCC_BLOCKING=1, RSX_OCC_SPEC_VISIBLE=0 and R3_OCC_TIMEOUT_PARTIAL=0)\n");
         }
         g_occ_init = 1;
+        g_fh_frames = env_int("R3_OCC_FLARE_HOLD", 0);
+        if (g_fh_frames < 0) g_fh_frames = 0;
+        if (g_fh_frames > 60) g_fh_frames = 60;
+        if (g_fh_frames && (g_occ_block != 1 || g_sp_on || g_nw_on || g_occ_partial)) {
+            fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD: off (needs R3_OCC_BLOCKING=1, R3_OCC_NOWAIT=0, RSX_OCC_SPEC_VISIBLE=0 "
+                            "and R3_OCC_TIMEOUT_PARTIAL=0)\n");
+            g_fh_frames = 0;
+        }
+        if (g_fh_frames)
+            fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD=%d: a light / object whose occlusion count drops to hidden stays at its "
+                            "last visible value for up to %d frames (far lens flares no longer flicker with the jitter; "
+                            "0 = off)\n", g_fh_frames, g_fh_frames);
         fprintf(stderr, "[occ] occlusion report wait: skip %d frame(s) in a row, native timeout %lld us (-1 = lifted), "
                         "reports on timeout/skip: %s (R3_OCC_TIMEOUT_VISIBLE, R3_OCC_TIMEOUT_PARTIAL)%s\n",
                 g_occ_skip, g_occ_us,
@@ -725,7 +802,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
                 g_occ_markon ? "on" : "off", g_occ_fence);
         g_occ_next.store(GetTickCount64() + 10000);
     }
-    if (g_occ_us < 0 && !g_occ_skip && !g_occ_latelog && !g_occ_gw && !g_sp_on && !g_nw_on && !g_nw_pend && !g_nw_tail) return 0;
+    if (g_occ_us < 0 && !g_occ_skip && !g_occ_latelog && !g_occ_gw && !g_sp_on && !g_nw_on && !g_nw_pend && !g_nw_tail && !g_fh_frames) return 0;
     const bool lifted_only = g_occ_us < 0 && !g_occ_skip;   /* R3_OCC_BLOCKING=1: count only, then the lifted body */
 
     /* same address arithmetic as the lifted entry; anything unexpected runs the lifted body */
@@ -769,6 +846,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
             const int r = occ_nw_step((uint32_t)ctx->lr, obj, b, frame, ts, rep);
             if (r >= 0) return r;
         }
+        if (g_fh_frames && !h && !g_nw_on && !g_nw_pend && !g_nw_tail && occ_flare_hold(obj, b, frame, ts, rep)) return 1;
         /* R3_OCC_LATE_LOG: is the last report of the set already written when the game asks (ready), or does the
            game's own wait have to block on the RSX (late)? For ready sets, how many reports cull (count <= thr). */
         if (*ts) {
