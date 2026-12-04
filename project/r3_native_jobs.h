@@ -48,6 +48,11 @@
  *                      offline (scratch\native2\harness_cull) but not yet on game
  *                      data, so OFF by default: R3_NATIVE_JOBS_CULL=1 (or mask
  *                      bit 10) turns it on.
+ *   R3NJ_K_FILL403     job 403 (igjob_00D7A480) 0x10458: memset's 16-byte loop
+ *   R3NJ_K_FILL406     job 406 (igjob_00D9F800) 0x1C00: work-area fill loop
+ *                      (r3_native_fill.c, region kernels; the job pair the game
+ *                      thread waits on at 0x0082C340). OFF by default:
+ *                      R3_NATIVE_JOBS_FILL=1 (or mask bits 11/12) turns them on.
  *
  * Switches (read once):
  *   R3_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
@@ -72,6 +77,7 @@
  *   R3_NATIVE_JOBS_LSCLEAR=0 drops kernel 7 (job kernel LS fill) from the default mask.
  *   R3_NATIVE_JOBS_BINK_MC=1 adds kernels 8/9 (job 421 byte-add blocks) to it.
  *   R3_NATIVE_JOBS_CULL=1    adds kernel 10 (job 422 triangle cull) to it.
+ *   R3_NATIVE_JOBS_FILL=1    adds kernels 11/12 (job 403/406 fill loops) to it.
  *
  * A kernel only runs where its gate call is in the lifted code: the hooks are
  * tools/hooks/spu/<module>.json, applied by tools/r3_regen.py (the player's
@@ -100,6 +106,8 @@ enum {
     R3NJ_K_BINK_MC_ADD = 8,
     R3NJ_K_BINK_RES_ADD = 9,
     R3NJ_K_GEOM_CULL = 10,
+    R3NJ_K_FILL403 = 11,
+    R3NJ_K_FILL406 = 12,
     R3NJ_K_COUNT
 };
 
@@ -128,6 +136,11 @@ int r3nj_ls_clear_lifted(spu_context* ctx);
 /* 1 while kernel 7 may run (the hook's cheap pre-test: the hook sits in a
  * loop that runs ~3M times a second, so it must not call the gate when off) */
 extern volatile int g_r3nj_lsclear_on;
+int r3nj_fill403(uint8_t* ls, u128* gpr);
+int r3nj_fill403_lifted(spu_context* ctx);
+int r3nj_fill406(uint8_t* ls, u128* gpr);
+int r3nj_fill406_lifted(spu_context* ctx);
+extern volatile int g_r3nj_fill_on;   /* 1 while kernel 11 or 12 may run (the hooks' pre-test) */
 uint64_t r3nj_kernel_outregs(int k);   /* bit r: kernel k's output registers (besides r0/r1/r80+) */
 int r3nj_bink_mc_add(uint8_t* ls, u128* gpr);
 int r3nj_bink_res_add(uint8_t* ls, u128* gpr);

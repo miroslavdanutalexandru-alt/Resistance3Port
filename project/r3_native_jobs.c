@@ -25,6 +25,7 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 #define R3NJ_LSCLEAR_BIT (1u << R3NJ_K_LS_CLEAR)   /* trivial, fuzz-verified: on (R3_NATIVE_JOBS_LSCLEAR=0 = off) */
 #define R3NJ_BKMC_BITS ((1u << R3NJ_K_BINK_MC_ADD) | (1u << R3NJ_K_BINK_RES_ADD))   /* opt in (R3_NATIVE_JOBS_BINK_MC=1) */
 #define R3NJ_CULL_BIT (1u << R3NJ_K_GEOM_CULL)     /* fuzz-verified only: opt in (R3_NATIVE_JOBS_CULL=1) */
+#define R3NJ_FILL_BITS ((1u << R3NJ_K_FILL403) | (1u << R3NJ_K_FILL406))   /* opt in (R3_NATIVE_JOBS_FILL=1) */
 #define R3NJ_BLK_BITS R3NJ_BKMC_BITS   /* block kernels: r3nj_blk_gate only */
 #define R3NJ_FIRST_CHECKS 8u
 /* bit k: the lifted code of this build has kernel k's gate call (CMake scans
@@ -76,6 +77,8 @@ int r3nj_kernel_run(int k, uint8_t* ls, u128* gpr)
     case R3NJ_K_BINK_MC_ADD: return r3nj_bink_mc_add(ls, gpr);
     case R3NJ_K_BINK_RES_ADD: return r3nj_bink_res_add(ls, gpr);
     case R3NJ_K_GEOM_CULL: return r3nj_geom_cull(ls, gpr);
+    case R3NJ_K_FILL403: return r3nj_fill403(ls, gpr);
+    case R3NJ_K_FILL406: return r3nj_fill406(ls, gpr);
     default: return 0;
     }
 }
@@ -83,13 +86,14 @@ int r3nj_kernel_run(int k, uint8_t* ls, u128* gpr)
 const char* r3nj_kernel_name(int k)
 {
     static const char* const n[R3NJ_K_COUNT] = { "edge_zlib", "bink_idct_put", "bink_idct_put2x", "bink_idct_add", "geom_xform4",
-                                                 "mt_seed", "pgs_rows", "ls_clear", "bink_mc_add", "bink_res_add", "geom_cull" };
+                                                 "mt_seed", "pgs_rows", "ls_clear", "bink_mc_add", "bink_res_add", "geom_cull",
+                                                 "fill403", "fill406" };
     return (unsigned)k < R3NJ_K_COUNT ? n[k] : "?";
 }
 uint32_t r3nj_kernel_entry(int k)
 {
     static const uint32_t e[R3NJ_K_COUNT] = { 0x8100u, 0xC288u, 0xC8C0u, 0xCF30u, 0x120u, 0xD2B0u, 0x1C90u, 0x3F8C0u,
-                                              0x7088u, 0xDEC4u, 0x3C0u };
+                                              0x7088u, 0xDEC4u, 0x3C0u, 0x10458u, 0x1C00u };
     return (unsigned)k < R3NJ_K_COUNT ? e[k] : 0;
 }
 /* the cull's caller reads its count in $r3 (liveness at its return 0xF28) */
@@ -111,7 +115,8 @@ static uint32_t r3nj_default_mask(void)
                              | (envb("R3_NATIVE_JOBS_PGS", 0) ? R3NJ_PGS_BIT : 0u)
                              | (envb("R3_NATIVE_JOBS_LSCLEAR", 1) ? R3NJ_LSCLEAR_BIT : 0u)
                              | (envb("R3_NATIVE_JOBS_BINK_MC", 0) ? R3NJ_BKMC_BITS : 0u)
-                             | (envb("R3_NATIVE_JOBS_CULL", 0) ? R3NJ_CULL_BIT : 0u);
+                             | (envb("R3_NATIVE_JOBS_CULL", 0) ? R3NJ_CULL_BIT : 0u)
+                             | (envb("R3_NATIVE_JOBS_FILL", 0) ? R3NJ_FILL_BITS : 0u);
 }
 
 static void r3nj_init(void)
@@ -134,6 +139,7 @@ static void r3nj_init(void)
     g_r3nj_mask &= ~g_r3nj_off_env & ~g_r3nj_unbuilt & (uint32_t)(R3NJ_HOOKS);
     g_r3nj_en = (on && g_r3nj_mask) ? 1 : 0;
     g_r3nj_lsclear_on = g_r3nj_en && (g_r3nj_mask & R3NJ_LSCLEAR_BIT);
+    g_r3nj_fill_on = g_r3nj_en && (g_r3nj_mask & R3NJ_FILL_BITS);
 }
 
 int r3nj_kernel_active(int k)
@@ -153,6 +159,7 @@ const char* r3nj_kernel_why_off(int k)
              : k == R3NJ_K_PGS_ROWS ? "off by default (R3_NATIVE_JOBS_PGS=1)"
              : k == R3NJ_K_LS_CLEAR ? "R3_NATIVE_JOBS_LSCLEAR=0"
              : k == R3NJ_K_GEOM_CULL ? "off by default (R3_NATIVE_JOBS_CULL=1)"
+             : ((R3NJ_FILL_BITS >> k) & 1u) ? "off by default (R3_NATIVE_JOBS_FILL=1)"
              : ((R3NJ_BKMC_BITS >> k) & 1u) ? "off by default (R3_NATIVE_JOBS_BINK_MC=1)" : "R3_NATIVE_JOBS_MASK";
     if (!((R3NJ_HOOKS >> k) & 1u)) return "hook missing";
     if ((g_r3nj_unbuilt >> k) & 1u) return "needs an AVX2 build";
@@ -309,6 +316,7 @@ static int r3nj_check(spu_context* ctx, int k, void (*lifted)(spu_context*), int
         s_vbad[k]++;
         g_r3nj_dead |= 1u << k;
         if (k == R3NJ_K_LS_CLEAR) g_r3nj_lsclear_on = 0;
+        if (((R3NJ_FILL_BITS >> k) & 1u) && (g_r3nj_dead & R3NJ_FILL_BITS) == R3NJ_FILL_BITS) g_r3nj_fill_on = 0;
         if (!s_logged[k]++)
             fprintf(stderr, "[native-jobs] %s %s on call %u (first LS diff 0x%05X native=%02X lifted=%02X, reg r%d; "
                             "r3=%08X r4=%08X; repeated): kernel DISABLED, lifted code from now on\n",

@@ -338,8 +338,27 @@ if(SPU_SOURCES)
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_j411.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_pgs.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_lsclear.c"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_fill.c"
                             "${CMAKE_CURRENT_SOURCE_DIR}/r3_native_bink_mc.c")
     set(_r3nj_hooks 0)
+    # Kernels 11/12: jobs 403/406 16-byte fill loops (igjob_00D7A480 0x10458, igjob_00D9F800 0x1C00;
+    # r3_native_fill.c, region kernels; off unless R3_NATIVE_JOBS_FILL=1 / mask bits 11-12),
+    # hooks from tools/hooks/spu/igjob_00D7A480.json and igjob_00D9F800.json.
+    foreach(_fl "igjob_00D7A480;11;FILL403" "igjob_00D9F800;12;FILL406")
+        list(GET _fl 0 _fl_mod)
+        list(GET _fl 1 _fl_k)
+        list(GET _fl 2 _fl_n)
+        if(EXISTS "${SPU_DIR}/${_fl_mod}/spu_recomp.c")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SPU_DIR}/${_fl_mod}/spu_recomp.c")
+            file(STRINGS "${SPU_DIR}/${_fl_mod}/spu_recomp.c" _fl_hook REGEX "r3nj_region\\(ctx, ${_fl_k} /\\* R3NJ_K_${_fl_n}")
+            if(_fl_hook)
+                math(EXPR _r3nj_hooks "${_r3nj_hooks} | (1 << ${_fl_k})")
+            else()
+                message(WARNING "${_fl_mod}/spu_recomp.c has no fill hook: R3_NATIVE_JOBS_FILL has no effect there. "
+                                "Run tools/r3_regen.py (tools/hooks/spu/${_fl_mod}.json)")
+            endif()
+        endif()
+    endforeach()
     # Kernel 7: the job kernel's LS fill loop (igkernel 0x3F8B8/0x3F8C0, r3_native_lsclear.c; on unless
     # R3_NATIVE_JOBS_LSCLEAR=0), hook from tools/hooks/spu/igkernel.json.
     if(EXISTS "${SPU_DIR}/igkernel/spu_recomp.c")
