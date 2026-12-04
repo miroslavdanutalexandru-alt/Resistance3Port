@@ -659,6 +659,13 @@ static void register_test_options()
                "stencil, cull and render-target settings the renderer now skips the check that would find nothing "
                "to do. Off: the check runs every time.",
                "RSX_METHOD_SAME_SKIP", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (RSX_FIFO_DIRECT)
+    add_option(SEC_PC, "t_fifodirect", "Direct renderer command path  (performance, test)",
+               "Most of the game's graphics command packets only store a setting. On: such a packet is written "
+               "straight into the renderer's state in one step, and filler (NOP) words no longer send the renderer "
+               "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
+               "the full command reader (old).",
+               "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
