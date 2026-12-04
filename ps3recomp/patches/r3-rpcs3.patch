@@ -7870,10 +7870,10 @@ index ae6a3bd..c5bbd22 100644
  		cache->m_cached_fp_properties.mrt_buffers_count = ref.mrt_buffers_count;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache.h b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
-index c3d0821..93ebe4d 100644
+index c3d0821..dd08a78 100644
 --- a/rpcs3/Emu/RSX/Program/ProgramStateCache.h
 +++ b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
-@@ -7,11 +7,17 @@
+@@ -7,10 +7,17 @@
  #include "util/logs.hpp"
  #include "util/fnv_hash.hpp"
  #include "util/v128.hpp"
@@ -7885,23 +7885,31 @@ index c3d0821..93ebe4d 100644
 +#include <atomic>
  #include <span>
  #include <unordered_map>
- 
-+#include "Emu/RSX/port_prof.h" // R3PORT
++#include <unordered_set>
 +
++#include "Emu/RSX/port_prof.h" // R3PORT
+ 
  enum class SHADER_TYPE
  {
- 	SHADER_TYPE_VERTEX,
-@@ -207,7 +213,8 @@ protected:
+@@ -207,7 +214,16 @@ protected:
  	shared_mutex m_decompiler_mutex;
  
  	atomic_t<usz> m_next_id = 0;
 -	bool m_cache_miss_flag; // Set if last lookup did not find any usable cached programs
 +	// R2PORT: per thread, so the background preload (R2_PRELOAD_ASYNC) cannot flip the render thread's result
 +	static inline thread_local bool m_cache_miss_flag = false; // Set if last lookup did not find any usable cached programs
++	// R3PORT (R3_PIPE_COLD_SKIP): keys whose pipeline a cold-skip draw queued on a compiler thread (the placeholder
++	// makes later lookups of the key return null). A lookup that may not skip its draw (compile_async off: occlusion
++	// query draws, or a draw sharing the normalized key) builds that pipeline itself instead; the queued one is dropped.
++	std::unordered_set<pipeline_key, pipeline_key_hash, pipeline_key_compare> m_r2_cold_pending;
++	static inline thread_local bool m_r2_cold_req = false; // set by the caller around a cold-skip lookup
++public:
++	static void r2_set_cold_request(bool v) { m_r2_cold_req = v; }
++protected:
  
  	binary_to_vertex_program m_vertex_shader_cache;
  	binary_to_fragment_program m_fragment_shader_cache;
-@@ -219,6 +226,72 @@ protected:
+@@ -219,6 +235,72 @@ protected:
  	fragment_program_type __null_fragment_program;
  	pipeline_storage_type __null_pipeline_handle;
  
@@ -7974,7 +7982,7 @@ index c3d0821..93ebe4d 100644
  	/// bool here to inform that the program was preexisting.
  	std::tuple<const vertex_program_type&, bool> search_vertex_program(
  		rsx::program_cache_hint_t* cache_hint,
-@@ -230,6 +303,20 @@ protected:
+@@ -230,6 +312,20 @@ protected:
  			return std::forward_as_tuple(*cache_hint->get_vertex_program<vertex_program_type>(), true);
  		}
  
@@ -7995,7 +8003,7 @@ index c3d0821..93ebe4d 100644
  		bool recompile = false;
  		vertex_program_type* new_shader;
  		{
-@@ -238,6 +325,7 @@ protected:
+@@ -238,6 +334,7 @@ protected:
  			const auto& I = m_vertex_shader_cache.find(rsx_vp);
  			if (I != m_vertex_shader_cache.end())
  			{
@@ -8003,7 +8011,7 @@ index c3d0821..93ebe4d 100644
  				rsx::program_cache_hint_t::cache_vertex_program(cache_hint, rsx_vp, &(I->second));
  				return std::forward_as_tuple(I->second, true);
  			}
-@@ -248,6 +336,7 @@ protected:
+@@ -248,6 +345,7 @@ protected:
  			auto [it, inserted] = m_vertex_shader_cache.try_emplace(rsx_vp);
  			new_shader = &(it->second);
  			recompile = inserted;
@@ -8011,7 +8019,7 @@ index c3d0821..93ebe4d 100644
  		}
  
  		if (recompile)
-@@ -268,6 +357,19 @@ protected:
+@@ -268,6 +366,19 @@ protected:
  			return std::forward_as_tuple(*cache_hint->get_fragment_program<fragment_program_type>(), true);
  		}
  
@@ -8031,7 +8039,7 @@ index c3d0821..93ebe4d 100644
  		bool recompile = false;
  		typename binary_to_fragment_program::iterator it;
  		fragment_program_type* new_shader;
-@@ -277,6 +379,7 @@ protected:
+@@ -277,6 +388,7 @@ protected:
  			const auto& I = m_fragment_shader_cache.find(rsx_fp);
  			if (I != m_fragment_shader_cache.end())
  			{
@@ -8039,7 +8047,7 @@ index c3d0821..93ebe4d 100644
  				rsx::program_cache_hint_t::cache_fragment_program(cache_hint, rsx_fp, &(I->second));
  				return std::forward_as_tuple(I->second, true);
  			}
-@@ -294,6 +397,8 @@ protected:
+@@ -294,6 +406,8 @@ protected:
  			backend_traits::recompile_fragment_program(rsx_fp, *new_shader, m_next_id++);
  		}
  
@@ -8048,7 +8056,7 @@ index c3d0821..93ebe4d 100644
  		rsx::program_cache_hint_t::cache_fragment_program(cache_hint, rsx_fp, new_shader);
  		return std::forward_as_tuple(*new_shader, false);
  	}
-@@ -303,6 +408,32 @@ public:
+@@ -303,6 +417,32 @@ public:
  	~program_state_cache()
  	{}
  
@@ -8081,7 +8089,7 @@ index c3d0821..93ebe4d 100644
  	template<typename... Args>
  	pipeline_data_type get_graphics_pipeline(
  		rsx::program_cache_hint_t* cache_hint,
-@@ -321,7 +452,19 @@ public:
+@@ -321,23 +461,40 @@ public:
  		const bool already_existing_vertex_program = std::get<1>(vp_search);
  		const vertex_program_type& vertex_program = std::get<0>(vp_search);
  		const fragment_program_type& fragment_program = std::get<0>(fp_search);
@@ -8101,8 +8109,9 @@ index c3d0821..93ebe4d 100644
 +		const pipeline_key key = { vertex_program.id, fragment_program.id, normalized ? norm_props : pipeline_properties };
  
  		m_cache_miss_flag = true;
++		bool r2_cold_inline = false;
  
-@@ -329,6 +472,7 @@ public:
+ 		if (already_existing_vertex_program && already_existing_fragment_program)
  		{
  			// There is a high chance the pipeline object was compiled if the two shaders already existed before
  			backend_traits::validate_pipeline_properties(vertex_program, fragment_program, pipeline_properties);
@@ -8110,16 +8119,70 @@ index c3d0821..93ebe4d 100644
  
  			reader_lock lock(m_pipeline_mutex);
  			if (const auto I = m_storage.find(key); I != m_storage.end())
-@@ -358,16 +502,20 @@ public:
+ 			{
+ 				m_cache_miss_flag = (I->second == __null_pipeline_handle);
+-				return { I->second.get(), &vertex_program, &fragment_program };
++				if (!m_cache_miss_flag || compile_async || m_r2_cold_pending.empty() || !m_r2_cold_pending.contains(key))
++					return { I->second.get(), &vertex_program, &fragment_program };
++				r2_cold_inline = true; // R3PORT: queued by a cold-skip draw, but this draw may not be skipped
+ 			}
+ 		}
+ 
++		if (!r2_cold_inline)
+ 		{
+ 			std::lock_guard lock(m_pipeline_mutex);
+ 
+@@ -345,47 +502,93 @@ public:
+ 			if (const auto I = m_storage.find(key); I != m_storage.end())
+ 			{
+ 				m_cache_miss_flag = (I->second == __null_pipeline_handle);
+-				return { I->second.get(), &vertex_program, &fragment_program };
++				if (!m_cache_miss_flag || compile_async || m_r2_cold_pending.empty() || !m_r2_cold_pending.contains(key))
++					return { I->second.get(), &vertex_program, &fragment_program };
++				r2_cold_inline = true; // R3PORT: queued by a cold-skip draw, but this draw may not be skipped
+ 			}
+ 
+-			// Insert a placeholder if the key still doesn't exist to avoid re-linking of the same pipeline
+-			m_storage[key] = std::move(__null_pipeline_handle);
++			if (!r2_cold_inline)
++			{
++				// Insert a placeholder if the key still doesn't exist to avoid re-linking of the same pipeline
++				m_storage[key] = std::move(__null_pipeline_handle);
++				if (compile_async && m_r2_cold_req) m_r2_cold_pending.insert(key); // R3PORT (R3_PIPE_COLD_SKIP)
++			}
++		}
++
++		if (r2_cold_inline)
++		{
++			// R3PORT (R3_PIPE_COLD_SKIP): build the queued pipeline here (sync); whichever finishes first is kept
++			auto inline_cb = [this, key](pipeline_storage_type& pipeline) -> pipeline_type*
++			{
++				if (!pipeline) return nullptr; // the queued compile reports a real link failure
++				std::lock_guard lock(m_pipeline_mutex);
++				auto& pipe_result = m_storage[key];
++				if (!pipe_result) pipe_result = std::move(pipeline);
++				return pipe_result.get();
++			};
++			auto result = backend_traits::build_pipeline(vertex_program, fragment_program,
++				normalized ? norm_props : pipeline_properties, false, inline_cb, std::forward<Args>(args)...);
++			m_cache_miss_flag = (result == nullptr);
++			return { result, &vertex_program, &fragment_program };
+ 		}
+ 
+ 		rsx_log.notice("Add program (vp id = %d, fp id = %d)", vertex_program.id, fragment_program.id);
+ 
+ 		std::function<pipeline_type* (pipeline_storage_type&)> callback;
++		const bool r2_cold_any = compile_async && m_r2_cold_req; // R3PORT: this key is in m_r2_cold_pending
  
  		if (allow_notification)
  		{
 -			callback = [this, vertex_shader, fragment_shader_ = RSXFragmentProgram::clone(fragment_shader), key]
-+			callback = [this, vertex_shader, fragment_shader_ = RSXFragmentProgram::clone(fragment_shader), key, raw_props]
++			callback = [this, vertex_shader, fragment_shader_ = RSXFragmentProgram::clone(fragment_shader), key, raw_props, r2_cold_any]
  			(pipeline_storage_type& pipeline) -> pipeline_type*
  			{
  				if (!pipeline)
  				{
++					if (r2_cold_any) { std::lock_guard lock(m_pipeline_mutex); m_r2_cold_pending.erase(key); } // R3PORT
 +					r2_on_failed_pipeline(key); // R2PORT: once per pipeline (the placeholder blocks a relink; issue #16: not after a preload fault)
  					return nullptr;
  				}
@@ -8133,10 +8196,24 @@ index c3d0821..93ebe4d 100644
  
  				std::lock_guard lock(m_pipeline_mutex);
  				auto& pipe_result = m_storage[key];
-@@ -381,9 +529,13 @@ public:
++				if (r2_cold_any)
++				{
++					// R3PORT (R3_PIPE_COLD_SKIP): a draw that could not be skipped may have built it inline: keep that one
++					m_r2_cold_pending.erase(key);
++					if (pipe_result) return pipe_result.get();
++				}
+ 				pipe_result = std::move(pipeline);
+ 				return pipe_result.get();
+ 			};
+ 		}
+ 		else
+ 		{
+-			callback = [this, key](pipeline_storage_type& pipeline) -> pipeline_type*
++			callback = [this, key, r2_cold_any](pipeline_storage_type& pipeline) -> pipeline_type*
  			{
  				if (!pipeline)
  				{
++					if (r2_cold_any) { std::lock_guard lock(m_pipeline_mutex); m_r2_cold_pending.erase(key); } // R3PORT
 +					r2_on_failed_pipeline(key); // R2PORT: once per pipeline (the placeholder blocks a relink; issue #16: not after a preload fault)
  					return nullptr;
  				}
@@ -8146,8 +8223,16 @@ index c3d0821..93ebe4d 100644
 +
  				std::lock_guard lock(m_pipeline_mutex);
  				auto& pipe_result = m_storage[key];
++				if (r2_cold_any)
++				{
++					// R3PORT (R3_PIPE_COLD_SKIP): a draw that could not be skipped may have built it inline: keep that one
++					m_r2_cold_pending.erase(key);
++					if (pipe_result) return pipe_result.get();
++				}
  				pipe_result = std::move(pipeline);
-@@ -394,7 +546,7 @@ public:
+ 				return pipe_result.get();
+ 			};
+@@ -394,7 +597,7 @@ public:
  		auto result = backend_traits::build_pipeline(
  			vertex_program,                 // VS, must already be decompiled and recompiled above
  			fragment_program,               // FS, must already be decompiled and recompiled above
@@ -8156,13 +8241,14 @@ index c3d0821..93ebe4d 100644
  			compile_async,                  // Allow asynchronous compilation
  			callback,                       // Insertion and notification callback
  			std::forward<Args>(args)...);   // Other arguments
-@@ -421,6 +573,8 @@ public:
+@@ -421,6 +624,9 @@ public:
  		notify_pipeline_compiled = {};
  		m_fragment_shader_cache.clear();
  		m_vertex_shader_cache.clear();
 +		m_r2_fp_mru = {}; // R3PORT
 +		m_r2_vp_mru = {};
  		m_storage.clear();
++		m_r2_cold_pending.clear();
  	}
  };
 diff --git a/rpcs3/Emu/RSX/Program/RSXFragmentProgram.h b/rpcs3/Emu/RSX/Program/RSXFragmentProgram.h
@@ -12845,7 +12931,7 @@ index ea9144b..9005db1 100644
  	} binding_table;
  
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..1dd0830 100644
+index b101a27..2a85599 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -21,10 +21,33 @@
@@ -14174,7 +14260,7 @@ index b101a27..1dd0830 100644
  		{
  			m_ctx->stats.program_cache_lookups_total += 2;
  			if (m_ctx->program.cache_hint.has_fragment_program())
-@@ -1950,15 +2884,122 @@ bool VKGSRender::load_program()
+@@ -1950,15 +2884,138 @@ bool VKGSRender::load_program()
  
  		// Load current program from cache
  		// The shader interpreter does not emulate the depth range; compile those programs synchronously instead
@@ -14184,20 +14270,34 @@ index b101a27..1dd0830 100644
 +		// enabled) is built on a compiler thread instead of the RSX thread; that draw and the next draws needing the
 +		// pipeline are skipped until it is ready (a few frames of pop-in instead of a 50-300 ms freeze). Depth-only
 +		// (shadow), blended, stencil, post-processing / UI (no depth test) and query draws still build it inline.
++		// Not while a ZCULL / report query is active or pending; with R3_PIPE_DYN_STATE the normalized key must qualify too
++		// (it zeroes depth / stencil, so that disables it). A draw that may not skip and meets the queued placeholder
++		// builds the pipeline itself (ProgramStateCache.h m_r2_cold_pending), so only eligible draws are ever skipped.
 +		static const bool r3_cold_skip_on = ::r2pipe::env_int("R3_PIPE_COLD_SKIP", 0) != 0;
 +		bool r3_cold_skip = false;
 +		if (r3_cold_skip_on && shadermode == shader_mode::recompiler && !m_active_query_info &&
-+			!(REGS(m_ctx)->registers[NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE] & 1u))
++			!(REGS(m_ctx)->registers[NV4097_SET_ZPASS_PIXEL_COUNT_ENABLE] & 1u) &&
++			!RSX(m_ctx)->zcull().has_active_queries() && !RSX(m_ctx)->zcull().is_zpass_count_active() &&
++			!RSX(m_ctx)->zcull().has_pending())
 +		{
-+			const auto& st = m_pipeline_properties.state;
-+			bool ok = st.ds.depthTestEnable && st.ds.depthWriteEnable && !st.ds.stencilTestEnable && st.cs.attachmentCount >= 1;
-+			bool writes = false;
-+			for (u32 i = 0; ok && i < st.cs.attachmentCount && i < 4; ++i)
++			const auto eligible = [](const vk::pipeline_props& props)
 +			{
-+				ok = !st.att_state[i].blendEnable;
-+				writes |= st.att_state[i].colorWriteMask != 0;
++				const auto& st = props.state;
++				bool ok = st.ds.depthTestEnable && st.ds.depthWriteEnable && !st.ds.stencilTestEnable && st.cs.attachmentCount >= 1;
++				bool writes = false;
++				for (u32 i = 0; ok && i < st.cs.attachmentCount && i < 4; ++i)
++				{
++					ok = !st.att_state[i].blendEnable;
++					writes |= st.att_state[i].colorWriteMask != 0;
++				}
++				return ok && writes;
++			};
++			r3_cold_skip = eligible(m_pipeline_properties);
++			if (r3_cold_skip && vk::r3_eds_active())
++			{
++				vk::pipeline_props norm;
++				if (vk::r3_normalize_pipeline_key(m_pipeline_properties, norm)) r3_cold_skip = eligible(norm);
 +			}
-+			r3_cold_skip = ok && writes;
 +		}
 +		const bool allow_async = (shadermode != shader_mode::recompiler || r3_cold_skip) &&
  			!(fragment_program.ctrl & RSX_SHADER_CONTROL_EMULATE_DEPTH_RANGE);
@@ -14275,12 +14375,14 @@ index b101a27..1dd0830 100644
 +			const u64 r2pipe_t0 = vk::r2pipe::now_ns(); // R2PORT: [pipe] render-thread wait on shader/pipeline work
 +			{
 +				vk::r2pipe::render_scope r2pipe_scope;
++				if (r3_cold_skip) m_prog_buffer->r2_set_cold_request(true); // R3PORT (R3_PIPE_COLD_SKIP)
 +				std::tie(m_program, m_vertex_prog, m_fragment_prog) = m_prog_buffer->get_graphics_pipeline(
 +					&m_ctx->program.cache_hint,
 +					vertex_program,
 +					fragment_program,
 +					m_pipeline_properties,
 +					allow_async, true);
++				if (r3_cold_skip) m_prog_buffer->r2_set_cold_request(false);
 +			}
 +			if (vk::r2pipe::take_work())
 +			{
@@ -14304,7 +14406,7 @@ index b101a27..1dd0830 100644
  
  		vk::leave_uninterruptible();
  
-@@ -2014,6 +3055,12 @@ bool VKGSRender::load_program()
+@@ -2014,6 +3071,12 @@ bool VKGSRender::load_program()
  
  	if (m_program)
  	{
@@ -14317,7 +14419,7 @@ index b101a27..1dd0830 100644
  		std::tie(m_vs_binding_table, m_fs_binding_table) = get_binding_table();
  	}
  	else
-@@ -2027,6 +3074,7 @@ bool VKGSRender::load_program()
+@@ -2027,6 +3090,7 @@ bool VKGSRender::load_program()
  
  void VKGSRender::load_program_env()
  {
@@ -14325,7 +14427,7 @@ index b101a27..1dd0830 100644
  	if (!m_program)
  	{
  		fmt::throw_exception("Unreachable right now");
-@@ -2042,21 +3090,137 @@ void VKGSRender::load_program_env()
+@@ -2042,21 +3106,137 @@ void VKGSRender::load_program_env()
  
  	const bool update_transform_constants = m_stale_constants.test(rsx::draw_state_t::group::transform_constants);
  	const bool update_fragment_constants = m_stale_constants.test(rsx::draw_state_t::group::fragment_constants);
@@ -14466,7 +14568,7 @@ index b101a27..1dd0830 100644
  
  		m_vertex_env_ring_info.unmap();
  		m_vertex_env_dynamic_offset = mem;
-@@ -2067,6 +3231,7 @@ void VKGSRender::load_program_env()
+@@ -2067,6 +3247,7 @@ void VKGSRender::load_program_env()
  
  	if (update_instancing_data)
  	{
@@ -14474,7 +14576,7 @@ index b101a27..1dd0830 100644
  		// Combines transform load + instancing lookup table
  		const auto alignment = m_device->gpu().get_limits().minStorageBufferOffsetAlignment;
  		usz indirection_table_offset = 0;
-@@ -2093,6 +3258,22 @@ void VKGSRender::load_program_env()
+@@ -2093,6 +3274,22 @@ void VKGSRender::load_program_env()
  	}
  	else if (update_transform_constants)
  	{
@@ -14497,7 +14599,7 @@ index b101a27..1dd0830 100644
  		// Transform constants
  		usz mem_offset = 0;
  		auto alloc_storage = [&](usz size) -> std::pair<void*, usz>
-@@ -2102,15 +3283,44 @@ void VKGSRender::load_program_env()
+@@ -2102,15 +3299,44 @@ void VKGSRender::load_program_env()
  		};
  
  		auto io_buf = rsx::io_buffer(alloc_storage);
@@ -14543,7 +14645,7 @@ index b101a27..1dd0830 100644
  		}
  	}
  
-@@ -2119,6 +3329,7 @@ void VKGSRender::load_program_env()
+@@ -2119,6 +3345,7 @@ void VKGSRender::load_program_env()
  		// Fragment constants
  		if (fragment_constants_size)
  		{
@@ -14551,7 +14653,7 @@ index b101a27..1dd0830 100644
  			m_fragment_constants_dynamic_offset = m_fragment_constants_allocator->alloc_bytes(fragment_constants_size);
  			auto buf = m_fragment_constants_ring_info.map(m_fragment_constants_dynamic_offset, fragment_constants_size);
  
-@@ -2134,10 +3345,23 @@ void VKGSRender::load_program_env()
+@@ -2134,10 +3361,23 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_env)
  	{
@@ -14576,7 +14678,7 @@ index b101a27..1dd0830 100644
  		m_fragment_env_ring_info.unmap();
  
  		m_fragment_env_buffer_info = m_fragment_env_ring_info.window<32>(m_fragment_env_dynamic_offset, 32, gpu_limits.maxUniformBufferRange);
-@@ -2146,10 +3370,12 @@ void VKGSRender::load_program_env()
+@@ -2146,10 +3386,12 @@ void VKGSRender::load_program_env()
  
  	if (update_fragment_texture_env)
  	{
@@ -14589,7 +14691,7 @@ index b101a27..1dd0830 100644
  		m_fragment_texture_params_ring_info.unmap();
  
  		m_fragment_texture_params_buffer_info = m_fragment_texture_params_ring_info.window<768>(m_texture_parameters_dynamic_offset, 768, gpu_limits.maxUniformBufferRange);
-@@ -2198,12 +3424,18 @@ void VKGSRender::load_program_env()
+@@ -2198,12 +3440,18 @@ void VKGSRender::load_program_env()
  		}
  	}
  
@@ -14608,7 +14710,7 @@ index b101a27..1dd0830 100644
  	if (m_vs_binding_table->cbuf_location != umax)
  	{
  		m_program->bind_uniform(m_vertex_constants_buffer_info, vk::glsl::binding_set_index_vertex, m_vs_binding_table->cbuf_location);
-@@ -2420,6 +3652,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
+@@ -2420,6 +3668,7 @@ void VKGSRender::patch_transform_constants(rsx::context* /*ctx*/, u32 index, u32
  void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore wait_semaphore, VkSemaphore signal_semaphore, VkPipelineStageFlags pipeline_stage_flags)
  {
  	ensure(!m_queue_status.test_and_set(flush_queue_state::flushing));
@@ -14616,7 +14718,7 @@ index b101a27..1dd0830 100644
  
  	// Host MM sync before executing anything on the GPU
  	rsx::mm_flush();
-@@ -2473,6 +3706,8 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2473,6 +3722,8 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_current_command_buffer->flags &= ~vk::command_buffer::cb_has_open_query;
  	}
  
@@ -14625,7 +14727,7 @@ index b101a27..1dd0830 100644
  	if (m_host_dma_ctrl && m_host_dma_ctrl->host_ctx()->needs_label_release())
  	{
  		vkCmdUpdateBuffer(*m_current_command_buffer,
-@@ -2484,8 +3719,10 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2484,8 +3735,10 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		m_host_dma_ctrl->host_ctx()->on_label_release();
  	}
  
@@ -14636,7 +14738,7 @@ index b101a27..1dd0830 100644
  
  	// Supporting concurrent access vastly simplifies this logic.
  	// Instead of doing CB slice injection, we can just chain these together logically with the async stream going first
-@@ -2518,7 +3755,12 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
+@@ -2518,7 +3771,12 @@ void VKGSRender::close_and_submit_command_buffer(vk::fence* pFence, VkSemaphore
  		primary_submit_info.queue_signal(signal_semaphore);
  	}
  
@@ -14649,7 +14751,7 @@ index b101a27..1dd0830 100644
  
  	m_queue_status.clear(flush_queue_state::flushing);
  }
-@@ -2533,9 +3775,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2533,9 +3791,46 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	if (m_draw_fbo && layout.ignore_change)
  	{
  		// Nothing has changed, we're still using the same framebuffer
@@ -14696,7 +14798,7 @@ index b101a27..1dd0830 100644
  	res()->surface_cache.prepare_render_target(*m_current_command_buffer,
  		m_ctx->fb.layout.color_format, m_ctx->fb.layout.depth_format,
  		m_ctx->fb.layout.width, m_ctx->fb.layout.height,
-@@ -2544,18 +3823,69 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2544,18 +3839,69 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.layout.actual_color_pitch, m_ctx->fb.layout.actual_zeta_pitch,
  		RSX(m_ctx)->resolution_scaling_config);
  
@@ -14770,7 +14872,7 @@ index b101a27..1dd0830 100644
  		}
  
  		m_ctx->fb.surface_info[i].address = m_ctx->fb.surface_info[i].pitch = 0;
-@@ -2573,6 +3903,8 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2573,6 +3919,8 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			const utils::address_range32 surface_range = m_ctx->fb.depth_surface_info.get_memory_range();
  			res()->texture_cache.set_memory_read_flags(surface_range, rsx::memory_read_flags::flush_once);
  			res()->texture_cache.flush_if_cache_miss_likely(*m_current_command_buffer, surface_range);
@@ -14779,7 +14881,7 @@ index b101a27..1dd0830 100644
  		}
  
  		m_ctx->fb.depth_surface_info.address = m_ctx->fb.depth_surface_info.pitch = 0;
-@@ -2583,6 +3915,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2583,6 +3931,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.depth_surface_info.samples = samples;
  	}
  
@@ -14791,7 +14893,7 @@ index b101a27..1dd0830 100644
  	// Bind created rtts as current fbo...
  	const auto draw_buffers = rsx::utility::get_rtt_indexes(m_ctx->fb.layout.target);
  	m_draw_buffers.clear();
-@@ -2618,11 +3955,28 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2618,11 +3971,28 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	// Before messing with memory properties, flush command queue if there are dma transfers queued up
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  	{
@@ -14820,7 +14922,7 @@ index b101a27..1dd0830 100644
  		for (auto& surface : res()->surface_cache.superseded_surfaces)
  		{
  			res()->texture_cache.discard_framebuffer_memory_region(*m_current_command_buffer, surface->get_memory_range());
-@@ -2630,13 +3984,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2630,13 +4000,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.superseded_surfaces.clear();
  	}
@@ -14836,7 +14938,7 @@ index b101a27..1dd0830 100644
  
  			if (lock &&
  #ifdef TEXTURE_CACHE_DEBUG
-@@ -2666,13 +4021,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2666,13 +4037,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.orphaned_surfaces.clear();
  	}
@@ -14852,7 +14954,7 @@ index b101a27..1dd0830 100644
  		{
  			res()->texture_cache.lock_memory_region(
  				*m_current_command_buffer, res()->surface_cache.m_bound_render_targets[index].second, surface_range, true,
-@@ -2684,6 +4040,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2684,6 +4056,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			res()->texture_cache.commit_framebuffer_memory_region(*m_current_command_buffer, surface_range);
  		}
  	}
@@ -14860,7 +14962,7 @@ index b101a27..1dd0830 100644
  
  	if (m_ctx->fb.depth_surface_info.address && m_ctx->fb.depth_surface_info.pitch)
  	{
-@@ -2701,6 +4058,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2701,6 +4074,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		}
  	}
  
@@ -14877,7 +14979,7 @@ index b101a27..1dd0830 100644
  	std::vector<u8> input_attachments{};
  	if ((m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) &&
  		!m_ctx->draw_state.dirty.test(rsx::draw_state_t::group::fragment_program))
-@@ -2737,6 +4104,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2737,6 +4120,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	m_draw_fbo->add_ref();
  
  	set_viewport();
@@ -14885,7 +14987,7 @@ index b101a27..1dd0830 100644
  	return true;
  }
  
-@@ -2758,11 +4126,28 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,11 +4142,28 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -14914,7 +15016,7 @@ index b101a27..1dd0830 100644
  		if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  		{
  			// A dma transfer has been queued onto this cb
-@@ -2826,20 +4211,65 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,20 +4227,65 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -14980,7 +15082,7 @@ index b101a27..1dd0830 100644
  			std::lock_guard lock(m_flush_queue_mutex);
  			flush_command_queue();
  
-@@ -2852,7 +4282,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4298,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
