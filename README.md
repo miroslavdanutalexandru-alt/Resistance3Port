@@ -371,6 +371,8 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Fewer shader freezes: dynamic state | **Off**, On | `R3_PIPE_DYN_STATE=1` (cull mode, front face, depth and stencil test state as Vulkan extended dynamic state; needs `VK_EXT_extended_dynamic_state`; switching it either way recompiles the preload once) |
 | Advanced › Testing: new fixes | Green surfaces: exact vertex math | **Skinned only**, All, Off | `RSX_VP_PRECISE_ALL` (empty = 1, `2` = every vertex program, try for #48 green surfaces; `0` = old) |
 | Advanced › Testing: new fixes | Rainbow neck: wider depth window | **Off**, On | `RSX_EQ_SKIN_FAR=1` (A/B for #43 / #48) |
+| Advanced › Testing: new fixes | Distant flicker fix (depth match far away) | **On**, Stronger, Off | `RSX_DEPTH_EQ_FAR` (empty = 32 Z24 steps, `128` = stronger, `0` = old 2-step match at any distance; ramps in from `RSX_DEPTH_EQ_FAR_FROM` metres, default 5, to 4x that) |
+| Advanced › Testing: new fixes | Distant flicker test (one setting per run) | **Off**, Close-up depth off, Looser depth match, No texture sharpening, Neck slope, Like RPCS3 | `R3_FLICKER_AB` (`near` = `RSX_DEPTH_EQ_NEAR=0`, `lsb` = `RSX_DEPTH_EQ_LSB=4`, `lod` = `PORT_UPSCALE_LOD_BIAS=off`, `slope` = `RSX_EQ_SKIN_FAR_SLOPE=1`, `upstream` = `RSX_DEPTH_EQ_LSB=off`) |
 | Advanced › Testing: new fixes | Dark bodies fix | **On**, Off | `RSX_FX_SMAP_SKIP` (`0` = old: effect targets over a shadow map's memory were scaled too; #41) |
 | Advanced › Testing: new fixes | Fight crash fix (animation tree) | **On**, Off | `R3_ANIM_BLEND_GUARD` (`0` = old) |
 | Advanced › Testing: new fixes | Ladder / Haven freeze fix (job 403) | **On**, Off | `SPU_J403_POP_FIX` (`0` = old) |

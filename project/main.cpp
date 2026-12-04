@@ -906,6 +906,16 @@ int main(int argc, char** argv)
      * that aren't set explicitly, before the profile reads them. */
     if (const char* preset = getenv("R2_PRESET"); preset && *preset)
         r2ac::apply_preset_env(preset, r2ac::Phase::startup);
+    /* R3_FLICKER_AB (Launcher "Distant flicker test", replaces the old Test J file): one existing setting per run */
+    if (const char* ab = getenv("R3_FLICKER_AB"); ab && *ab) {
+        const char* k = NULL; const char* v = NULL;
+        if (!strcmp(ab, "near"))      { k = "RSX_DEPTH_EQ_NEAR"; v = "0"; }
+        else if (!strcmp(ab, "lsb"))  { k = "RSX_DEPTH_EQ_LSB"; v = "4"; }
+        else if (!strcmp(ab, "lod"))  { k = "PORT_UPSCALE_LOD_BIAS"; v = "off"; }
+        else if (!strcmp(ab, "slope")) { k = "RSX_EQ_SKIN_FAR_SLOPE"; v = "1"; }
+        else if (!strcmp(ab, "upstream")) { k = "RSX_DEPTH_EQ_LSB"; v = "off"; }
+        if (k) { _putenv_s(k, v); printf("[flicker-ab] %s: %s=%s\n", ab, k, v); }
+    }
     port_cpu_profile_init();
     /* [cores]: the physical-core count (PORT_CORE_SCARCE, PORT_CORE_SCARCE_BELOW), reported at start-up
      * as in the Fall of Man port, where it picks the RSX frame clock's idle wait. */

@@ -6973,7 +6973,7 @@ index 8044044..dd1ab5d 100644
  		std::vector<u32> constant_offsets;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
-index 37bbff0..ea05dfc 100644
+index 37bbff0..f6cbefb 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 @@ -163,8 +163,49 @@ namespace glsl
@@ -7035,7 +7035,7 @@ index 37bbff0..ea05dfc 100644
  				{ "MRT_CHANNEL_REMAP_OFFSET    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET },
  				{ "MRT_CHANNEL_REMAP_LENGTH    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_NUM_BITS },
  				{ "MRT_BLEND_TARGETS_OFFSET    ", rsx::ROP_control_bits::MRT_BLEND_TARGETS_OFFSET },
-@@ -223,6 +265,25 @@ namespace glsl
+@@ -223,6 +265,31 @@ namespace glsl
  				{ "ROP_CMD_MASK                ", rsx::ROP_control_bits::ROP_CMD_MASK }
  			});
  
@@ -7045,6 +7045,12 @@ index 37bbff0..ea05dfc 100644
 +			if (rsx::r2_depth_eq_lsb() != 0 && rsx::r2_depth_eq_near_um() != 0)
 +			{
 +				OS << "#define R2_DEPTH_EQ_NEAR_W (float(" << rsx::r2_depth_eq_near_um() << ") * 0.000001)\n";
++			}
++			// R3PORT: far floor of that tolerance, in 24-bit steps, ramped in by eye depth (see rsx::r3_depth_eq_far_lsb)
++			if (rsx::r2_depth_eq_lsb() != 0 && rsx::r3_depth_eq_far_lsb() > rsx::r2_depth_eq_lsb())
++			{
++				OS << "#define R3_DEPTH_EQ_FAR_LSB " << rsx::r3_depth_eq_far_lsb() << "\n"
++				   << "#define R3_DEPTH_EQ_FAR_FROM float(" << rsx::r3_depth_eq_far_from() << ")\n";
 +			}
 +			// R3PORT #43: nearer-accept window of skinned EQUAL draws (rop_control bit 28, see rsx::r3_depth_eq_skin_permille);
 +			// depth-EQUAL-emulating programs only, every other fragment program is unchanged
@@ -7061,7 +7067,7 @@ index 37bbff0..ea05dfc 100644
  			if (props.ROP_channel_remap)
  			{
  				program_common::define_glsl_constants<rsx::ROP_channel_remap>(OS,
-@@ -739,11 +800,22 @@ namespace glsl
+@@ -739,11 +806,22 @@ namespace glsl
  				(reg.name.starts_with("diff_color"sv) || reg.name.starts_with("spec_color"sv));
  		};
  
@@ -7085,7 +7091,7 @@ index 37bbff0..ea05dfc 100644
  					<< reg.type << " " << reg.name << ";\n";
  			}
  
-@@ -768,6 +840,25 @@ namespace glsl
+@@ -768,6 +846,25 @@ namespace glsl
  			"	const vec4 p20 = v[2] - v[0];\n"
  			"	return v[0] + p10 * $gl_BaryCoord.y + p20 * $gl_BaryCoord.z;\n"
  			"}\n\n";
@@ -7111,7 +7117,7 @@ index 37bbff0..ea05dfc 100644
  		OS << fmt::replace_all(interpolate_function_block, {{ "$gl_BaryCoord", "gl_BaryCoord"s + std::string(ext_flavour) }});
  
  		for (const auto& reg : varying_list)
-@@ -776,6 +867,10 @@ namespace glsl
+@@ -776,6 +873,10 @@ namespace glsl
  			{
  				OS << "vec4 " << reg.name << " = " << reg.name << "_raw[2];\n";
  			}
@@ -7123,7 +7129,7 @@ index 37bbff0..ea05dfc 100644
  			{
  				OS << "vec4 " << reg.name << " = _interpolate_varying3(" << reg.name << "_raw);\n";
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.h b/rpcs3/Emu/RSX/Program/GLSLCommon.h
-index 5d929dc..473cd8f 100644
+index 5d929dc..306b260 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.h
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.h
 @@ -1,4 +1,5 @@
@@ -7149,7 +7155,7 @@ index 5d929dc..473cd8f 100644
  
  		void set_alpha_test_func(uint func) { value |= (func << ROP_control_bits::ALPHA_FUNC_OFFSET); }
  		void set_msaa_control(uint ctrl) { value |= (ctrl << ROP_control_bits::MSAA_SAMPLE_CTRL_OFFSET); }
-@@ -60,6 +64,225 @@ namespace rsx
+@@ -60,6 +64,271 @@ namespace rsx
  		void set_output_remap(uint remap) { value |= (remap << ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET); }
  		void set_blend_target_mask(uint mask) { value |= ((mask & 0xF) << ROP_control_bits::MRT_BLEND_TARGETS_OFFSET); }
  	};
@@ -7227,6 +7233,52 @@ index 5d929dc..473cd8f 100644
 +			return n <= 0 ? 0u : static_cast<u32>(n > 10000 ? 10000 : n);
 +		}();
 +		return um;
++	}
++
++	// R3PORT: RSX_DEPTH_EQ_FAR -- far floor for the Z24 EQUAL tolerance, in 24-bit steps (default 32; max 256 =
++	// upstream's Z16-sized tolerance). A vertex rounding error d (world units, it grows with the size of the world
++	// coordinates, not with the distance) moves window z by about d / w, so a redraw whose vertex program rounds
++	// differently from the pre-pass lands several Z24 steps off on distant scenery, beyond the 2-step RSX_DEPTH_EQ_LSB
++	// window, while the RSX_DEPTH_EQ_NEAR window ((1 - z) * dw / w ~ near * dw / w^2) shrinks to nothing there: those
++	// pixels pass and fail the EQUAL redraw from frame to frame as the camera and the upscaler's jitter move (distant
++	// texture / tree shadow flicker). The floor ramps in from R3_DEPTH_EQ_FAR_FROM to 4x that eye depth (metres), so
++	// close-up layers (the basement rug, RSX_DEPTH_EQ_LSB) keep the strict window. Values: off/no/none/false/0 = old.
++	inline u32 r3_depth_eq_far_lsb()
++	{
++		static const u32 lsb = []() -> u32
++		{
++			const char* e = std::getenv("RSX_DEPTH_EQ_FAR");
++			if (!e || !*e) return 32;
++			char w[8]{};
++			usz len = 0;
++			for (; e[len] && len < sizeof(w) - 1; len++)
++				w[len] = static_cast<char>((e[len] >= 'A' && e[len] <= 'Z') ? e[len] - 'A' + 'a' : e[len]);
++			if (!e[len])
++			{
++				const std::string_view s(w, len);
++				if (s == "off" || s == "no" || s == "none" || s == "false") return 0;
++			}
++			char* end = nullptr;
++			const long n = std::strtol(e, &end, 10);
++			if (end == e || *end) return 32;
++			return n <= 0 ? 0u : static_cast<u32>(n > 256 ? 256 : n);
++		}();
++		return lsb;
++	}
++
++	// R3PORT: RSX_DEPTH_EQ_FAR_FROM -- eye depth in metres where that floor starts (full at 4x). Default 5, 1-1000.
++	inline float r3_depth_eq_far_from()
++	{
++		static const float m = []() -> float
++		{
++			const char* e = std::getenv("RSX_DEPTH_EQ_FAR_FROM");
++			if (!e || !*e) return 5.f;
++			char* end = nullptr;
++			const double n = std::strtod(e, &end);
++			if (end == e || *end || !(n > 0.)) return 5.f;
++			return static_cast<float>(n < 1. ? 1. : n > 1000. ? 1000. : n);
++		}();
++		return m;
 +	}
 +
 +	// R3PORT #43 RSX_EQ_SKIN_NEAR -- emulated depth-EQUAL draws whose vertex program uses indexed (bone palette)
@@ -7764,7 +7816,7 @@ index 0cabcf4..21d0802 100644
  #ifdef _EMULATED_TEXSHADOW
  	#define SHADOW_COORD(index, coord3) _texcoord_xform_shadow(coord3, TEX_PARAM(index))
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
-index e4b8cec..5e4c47b 100644
+index e4b8cec..a2e0665 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 @@ -32,14 +32,48 @@ R"(
@@ -7817,7 +7869,7 @@ index e4b8cec..5e4c47b 100644
  	{
  		discard;
  	}
-@@ -81,10 +115,21 @@ R"(
+@@ -81,10 +115,30 @@ R"(
  	float dstDepth = texelFetch(frag_depth, ivec2(gl_FragCoord.xy), 0).r;
  #endif // _ENABLE_ROP_OUTPUT_MULTISAMPLED
  	float srcDepth = gl_FragCoord.z;
@@ -7832,6 +7884,15 @@ index e4b8cec..5e4c47b 100644
 +	{
 +		float near_tol = max(1.f - srcDepth, 0.f) * R2_DEPTH_EQ_NEAR_W * abs(gl_FragCoord.w);
 +		eq_tolerance = clamp(near_tol, eq_tolerance, 1024.f / float(0xffffffu));
++	}
++#endif
++#ifdef R3_DEPTH_EQ_FAR_LSB
++	// R3PORT: vertex rounding moves distant scenery several Z24 steps between the pre-pass and the EQUAL redraw
++	// (window z error ~ d / w); widen to R3_DEPTH_EQ_FAR_LSB steps from R3_DEPTH_EQ_FAR_FROM to 4x that eye depth.
++	if (_test_bit(rop_control, FRAG_DEPTH_24_BIT) && gl_FragCoord.w > 0.f)
++	{
++		float far_t = clamp((1.f / gl_FragCoord.w - R3_DEPTH_EQ_FAR_FROM) / (3.f * R3_DEPTH_EQ_FAR_FROM), 0.f, 1.f);
++		eq_tolerance = max(eq_tolerance, far_t * float(R3_DEPTH_EQ_FAR_LSB) / float(0xffffffu));
 +	}
 +#endif
  
@@ -24270,10 +24331,10 @@ index 0000000..4df809b
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..b983167
+index 0000000..9f9a1c5
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3048 @@
+@@ -0,0 +1,3050 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -25059,6 +25120,8 @@ index 0000000..b983167
 +		gxlog("R3 #43 skinned depth-EQUAL: precise vertex programs %s (RSX_VP_PRECISE_ALL), nearer window %u permille (RSX_EQ_SKIN_NEAR), "
 +			"pre-pass jitter match %s (RSX_EQ_JIT_MATCH), farther side %s, %.1f permille, slope cap %.1f (RSX_EQ_SKIN_FAR, RSX_EQ_SKIN_FAR_PM, RSX_EQ_SKIN_FAR_SLOPE); 0 = off", r == 2 ? "on (all programs)" : r ? "on (skinned)" : "off", rsx::r3_depth_eq_skin_permille(),
 +			pdq_env_int("RSX_EQ_JIT_MATCH", 1) != 0 ? "on" : "off", rsx::r3_depth_eq_skin_far() ? "on" : "off", static_cast<double>(rsx::r3_depth_eq_skin_far_permille()), static_cast<double>(rsx::r3_depth_eq_skin_far_slope()));
++		gxlog("depth-EQUAL far floor: %u steps from %.0f m (RSX_DEPTH_EQ_FAR, RSX_DEPTH_EQ_FAR_FROM); 0 = off", rsx::r3_depth_eq_far_lsb(),
++			static_cast<double>(rsx::r3_depth_eq_far_from()));
 +		return r;
 +	}();
 +	return on;

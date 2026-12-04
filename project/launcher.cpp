@@ -546,6 +546,23 @@ static void register_test_options()
                "land slightly behind the earlier pass. Off: the normal setting (a hand or collar can never be painted "
                "over by the neck).",
                "RSX_EQ_SKIN_FAR", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0, {}, "rpcs3");
+    // GLSLCommon.h r3_depth_eq_far_lsb (RSXROPEpilogue.glsl)
+    add_option(SEC_PC, "t_eqfar", "Distant flicker fix  (depth match far away)",
+               "Textures, walls and tree shadows in the distance flickering or blinking. Much of the scenery is drawn "
+               "twice and the second pass only shows where it lands on exactly the same depth as the first. Far away "
+               "the two passes can land a little apart, so those pixels came and went from frame to frame. On: far "
+               "away (from about 5 m, fully from 20 m) the match is looser; close up it stays strict. Off: the old match.",
+               "RSX_DEPTH_EQ_FAR", { {"On  (fix)", ""}, {"Stronger  (try)", "128"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // main.cpp R3_FLICKER_AB (replaces the Test J file)
+    add_option(SEC_PC, "t_flickerab", "Distant flicker test  (one setting per run)",
+               "If distant textures or tree shadows still flicker: play the same spot once per choice and note which "
+               "one looks best. Close-up depth off = no extra depth window on close-ups; Looser = 4 steps instead of 2; "
+               "No sharpening = no DLSS / FSR texture sharpening; Neck slope = the neck window limited by slope; "
+               "Like RPCS3 = RPCS3's own much looser depth match everywhere (a rug can vanish in the Home basement). "
+               "Off: normal.",
+               "R3_FLICKER_AB", { {"Off  (normal)", ""}, {"Close-up depth off", "near"}, {"Looser depth match", "lsb"},
+                                  {"No texture sharpening", "lod"}, {"Neck slope", "slope"}, {"Like RPCS3", "upstream"} },
+               0, {}, "rpcs3");
     // VKR2Gfx.cpp RSX_FX_SMAP_SKIP (issue #41)
     add_option(SEC_PC, "t_fxsmap", "Dark bodies fix  (effects resolution)",
                "Issue #41: dead bodies and the gun turning nearly black in sunlight with Effects resolution set to Full or Full (all). "
