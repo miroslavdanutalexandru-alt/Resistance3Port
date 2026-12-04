@@ -513,6 +513,27 @@ static void register_test_options()
                "the first time it is needed, in the middle of play. On: the start-up shader preload also builds "
                "those versions (the first start after this update takes longer once). Off: the old behaviour.",
                "R3_PRELOAD_SID_VARIANTS", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // ProgramStateCache.h / VKPipelineCompiler.cpp R3_PIPE_KEY_NORM (one pipeline per draw state that renders the same)
+    add_option(SEC_PC, "t_pipenorm", "Fewer shader freezes  (pipeline sharing)",
+               "Short freezes the first time a scene, enemy or effect shows up. Many of the graphics pipelines built "
+               "during play differ from an existing one only in settings the GPU ignores for that draw (for example "
+               "blend factors with blending off, stencil values with the stencil test off). On: those draws share the "
+               "existing pipeline instead of building another. Off: the old behaviour.",
+               "R3_PIPE_KEY_NORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKPipelineCompiler.cpp R3_PIPE_CACHE_AUTOSAVE (driver pipeline cache saved during play)
+    add_option(SEC_PC, "t_pipesave", "Keep shaders built during play",
+               "The driver's shader cache was only saved after the start-up preload, never at exit, so shaders built "
+               "while playing were built again from scratch at the next start. On: the cache is also saved in the "
+               "background during play, after a batch of new shaders and when no shader was built for 20 s (at most "
+               "every 5 minutes). Off: the old behaviour.",
+               "R3_PIPE_CACHE_AUTOSAVE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKPipelineCompiler.cpp / VKDraw.cpp R3_PIPE_DYN_STATE (VK_EXT_extended_dynamic_state)
+    add_option(SEC_PC, "t_pipedyn", "Fewer shader freezes: dynamic state  (try)",
+               "On: culling, depth test and stencil settings are set per draw instead of being part of each graphics "
+               "pipeline, so about half the pipelines built during play are no longer needed. The first start with it "
+               "On (and the first start after turning it Off again) takes longer on \"Compiling shaders\" once. "
+               "Report any missing, see-through or flickering surfaces. Off: the normal setting.",
+               "R3_PIPE_DYN_STATE", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0, {}, "rpcs3");
     // VKR2Gfx.cpp RSX_VP_PRECISE_ALL (issue #48 green surfaces; A/B, game default "skinned only")
     add_option(SEC_PC, "t_vpprecise", "Green surfaces: exact vertex math  (try)",
                "Issue #48: green patches on walls, floors or objects. Skinned only: the normal setting (exact math for "
