@@ -704,6 +704,20 @@ static void register_test_options()
                "stencil, cull and render-target settings the renderer now skips the check that would find nothing "
                "to do. Off: the check runs every time.",
                "RSX_METHOD_SAME_SKIP", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKDraw.cpp load_texture_env: keep a render-target texture unit whose registers and surface are unchanged (RSX_TEX_RT_REUSE)
+    add_option(SEC_PC, "t_texrtreuse", "Reuse render-target textures between draws  (performance, test)",
+               "When the game sets a texture that is one of its own rendered images (shadows, glow, blur) to the same "
+               "values again, the renderer looked it up again from scratch every draw. It now keeps the previous answer "
+               "when nothing about that image changed. Self-checked: every 64th reuse is compared with the full lookup "
+               "and the reuse turns itself off on any difference. Validate: always does the full lookup and only "
+               "reports differences (for testing). Off: the full lookup every time, as before.",
+               "RSX_TEX_RT_REUSE", { {"Off  (old)", ""}, {"On  (faster, self-checked)", "1"}, {"Validate (test)", "2"} }, 0);
+    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (RSX_TEX_HASH_FAST)
+    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance, test)",
+               "Small textures (under 4 KB) are checked for changes by reading them through a checksum on every use. "
+               "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
+               "Off: the old one-stream checksum.",
+               "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
