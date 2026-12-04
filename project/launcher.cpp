@@ -647,6 +647,18 @@ static void register_test_options()
                "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
                "targets and textures change. Off: the old check first.",
                "RSX_MM_FAST_PROTECT", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // RSXFIFO.cpp run_FIFO: next command packet without the rsx::thread loop round trip (RSX_FIFO_CHAIN)
+    add_option(SEC_PC, "t_fifochain", "Faster renderer command reading  (performance)",
+               "The renderer reads the game's graphics commands in small packets and went back to its main loop after "
+               "every one, about 70,000 times a frame, even when that loop had nothing else to do. It now goes straight "
+               "on to the next packet in that case. Same commands, same order. Off: the old round trip.",
+               "RSX_FIFO_CHAIN", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // RSXFIFO.cpp run_FIFO: no call to handlers that do nothing for an unchanged value (RSX_METHOD_SAME_SKIP)
+    add_option(SEC_PC, "t_sameskip", "Skip repeated renderer settings  (performance)",
+               "About a third of the game's graphics commands set a value that is already set. For blend, depth, "
+               "stencil, cull and render-target settings the renderer now skips the check that would find nothing "
+               "to do. Off: the check runs every time.",
+               "RSX_METHOD_SAME_SKIP", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
