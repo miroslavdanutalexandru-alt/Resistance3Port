@@ -748,6 +748,13 @@ static void register_test_options()
                "visibility check briefly says hidden. A light that really goes behind a wall then fades a fraction "
                "of a second later. Short: 4 frames. Off: the old behaviour.",
                "R3_OCC_FLARE_HOLD", { {"On  (fix, 12 frames)", "12"}, {"Short  (4 frames)", "4"}, {"Off  (old)", ""} }, 0);
+    // r3_hot.cpp occ_flare_hold, R3_OCC_FLARE_SMOOTH (needs the flicker fix above)
+    add_option(SEC_PC, "t_flaresmooth", "Lens flare pulsing fix",
+               "Goes with the Lens flare flicker fix (needs it On). Big light flares (for example the green streak and "
+               "ring of the Terraformer beam in Haven) still blinked, probably because their visibility count only dropped low "
+               "instead of to zero. On: a dip keeps the last bright value and fades it out over the hold time. Off: "
+               "the flicker fix alone.",
+               "R3_OCC_FLARE_SMOOTH", { {"On  (fix)", "1"}, {"Off  (old)", ""} }, 0);
     // VKRenderTargets.cpp render_target::memory_barrier / can_collapse_surface (issue #50)
     add_option(SEC_PC, "t_inheritcycle", "Overlapping render targets crash  (#50)",
                "Two overlapping graphics images could each wait for a copy from the other, and preparing one then "
@@ -762,7 +769,7 @@ static void register_test_options()
                "PORT_FRAMETIME", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "t_hitchlog", "Hitch log",
                "Writes a [hitch] line to logs\\run.log for every slow frame (and a summary every 5 s), saying where "
-               "the time went. Turn on when you see stutter; Off: nothing is logged.",
+               "the time went; frames over 100 ms are always listed. Turn on when you see stutter; Off: nothing is logged.",
                "PORT_HITCH_LOG", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_PC, "t_fgdiag", "Frame generation log",
                "Records every presented frame to logs\\fgdiag.txt; press Pause in game to mark a moment with ghosting. "

@@ -660,8 +660,9 @@ int occ_nw_step(uint32_t site_lr, uint32_t obj, int32_t b, uint32_t frame, const
    ago keeps that last value. Per table entry, not per set (sets rotate; entry indices are stable, see occ_nw_prev).
    Cost: something that really went behind a wall hides up to N frames late. */
 int g_fh_frames = 0;
+int g_fh_smooth = 0;   /* R3_OCC_FLARE_SMOOTH */
 NwRec g_fh_ra[kNwEnt], g_fh_rb[kNwEnt];
-std::atomic<long long> g_fh_sets{0}, g_fh_held{0}, g_fh_vis{0};
+std::atomic<long long> g_fh_sets{0}, g_fh_held{0}, g_fh_vis{0}, g_fh_dips{0};
 unsigned long long g_fh_next = 0;
 
 /* 1: set b evaluated and marked read (or the report wait timed out: nothing written, as the lifted timeout);
@@ -689,25 +690,39 @@ int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint6
         st_be32(flags + (idx << 2), v);
         if (idx < kNwCap) { g_nw_mval[idx] = v; g_nw_mgen[idx] = gen; }
     }
-    long long held = 0, vis = 0;
+    long long held = 0, vis = 0, dips = 0;
     nw_tables(b, cap, [&](int t, uint32_t i, uint32_t idx, uint32_t) {
         if (g_nw_mgen[idx] != gen) return;
         NwRec& r = (t ? g_fh_rb : g_fh_ra)[i];
         const uint32_t v = g_nw_mval[idx];
+        const uint32_t age = frame - r.frame;
+        const bool recent = r.frame && age <= (uint32_t)g_fh_frames;
+        if (g_fh_smooth && recent && v < r.val) {
+            /* R3_OCC_FLARE_SMOOTH: the last peak, fading linearly to 0 over the hold */
+            const uint32_t h = (uint32_t)((uint64_t)r.val * (uint32_t)(g_fh_frames + 1 - age) / (uint32_t)(g_fh_frames + 1));
+            if (h > v) {
+                st_be32(flags + (idx << 2), h);
+                if (v) dips++; else held++;
+                if (v) vis++;
+                return;
+            }
+        }
+        if (!g_fh_smooth && recent && v && (uint64_t)v * 2 < r.val) dips++;   /* the log only: halved since last read */
         if (v) { r.frame = frame; r.val = v; vis++; }
-        else if (r.frame && frame - r.frame <= (uint32_t)g_fh_frames) { st_be32(flags + (idx << 2), r.val); held++; }
+        else if (recent) { st_be32(flags + (idx << 2), r.val); held++; }
     });
     st_be16(obj + 0x6, (uint16_t)(ld_be16(obj + 0x6) | (1u << b)));   /* marked read: func_0074EAB0 loc_0074EB24 */
     g_fh_sets.fetch_add(1, std::memory_order_relaxed);
     g_fh_held.fetch_add(held, std::memory_order_relaxed);
     g_fh_vis.fetch_add(vis, std::memory_order_relaxed);
+    g_fh_dips.fetch_add(dips, std::memory_order_relaxed);
     {   /* every 10 s while the hold is on */
         const unsigned long long now = GetTickCount64();
         if (now >= g_fh_next) {
             g_fh_next = now + 10000;
             fprintf(stderr, "[occ] flare hold: sets %lld, drawables visible %lld, kept visible by the hold %lld "
-                            "(R3_OCC_FLARE_HOLD=%d frames, 0 = off)\n",
-                    g_fh_sets.load(), g_fh_vis.load(), g_fh_held.load(), g_fh_frames);
+                            "(R3_OCC_FLARE_HOLD=%d frames, 0 = off), dips raised %lld (R3_OCC_FLARE_SMOOTH=%d)\n",
+                    g_fh_sets.load(), g_fh_vis.load(), g_fh_held.load(), g_fh_frames, g_fh_dips.load(), g_fh_smooth);
         }
     }
     return 1;
@@ -782,6 +797,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
         g_fh_frames = env_int("R3_OCC_FLARE_HOLD", 0);
         if (g_fh_frames < 0) g_fh_frames = 0;
         if (g_fh_frames > 60) g_fh_frames = 60;
+        g_fh_smooth = env_int("R3_OCC_FLARE_SMOOTH", 0) != 0;
         if (g_fh_frames && (g_occ_block != 1 || g_sp_on || g_nw_on || g_occ_partial)) {
             fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD: off (needs R3_OCC_BLOCKING=1, R3_OCC_NOWAIT=0, RSX_OCC_SPEC_VISIBLE=0 "
                             "and R3_OCC_TIMEOUT_PARTIAL=0)\n");
@@ -791,6 +807,9 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
             fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD=%d: a light / object whose occlusion count drops to hidden stays at its "
                             "last visible value for up to %d frames (far lens flares no longer flicker with the jitter; "
                             "0 = off)\n", g_fh_frames, g_fh_frames);
+        if (g_fh_frames && g_fh_smooth)
+            fprintf(stderr, "[occ] R3_OCC_FLARE_SMOOTH=1: a count that only dips (not to 0) is raised to the last peak fading "
+                            "over the %d frames as well (flares no longer pulse with the jitter; 0 = off)\n", g_fh_frames);
         fprintf(stderr, "[occ] occlusion report wait: skip %d frame(s) in a row, native timeout %lld us (-1 = lifted), "
                         "reports on timeout/skip: %s (R3_OCC_TIMEOUT_VISIBLE, R3_OCC_TIMEOUT_PARTIAL)%s\n",
                 g_occ_skip, g_occ_us,
