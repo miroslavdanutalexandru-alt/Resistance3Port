@@ -849,6 +849,16 @@ static void register_test_options()
                "Writes an [rsx] VRAM line to logs\\run.log every 5 seconds: video memory in use and what holds it, "
                "to see whether it still grows. Off: nothing is logged.",
                "RSX_VRAM_LOG", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_gpupass", "GPU time per render pass (writes to the log)",
+               "Measures how long the graphics card spends in each render pass and writes a [gpu-pass] line to "
+               "logs\\run.log every 5 seconds with the most expensive passes, to find what keeps the graphics card "
+               "busy. Changes nothing in the game. Off: not measured.",
+               "RSX_GPU_PASS_TS", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_vrambudget", "Video memory budget log",
+               "Writes a [vram] line to logs\\run.log every 5 seconds: video memory in use against the budget "
+               "Windows gives the game, flagged OVER BUDGET when Windows has to move video memory to system memory "
+               "(which slows the graphics card a lot). Changes nothing in the game. Off: nothing is logged.",
+               "RSX_VRAM_BUDGET_LOG", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_levelend", "Level-end freeze log (Mississippi)",
                "For the freeze at the end of the Mississippi chapter: logs a [levelend] line to logs\\run.log each "
                "time the game waits more than 5 seconds for the level to finish. Off: nothing is logged.",
