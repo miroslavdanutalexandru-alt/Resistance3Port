@@ -3759,6 +3759,7 @@ extern "C" void r3_spin_relax_w18(void)
    every 10 s the jobs each queue ran and the main-thread wait laps per queue. Both need
    SPU_JOB_TIMING (default on): the lane side runs from its ig-job begin hook. */
 extern "C" void (*volatile g_spu_igjob_begin_hook)(uint32_t r84, int img, int boosted);
+extern "C" void ps3_spu_nap_kick(void);   /* sys_timer.c, R3_JOBWAIT_HELP (no-op when off) */
 static int s_qpi_on, s_qst_on;
 static HANDLE volatile s_qpi_lane[R3_IGQ_N];
 static volatile LONG s_qpi_mark[R3_IGQ_N];
@@ -3856,6 +3857,8 @@ static int r3_jobwait_watch(void* vctx, uint32_t* lo, uint32_t* hi)
                                   [](uint32_t a) { return (uint32_t)vm_read16(a); },
                                   [](uint32_t a) { return (uint32_t)vm_read32(a); }, lo, hi);
     if (r == 1 && (s_qpi_on | s_qst_on)) { const int q = r3_igq_from_handle(h); if (q >= 0) r3_qpi_wait_note(q); }
+    /* R3_JOBWAIT_HELP (sys_timer.c): the list is not done, so wake the napping SPU pollers now */
+    if (r == 1) ps3_spu_nap_kick();
     return r;
 }
 extern "C" int (*volatile g_ps3_usleep_watch)(void* ctx, uint32_t* lo, uint32_t* hi);

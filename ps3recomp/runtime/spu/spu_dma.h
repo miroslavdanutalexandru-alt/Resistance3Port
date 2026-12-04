@@ -1462,7 +1462,11 @@ static inline void mfc_repeat_poll(spu_context* spu, uint32_t lsa, uint64_t ea, 
               if (s_ps == 0 && ps3_ms_now() - s_since < 20u) SwitchToThread();
               else if (g_spu_rt.on) spu_rt_poll_wait((uint32_t)ea,
                            ((uint32_t)spu->pc & SPU_LS_MASK) | ((uint32_t)(spu->resident_ovl & 0x3FFF) << 18));
-              else spu_poll_nap();
+              else {
+                  /* R3_JOBWAIT_HELP (sys_timer.c): the nap also ends on a store to the polled range */
+                  extern int ps3_spu_nap_wait(uint32_t ea, uint32_t size);
+                  if (!ps3_spu_nap_wait((uint32_t)ea, size)) spu_poll_nap();
+              }
               /* Resistance port: name a poll that has gone on for 3 s -- York
                * hangs with the PPU waiting on a job list and a job polling. */
               { static SPU_THREAD_LOCAL uint32_t s_rep_logged_ea; static volatile LONG s_rep_logs;

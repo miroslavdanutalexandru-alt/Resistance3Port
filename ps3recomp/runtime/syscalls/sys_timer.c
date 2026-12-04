@@ -166,10 +166,131 @@ static inline void ps3_watch_notify(uint32_t ea, uint32_t span)
     ps3_watch_notify_slow(ea, span);
 }
 #endif
+
+/* R3_JOBWAIT_HELP=1 (experiment, default 0): the waiter helps its workers.
+ * The main thread's job-list wait (0x0082C340) is on WWS jobs 403/406, which
+ * are queue workers: 16-25% CPU over 21-29 ms wall, the rest spent polling one
+ * EA with a repeated DMA GET. After SPU_DMA_REPEAT_LIMIT repeats each poll
+ * naps (spu_poll_nap: a timer sleep of SPU_POLL_NAP_US, 100 us at best and
+ * longer on a loaded 4-core CPU), so every hand-off pays the rest of a nap.
+ * With the switch such a nap is a wait on the poller's own event, ended by
+ *   - an SPU PUT or atomic landing on the polled range (the producer job), or
+ *   - the main thread entering the job-list wait (stubs.cpp: it just pushed
+ *     work and now only waits, so every napping poller re-polls at once),
+ * with the same timer as the fallback. A wake only makes the poller re-read
+ * memory a little earlier; what it reads and the order of the jobs do not
+ * change. R3_JOBWAIT_HELP_STATS=1 (diag, off): a [jobwait-help] line every
+ * 10 s with naps and how they ended. */
+#ifdef _WIN32
+#define SPU_NAP_SLOTS 32
+typedef struct { volatile uint32_t lo, hi; volatile long armed; HANDLE ev; char pad[44]; } ps3_nap_slot;
+static ps3_nap_slot s_nap[SPU_NAP_SLOTS];
+static volatile long s_nap_used = 0, s_nap_armed_n = 0;
+static volatile int s_nap_on = -1, s_nap_stats = 0, s_nap_us = 100;
+static volatile long long s_nst_naps, s_nst_store, s_nst_kick, s_nst_tmo, s_nst_kicks, s_nst_next;
+static int ps3_nap_init(void)
+{
+    int on = s_nap_on;
+    if (on >= 0) return on;
+    const char* e = getenv("R3_JOBWAIT_HELP");
+    on = (e && *e && *e != '0') ? 1 : 0;
+    const char* st = getenv("R3_JOBWAIT_HELP_STATS");
+    s_nap_stats = (st && *st && *st != '0') ? 1 : 0;
+    const char* nu = getenv("SPU_POLL_NAP_US");
+    int us = nu ? atoi(nu) : 100;
+    s_nap_us = us > 0 ? us : 1000;
+    if (on) fprintf(stderr, "[jobwait-help] R3_JOBWAIT_HELP=1: napping SPU pollers wake on a store to the polled "
+                            "range or when the main thread starts a job-list wait (fallback %d us)\n", s_nap_us);
+    s_nap_on = on;
+    return on;
+}
+static void ps3_nap_wake(uint32_t ea, uint32_t span)
+{
+    const uint64_t e0 = ea, e1 = (uint64_t)ea + span;
+    long n = s_nap_used; if (n > SPU_NAP_SLOTS) n = SPU_NAP_SLOTS;
+    for (long i = 0; i < n; i++) {
+        ps3_nap_slot* s = &s_nap[i];
+        if (s->armed && e0 < s->hi && e1 > s->lo && InterlockedExchange(&s->armed, 0)) {
+            InterlockedDecrement(&s_nap_armed_n);
+            if (s_nap_stats) InterlockedIncrement64(&s_nst_store);
+            SetEvent(s->ev);
+        }
+    }
+}
+static inline void ps3_nap_notify(uint32_t ea, uint32_t span)
+{
+    if (s_nap_on > 0 && s_nap_armed_n) ps3_nap_wake(ea, span);
+}
+/* The main thread starts (or re-laps) the job-list wait: wake every napper. */
+void ps3_spu_nap_kick(void)
+{
+    if (s_nap_on <= 0 || !s_nap_armed_n) return;
+    long n = s_nap_used; if (n > SPU_NAP_SLOTS) n = SPU_NAP_SLOTS;
+    long woke = 0;
+    for (long i = 0; i < n; i++) {
+        ps3_nap_slot* s = &s_nap[i];
+        if (s->armed && InterlockedExchange(&s->armed, 0)) {
+            InterlockedDecrement(&s_nap_armed_n);
+            SetEvent(s->ev);
+            woke++;
+        }
+    }
+    if (s_nap_stats) { InterlockedIncrement64(&s_nst_kicks); InterlockedExchangeAdd64(&s_nst_kick, woke); }
+}
+/* An SPU DMA poll's back-off (spu_dma.h mfc_repeat_poll). 1 = napped here,
+ * 0 = switch off / no slot: the caller takes spu_poll_nap. */
+int ps3_spu_nap_wait(uint32_t ea, uint32_t size)
+{
+    if (!ps3_nap_init()) return 0;
+    static PS3_TLS int t_slot = -1;
+    static PS3_TLS HANDLE t_tmr;
+    if (t_slot < 0) {
+        const long i = InterlockedIncrement(&s_nap_used) - 1;
+        if (i >= SPU_NAP_SLOTS) { t_slot = SPU_NAP_SLOTS; return 0; }
+        s_nap[i].ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+        t_tmr = CreateWaitableTimerExW(NULL, NULL, 0x00000002u /* HIGH_RESOLUTION */, 0x1F0003u /* TIMER_ALL_ACCESS */);
+        if (!t_tmr) t_tmr = CreateWaitableTimerExW(NULL, NULL, 0, 0x1F0003u);
+        t_slot = (int)i;
+    }
+    if (t_slot >= SPU_NAP_SLOTS || !s_nap[t_slot].ev || !t_tmr) return 0;
+    ps3_nap_slot* s = &s_nap[t_slot];
+    LARGE_INTEGER d; d.QuadPart = -(LONGLONG)s_nap_us * 10;
+    if (!SetWaitableTimer(t_tmr, &d, 0, NULL, NULL, FALSE)) return 0;
+    ResetEvent(s->ev);
+    s->lo = ea; s->hi = ea + (size ? size : 16u);
+    InterlockedIncrement(&s_nap_armed_n);
+    InterlockedExchange(&s->armed, 1);
+    HANDLE hs[2] = { s->ev, t_tmr };
+    const DWORD r = WaitForMultipleObjects(2, hs, FALSE, INFINITE);
+    if (InterlockedExchange(&s->armed, 0)) {
+        InterlockedDecrement(&s_nap_armed_n);
+        if (s_nap_stats) InterlockedIncrement64(&s_nst_tmo);
+    }
+    if (r == WAIT_OBJECT_0) CancelWaitableTimer(t_tmr);
+    if (s_nap_stats) {
+        InterlockedIncrement64(&s_nst_naps);
+        const unsigned long long now = GetTickCount64();
+        const long long nx = s_nst_next;
+        if (!nx) InterlockedCompareExchange64(&s_nst_next, (long long)now + 10000, 0);
+        else if ((long long)now >= nx && InterlockedCompareExchange64(&s_nst_next, (long long)now + 10000, nx) == nx)
+            fprintf(stderr, "[jobwait-help] 10s: %lld SPU poll naps: %lld woken by a store, %lld by %lld main-thread "
+                            "job-list waits, %lld timed out (%d us); %ld pollers\n",
+                    (long long)InterlockedExchange64(&s_nst_naps, 0), (long long)InterlockedExchange64(&s_nst_store, 0),
+                    (long long)InterlockedExchange64(&s_nst_kick, 0), (long long)InterlockedExchange64(&s_nst_kicks, 0),
+                    (long long)InterlockedExchange64(&s_nst_tmo, 0), s_nap_us,
+                    s_nap_used < SPU_NAP_SLOTS ? s_nap_used : SPU_NAP_SLOTS);
+    }
+    return 1;
+}
+#else
+void ps3_spu_nap_kick(void) {}
+int ps3_spu_nap_wait(uint32_t ea, uint32_t size) { (void)ea; (void)size; return 0; }
+#endif
 void ps3_guest_mem_notify(uint32_t ea)
 {
     (void)ea;
 #ifdef _WIN32
+    ps3_nap_notify(ea & ~127u, 128u);
     ps3_watch_notify(ea & ~127u, 128u);
     if (ps3_mem_notify_coalesce()) {
         if (!s_mem_armed || !InterlockedExchange(&s_mem_armed, 0)) return;
@@ -204,6 +325,7 @@ static volatile int s_notify_put = -1;
 void ps3_guest_mem_notify_put(uint32_t ea)
 {
 #ifdef _WIN32
+    ps3_nap_notify(ea, 128u);        /* the PUT's first line only; a miss costs the nap's own timer */
     ps3_watch_notify(ea, 0x4000u);   /* a PUT is at most 16 KB */
     if (s_mem_coalesce > 0) { if (!s_mem_armed) return; }
     else
