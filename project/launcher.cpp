@@ -534,6 +534,21 @@ static void register_test_options()
                "On (and the first start after turning it Off again) takes longer on \"Compiling shaders\" once. "
                "Report any missing, see-through or flickering surfaces. Off: the normal setting.",
                "R3_PIPE_DYN_STATE", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0, {}, "rpcs3");
+    // rsx_cache.h / VKR2Preload.cpp R3_PIPE_RECENT (recent pipeline working set first)
+    add_option(SEC_PC, "t_piperecent", "Faster start: recent shaders first  (try)",
+               "\"Compiling shaders\" at start links every pipeline in the shader cache before the game starts, which "
+               "takes minutes after a driver update or on AMD. On: the game remembers which pipelines were used most "
+               "recently; only that many are linked before the game starts, the rest in the background while playing "
+               "(something new may be missing for a moment, or freeze briefly, until it is ready). The first start "
+               "with it On only records the list. Off: the normal setting.",
+               "R3_PIPE_RECENT", { {"Off  (normal)", ""}, {"1000 most recent", "1000"}, {"2000 most recent", "2000"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp R3_PIPE_COLD_SKIP (sync shader mode: skip plain opaque draws while their pipeline builds)
+    add_option(SEC_PC, "t_pipecold", "Fewer shader freezes: build in background  (try)",
+               "With the normal (sync) shader setting the game freezes for 50-300 ms whenever a new pipeline is "
+               "built. On: for plain solid scenery and characters only, the pipeline is built in the background and "
+               "that object is not drawn until it is ready (it pops in a few frames late instead of a freeze). "
+               "Shadows, see-through effects, post-processing, HUD and visibility tests still wait. Off: the normal setting.",
+               "R3_PIPE_COLD_SKIP", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0, {}, "rpcs3");
     // VKR2Gfx.cpp RSX_VP_PRECISE_ALL (issue #48 green surfaces; A/B, game default "skinned only")
     add_option(SEC_PC, "t_vpprecise", "Green surfaces: exact vertex math  (try)",
                "Issue #48: green patches on walls, floors or objects. Skinned only: the normal setting (exact math for "
