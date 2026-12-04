@@ -739,6 +739,7 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
     static std::vector<float> win;
     static unsigned n_over = 0, n_2x = 0, lines_s = 0, dropped = 0, n_disc = 0;
     static unsigned lines_cap = 10;     /* PORT_HITCH_LINES: per-frame lines per 5 s window */
+    static double big_ms = 100.0;       /* PORT_HITCH_BIG_MS: frames this slow are always listed (0 = cap applies) */
     static int adapt = 1;               /* PORT_HITCH_ADAPT=0: fixed threshold */
     static double adapt_p50 = 0.0;      /* previous window's p50 */
     static ps3_waitstat* ws = NULL;
@@ -754,6 +755,7 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
         g_port_hitch.off = !on;
         if (const char* m = getenv("PORT_HITCH_MS")) { const double v = atof(m); if (v >= 5.0) thr_ms = v; }
         if (const char* m = getenv("PORT_HITCH_LINES")) { const int v = atoi(m); lines_cap = v < 0 ? 0u : v > 1000 ? 1000u : (unsigned)v; }
+                if (const char* m = getenv("PORT_HITCH_BIG_MS")) { const double v = atof(m); big_ms = v > 0.0 ? v : 0.0; }
         { const char* a = getenv("PORT_HITCH_ADAPT"); adapt = !(a && *a == '0'); }
         QueryPerformanceFrequency(&qf);
         QueryPerformanceCounter(&q0);
@@ -762,8 +764,8 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
         g_port_hitch.main_tid = GetCurrentThreadId();
         win.reserve(1024);
         if (on) fprintf(stderr, "[hitch] logger on: frames over %.0f ms (or 2x the %.1f fps target, or 1.5x the last 5 s p50) are listed "
-                                "with a breakdown, at most %u per 5 s; 5 s summary p50/p99/max (PORT_HITCH_LOG=1 on, PORT_HITCH_MS=<ms>, "
-                                "PORT_HITCH_LINES=<n>, PORT_HITCH_ADAPT=0)\n", thr_ms, target_fps, lines_cap);
+                                "with a breakdown, at most %u per 5 s (frames over %.0f ms always); 5 s summary p50/p99/max (PORT_HITCH_LOG=1 on, PORT_HITCH_MS=<ms>, "
+                                "PORT_HITCH_LINES=<n>, PORT_HITCH_BIG_MS=<ms>, PORT_HITCH_ADAPT=0)\n", thr_ms, target_fps, lines_cap, big_ms);
         ws = ps3_waitstat_self();
         g_port_hsplit.fn = on ? port_hitch_rsx_split : NULL;
     }
@@ -847,7 +849,7 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
     if (ft > thr || over2x) {
         n_over += ft > thr; n_2x += over2x;
         if (!(ft > thr) && adapt) { /* over 2x a target the game does not reach: counted, not listed */ }
-        else if (lines_s++ < lines_cap) {
+        else if (lines_s++ < lines_cap || (big_ms > 0.0 && ft >= big_ms)) {   /* the worst frames are never dropped */
             char cpu[32] = "";
             if (cpu_ms >= 0.0) snprintf(cpu, sizeof cpu, " (cpu %.1f)", cpu_ms);
             port_log_async(1, "[hitch] %.1f ms%s (prev %.1f) | game %.1f%s limiter %.1f extras %.1f sync %.1f guestwait %.1f"

@@ -476,6 +476,7 @@ static uint64_t s_semfix_wait_t0[256];   /* us, start of the current capped wait
 static uint64_t s_semfix_ok_max[256];    /* us, longest recent satisfied wait (decays) */
 static uint64_t s_semfix_cap_t[256];     /* us, last cap; 0 = none pending */
 static volatile uint8_t s_semfix_circ[256];
+static uint8_t s_semfix_ok_n[256];       /* satisfied SPU-signalled waits (saturates), R3_SEMFIX_CIRC_SEED */
 #include "semfix_heal.h"
 static semfix_heal_t s_semfix_heal[256];   /* R3_SEMFIX_HEAL (semfix_heal.h) */
 static unsigned semfix_heal_need(void)
@@ -526,6 +527,25 @@ static void semfix_wait_done(uint32_t w)
     uint64_t m = s_semfix_ok_max[w];
     m -= m >> 4; /* decays over ~16 waits */
     s_semfix_ok_max[w] = d > m ? d : m;
+    if (s_semfix_ok_n[w] < 255u) s_semfix_ok_n[w]++;
+}
+/* R3_SEMFIX_CIRC_SEED=<label> (default 77, R3 job 419's aim-blur label; 0 = off): that label
+ * gets the circular-wait short cap once SEMFIX_SEED_WAITS of its SPU-signalled waits were
+ * satisfied, instead of only after the first long cap proved it circular. Every R3 session
+ * reaches that state at some aim (r3_run2: the boat, 20:23:12, a 200 ms freeze -- the first
+ * circular wait of the session paid the full R3_SEMFIX_MS cap); the short cap is never below
+ * 1.25 x the longest recent satisfied wait + 1 ms, so a normal job store still lands first. */
+#define SEMFIX_SEED_WAITS 16u
+static int semfix_seed_label(void)
+{
+    static int v = -2;
+    if (v == -2) {
+        const char* e = getenv("R3_SEMFIX_CIRC_SEED");
+        v = (e && *e) ? atoi(e) : 77;
+        if (v <= 0 || v > 255) v = -1;
+        if (v > 0) fprintf(stderr, "[semfix] R3_SEMFIX_CIRC_SEED=%d: label %d gets the circular-wait short cap after %u satisfied waits (0 = only after a long cap proved it)\n", v, v, SEMFIX_SEED_WAITS);
+    }
+    return v;
 }
 volatile uint32_t g_semfix_base = 0;   /* label base once the RSX reported it and the fix is on; 0 = off */
 static volatile int s_semfix_on = -1;
@@ -754,6 +774,12 @@ uint64_t semfix_wait_cap_us(uint32_t ea, uint32_t expect)
         mn = e ? atol(e) : 4;
         if (mn < 0) mn = 0;
         s_semfix_min_ms = mn;
+    }
+    if (!s_semfix_circ[w] && (int)w == semfix_seed_label() && s_semfix_ok_n[w] >= SEMFIX_SEED_WAITS) {
+        s_semfix_circ[w] = 1;
+        char st[48];
+        fprintf(stderr, "[semfix] label %u: %u satisfied waits seen -> circular-wait short cap from now on (R3_SEMFIX_CIRC_SEED, longest recent wait %.1f ms; %s)\n",
+                w, (unsigned)s_semfix_ok_n[w], (double)s_semfix_ok_max[w] / 1000.0, semfix_stamp(st, sizeof st));
     }
     return semfix_heal_pick_cap(cap, s_semfix_circ[w] || s_semfix_heal[w].healed, s_semfix_ok_max[w], mn);
 }
