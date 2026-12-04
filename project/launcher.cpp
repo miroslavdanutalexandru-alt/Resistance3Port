@@ -637,6 +637,10 @@ static void register_test_options()
                "holds them, and a freed lock goes to the thread that has waited longest. Off: the old Windows "
                "semaphore for every lock.",
                "PS3_LWMUTEX_ATOMIC", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    add_option(SEC_PC, "t_levelpoll", "Shorter pause when a level starts  (loading)",
+               "When a level starts, the game checks every 100 ms whether it may go on. It now notices within "
+               "1 ms, which cuts up to about 0.1 s from the stall at level start. Off: the old 100 ms checks.",
+               "PS3_USLEEP_POLL", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",

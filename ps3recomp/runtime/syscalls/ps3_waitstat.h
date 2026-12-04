@@ -33,6 +33,13 @@ void ps3_guest_mem_notify_put(uint32_t ea);   /* SPU plain PUT; PS3_USLEEP_NOTIF
  * side-effect free: it is called up to twice per usleep. */
 extern int (*volatile g_ps3_usleep_watch)(void* ctx, uint32_t* lo, uint32_t* hi);
 
+/* PS3_USLEEP_POLL: the game recognises a long (>= 20 ms) sys_timer_usleep made
+ * by one of its "sleep, then check a flag" loops. Returns 0 = not such a loop,
+ * 1 = the flag is not set yet, 2 = set (the usleep returns early). The sleep is
+ * then taken in 1 ms slices that end once it returns 2. Must be exact and
+ * side-effect free. */
+extern int (*volatile g_ps3_usleep_poll)(void* ctx);
+
 /* R3_SEMLOG: bumped when an RSX label acquire has waited 250 ms. A PPU thread
  * in a guest wait (usleep / lwmutex / lwcond) that sees a new value prints its
  * guest call chain once ([CHAIN:semstall-*]). */

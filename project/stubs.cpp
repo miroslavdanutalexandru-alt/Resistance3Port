@@ -3881,6 +3881,23 @@ static const int s_r3_jobwait_install = [] {
     return 0;
 }();
 
+/* PS3_USLEEP_POLL (sys_timer.c; default on, 0 = off): func_003E3400's level-start wait sleeps
+   usleep(100000) (lr 0x003E34D0, r11 = 0x8D, r3 = 0x186A0) until u16[[0x011FD380] + 0x100] == 1
+   (r31 = 0x01200000; loc_003E34C4: lhz, addi -1, cmpwi 0, bne back). Each lap overshot the flag by up
+   to 100 ms ([hitch] "top 0x003E34D0 200.8", 2 laps, in level-start frames). The usleep now ends in
+   1 ms slices once that same flag reads 1; the loop's own check then exits as before. */
+static int r3_levelwait_poll(void* vctx)
+{
+    const ppu_context* ctx = (const ppu_context*)vctx;
+    if ((uint32_t)ctx->lr != 0x003E34D0u || ctx->gpr[11] != 0x8D || ctx->gpr[3] != 100000u) return 0;
+    if ((uint32_t)ctx->gpr[31] != 0x01200000u) return 0;
+    const uint32_t q = vm_read32(0x01200000u - 0x2C80u);
+    if (q < 0x10000u || q >= 0xE0000000u) return 0;
+    return vm_read16(q + 0x100u) == 1 ? 2 : 1;
+}
+extern "C" int (*volatile g_ps3_usleep_poll)(void* ctx);
+static const int s_r3_levelwait_install = [] { g_ps3_usleep_poll = r3_levelwait_poll; return 0; }();
+
 /* R3_LEVELEND_DIAG=1 (diag, off; issue #33): the Mississippi chapter-end hang (main thread polling usleep(30)
    in func_003E4718 until the three streamers 0x01059038/0x01059160/0x01059288 report no outstanding
    fios operations: [[obj+0x10]+8]+0x278 == 0, loop 1, lr 0x003E4A8C; loop 2, lr 0x003E4B80, waits on
