@@ -651,6 +651,13 @@ static void register_test_options()
                "60 frames and that newer ones have fully drawn over are released once render targets use more than "
                "a quarter of video memory. Off: they are all kept, as before.",
                "RSX_SURFACE_TRIM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r3_hot.cpp occ_flare_hold (opt-in in the game, on in this test build)
+    add_option(SEC_PC, "t_flarehold", "Lens flare flicker fix",
+               "Far lens flares and light glows (for example the green flare of the Chimera tower in Chapter 4) "
+               "flickered on and off. On: a light that was visible stays visible for up to 12 frames when its "
+               "visibility check briefly says hidden. A light that really goes behind a wall then fades a fraction "
+               "of a second later. Short: 4 frames. Off: the old behaviour.",
+               "R3_OCC_FLARE_HOLD", { {"On  (fix, 12 frames)", "12"}, {"Short  (4 frames)", "4"}, {"Off  (old)", ""} }, 0);
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
