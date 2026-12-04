@@ -234,6 +234,14 @@ static void register_options()
     add_option(SEC_RENDER_QUALITY, "aoquality", "Ambient occlusion quality",
                "Quality of the CACAO ambient occlusion: Low (3 samples), Medium (5 samples, sharper edges and detail) or High (12 samples, normal-aware edges). Costs GPU time; only used with Ambient occlusion: CACAO.",
                "R3_AO_QUALITY", { {"Medium", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
+    // FragmentProgramDecompiler.cpp (patch): RSX_WATER_SSR, see VKR2Gfx.h water_ssr_level
+    add_option(SEC_RENDER_QUALITY, "waterssr", "Water reflections (SSR)",
+               "Adds real reflections of the scene (rocks, buildings, ships, characters) to the water, worked out from "
+               "what is on screen (screen-space reflections). Where the reflected thing is off screen the game's own "
+               "reflection shows, as before. The game's own water shine (Fresnel) is kept. Low: 16 steps, reflections "
+               "up to about 60 m. High: 32 steps, up to about 150 m. Costs GPU time only on screens with water. New "
+               "and experimental.",
+               "RSX_WATER_SSR", { {"Off  (PS3 original)", ""}, {"Low", "low"}, {"High", "high"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "texpack", "Texture pack",
                "Loads replacement textures from mods\\textures (DDS / PNG named after the texture's hash, see Dump "
                "textures). Only the textures in the pack change.",
