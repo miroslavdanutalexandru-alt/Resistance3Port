@@ -10265,7 +10265,7 @@ index 7f134af..7462f45 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..d92e03b 100644
+index 8f61814..12419ce 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
 @@ -3,6 +3,30 @@
@@ -10324,7 +10324,7 @@ index 8f61814..d92e03b 100644
  			if (m_current_task && type == CELL_GCM_ZPASS_PIXEL_CNT)
  			{
  				m_current_task->owned = true;
-@@ -255,12 +283,14 @@ namespace rsx
+@@ -255,12 +283,15 @@ namespace rsx
  			auto forwarder = &m_pending_writes.back();
  			m_statistics_map[m_statistics_tag_id].flags |= 1;
  
@@ -10335,11 +10335,12 @@ index 8f61814..d92e03b 100644
  				{
  					It->counter_tag = m_statistics_tag_id;
  					It->sink = sink;
++					r2_sink_ref(sink); // PORT: RSX_ZCULL_FIND_FAST
 +					if (It->query) It->query->r2_claim_ts = r2_claim_now; // R2PORT
  					It->type = type;
  					It->sync_tag = rsx::get_shared_tag();
  
-@@ -282,8 +312,18 @@ namespace rsx
+@@ -282,8 +313,18 @@ namespace rsx
  
  			on_report_enqueued(sink);
  
@@ -10358,7 +10359,7 @@ index 8f61814..d92e03b 100644
  			if (m_statistics_map[m_statistics_tag_id].result != 0)
  			{
  				// Flush guaranteed results; only one positive is needed
-@@ -304,12 +344,14 @@ namespace rsx
+@@ -304,12 +345,14 @@ namespace rsx
  					m_current_task->ctx_id = ptimer->get_context()->id();
  					m_current_task->data_type = 0;
  					m_current_task->num_draws = 0;
@@ -10373,18 +10374,53 @@ index 8f61814..d92e03b 100644
  
  					// Flags determine what kind of payload is carried by queries in the 'report'
  					if (zpass_count_enabled) m_current_task->data_type |= CELL_GCM_ZPASS_PIXEL_CNT;
-@@ -344,8 +386,9 @@ namespace rsx
+@@ -344,8 +387,44 @@ namespace rsx
  			m_free_occlusion_pool.push(query);
  		}
  
 -		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type)
++		void ZCULL_control::r2_pop_retired(usz processed)
++		{
++			for (usz i = 0; i < processed; ++i)
++			{
++				r2_sink_unref(m_pending_writes[i].sink); // PORT: RSX_ZCULL_FIND_FAST
++			}
++
++			if (processed == m_pending_writes.size())
++			{
++				m_pending_writes.clear();
++				return;
++			}
++
++			// PORT: RSX_ZCULL_RETIRE_FAST (default on, 0 = the upstream shift). Upstream moved every remaining write to the
++			// front after each retirement, O(queue) per update with hundreds queued. The deque drops the retired ones only.
++			static const bool s_retire_fast = [] { const char* v = std::getenv("RSX_ZCULL_RETIRE_FAST"); return !(v && v[0] == '0'); }();
++			if (s_retire_fast)
++			{
++				m_pending_writes.erase(m_pending_writes.begin(), m_pending_writes.begin() + processed);
++				return;
++			}
++
++			const auto remaining = m_pending_writes.size() - processed;
++			if (remaining == 1)
++			{
++				m_pending_writes[0] = std::move(m_pending_writes.back());
++				m_pending_writes.resize(1);
++			}
++			else
++			{
++				std::move(m_pending_writes.begin() + processed, m_pending_writes.end(), m_pending_writes.begin());
++				m_pending_writes.resize(remaining);
++			}
++		}
++
 +		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type, bool discard_active)
  		{
 +			port_rcpu_scope r2_rc(RC_ZCULL); // R3PORT: PORT_RSX_CPU_PROF
  			if (!(type & CELL_GCM_ZPASS_PIXEL_CNT))
  			{
  				// Other types do not generate queries at the moment
-@@ -353,7 +396,8 @@ namespace rsx
+@@ -353,7 +432,8 @@ namespace rsx
  			}
  
  			// Discard any running queries. The results will never be read anyway.
@@ -10394,7 +10430,7 @@ index 8f61814..d92e03b 100644
  			{
  				discard_host_query(m_current_task);
  				free_query(m_current_task);
-@@ -407,10 +451,58 @@ namespace rsx
+@@ -407,10 +487,58 @@ namespace rsx
  			current_stats.result = 0;
  		}
  
@@ -10453,7 +10489,7 @@ index 8f61814..d92e03b 100644
  				m_current_task->num_draws++;
  				m_current_task->sync_tag = m_timer++;
  			}
-@@ -427,6 +519,7 @@ namespace rsx
+@@ -427,6 +555,7 @@ namespace rsx
  
  			auto scale_result = [](u32 value)
  			{
@@ -10461,7 +10497,7 @@ index 8f61814..d92e03b 100644
  				const auto scale = get_current_renderer()->resolution_scaling_config.scale_percent;
  				const auto result = (value * 10000ull) / (scale * scale);
  				return std::max(1u, static_cast<u32>(result));
-@@ -454,9 +547,21 @@ namespace rsx
+@@ -454,9 +583,21 @@ namespace rsx
  				break;
  			}
  
@@ -10483,7 +10519,7 @@ index 8f61814..d92e03b 100644
  		}
  
  		void ZCULL_control::write(queued_report_write* writer, u64 timestamp, u32 value)
-@@ -466,11 +571,16 @@ namespace rsx
+@@ -466,11 +607,16 @@ namespace rsx
  
  			write(writer->sink, timestamp, writer->type, value);
  			on_report_completed(writer->sink);
@@ -10500,7 +10536,7 @@ index 8f61814..d92e03b 100644
  		}
  
  		void ZCULL_control::retire(::rsx::thread* ptimer, queued_report_write* writer, u32 result)
-@@ -518,6 +628,7 @@ namespace rsx
+@@ -518,6 +664,7 @@ namespace rsx
  
  		void ZCULL_control::sync(::rsx::thread* ptimer)
  		{
@@ -10508,7 +10544,7 @@ index 8f61814..d92e03b 100644
  			if (m_pending_writes.empty())
  			{
  				// Nothing to do
-@@ -530,6 +641,9 @@ namespace rsx
+@@ -530,6 +677,9 @@ namespace rsx
  				return;
  			}
  
@@ -10518,7 +10554,7 @@ index 8f61814..d92e03b 100644
  			if (g_cfg.video.relaxed_zcull_sync)
  			{
  				update(ptimer, 0, true);
-@@ -572,8 +686,9 @@ namespace rsx
+@@ -572,8 +722,9 @@ namespace rsx
  
  					if (implemented && !have_result && query->num_draws)
  					{
@@ -10529,15 +10565,34 @@ index 8f61814..d92e03b 100644
  					}
  					else
  					{
-@@ -592,6 +707,7 @@ namespace rsx
+@@ -591,23 +742,15 @@ namespace rsx
+ 			if (!has_unclaimed)
  			{
  				ensure(processed == m_pending_writes.size());
- 				m_pending_writes.clear();
+-				m_pending_writes.clear();
++				r2_pop_retired(processed);
 +				g_guest_wait.nw_done.store(g_guest_wait.nw_claims.load(std::memory_order_relaxed), std::memory_order_release); // PORT: R3_OCC_NOWAIT
  			}
  			else
  			{
-@@ -626,10 +742,12 @@ namespace rsx
+ 				auto remaining = m_pending_writes.size() - processed;
+ 				ensure(remaining > 0);
+ 
+-				if (remaining == 1)
+-				{
+-					m_pending_writes[0] = std::move(m_pending_writes.back());
+-					m_pending_writes.resize(1);
+-				}
+-				else
+-				{
+-					std::move(m_pending_writes.begin() + processed, m_pending_writes.end(), m_pending_writes.begin());
+-					m_pending_writes.resize(remaining);
+-				}
++				r2_pop_retired(processed);
+ 			}
+ 
+ 			// Delete all statistics caches but leave the current one
+@@ -626,10 +769,12 @@ namespace rsx
  
  			//Decrement jobs counter
  			ptimer->async_tasks_pending -= processed;
@@ -10550,7 +10605,7 @@ index 8f61814..d92e03b 100644
  			if (m_pending_writes.empty())
  			{
  				return;
-@@ -716,8 +834,9 @@ namespace rsx
+@@ -716,8 +861,9 @@ namespace rsx
  					}
  					else if (force_read || check_host_query(query))
  					{
@@ -10561,14 +10616,23 @@ index 8f61814..d92e03b 100644
  					}
  					else
  					{
-@@ -752,14 +871,199 @@ namespace rsx
- 				else
+@@ -738,28 +884,212 @@ namespace rsx
+ 
+ 			if (processed)
+ 			{
+-				auto remaining = m_pending_writes.size() - processed;
+-				if (remaining == 1)
++				const auto remaining = m_pending_writes.size() - processed;
++				r2_pop_retired(processed);
++				if (!remaining)
  				{
- 					m_pending_writes.clear();
+-					m_pending_writes[0] = std::move(m_pending_writes.back());
+-					m_pending_writes.resize(1);
 +					g_guest_wait.nw_done.store(g_guest_wait.nw_claims.load(std::memory_order_relaxed), std::memory_order_release); // PORT: R3_OCC_NOWAIT
  				}
- 
- 				ptimer->async_tasks_pending -= processed;
+-				else if (remaining)
++
++				ptimer->async_tasks_pending -= processed;
 +				m_r2_retired += processed; // R2PORT
 +			}
 +		}
@@ -10650,19 +10714,29 @@ index 8f61814..d92e03b 100644
 +		// query is submitted at once instead of at the next RSX_OCC_KICK / RSX_ZCULL_CRIT_FLUSH_US / natural submit.
 +		// Only the submit moves earlier; the queries and report values are unchanged. Learned addresses expire after 2 s
 +		// without a wait. [occ] precise line every 5 s.
-+		struct r3_precise_cfg { bool on; u32 max_per_frame; u64 min_us; };
++		// R2PORT (perf): RSX_OCC_PRECISE_HOT (default 100; 0 = off, N = ms). A learned report the game waited on in the
++		// last N ms is the one it will most likely block on again this frame, but the cap above is spent on the first
++		// claims of the frame. Such a "hot" report gets its own allowance of RSX_OCC_PRECISE_HOT_MAX (default 8) kicks
++		// per 16.7 ms and ignores RSX_OCC_PRECISE_MIN_US. Only when the command buffer is submitted changes; queries and
++		// values are the same (the game's wait would force that submit anyway, just later).
++		struct r3_precise_cfg { bool on; u32 max_per_frame; u64 min_us; u64 hot_us; u32 hot_max; };
 +		static const r3_precise_cfg& r3_precise_config()
 +		{
 +			static const r3_precise_cfg c = []
 +			{
-+				r3_precise_cfg c{ true, 6, 250 };
++				r3_precise_cfg c{ true, 6, 250, 100'000, 8 };
 +				if (const char* e = std::getenv("RSX_OCC_PRECISE"); e && *e)
-+				{
+ 				{
+-					std::move(m_pending_writes.begin() + processed, m_pending_writes.end(), m_pending_writes.begin());
+-					m_pending_writes.resize(remaining);
 +					const int v = std::atoi(e);
 +					c.on = v > 0;
 +					if (v > 1) c.max_per_frame = static_cast<u32>(v);
-+				}
+ 				}
+-				else
 +				if (const char* e = std::getenv("RSX_OCC_PRECISE_MIN_US"); e && *e) c.min_us = static_cast<u64>(std::max(0, std::atoi(e)));
++				if (const char* e = std::getenv("RSX_OCC_PRECISE_HOT"); e && *e) c.hot_us = static_cast<u64>(std::max(0, std::atoi(e))) * 1000;
++				if (const char* e = std::getenv("RSX_OCC_PRECISE_HOT_MAX"); e && *e) c.hot_max = static_cast<u32>(std::max(0, std::atoi(e)));
 +				return c;
 +			}();
 +			return c;
@@ -10697,8 +10771,9 @@ index 8f61814..d92e03b 100644
 +			const u64 now = get_system_time();
 +			if (now - e.learned_us > r3_precise_ttl_us) return;
 +			m_pk_stat[0]++;
-+			if (now - m_pk_win_us >= 16'667) { m_pk_win_us = now; m_pk_win_kicks = 0; }
-+			if (m_pk_win_kicks >= c.max_per_frame || now - m_pk_last_us < c.min_us)
++			if (now - m_pk_win_us >= 16'667) { m_pk_win_us = now; m_pk_win_kicks = 0; m_pk_win_hot = 0; }
++			const bool hot = c.hot_us && now - e.learned_us < c.hot_us && m_pk_win_hot < c.hot_max; // RSX_OCC_PRECISE_HOT
++			if (!hot && (m_pk_win_kicks >= c.max_per_frame || now - m_pk_last_us < c.min_us))
 +			{
 +				m_pk_stat[3]++;
 +				return;
@@ -10709,7 +10784,8 @@ index 8f61814..d92e03b 100644
 +			if (m_sync_tag != tag0)
 +			{
 +				m_pk_stat[1]++;
-+				m_pk_win_kicks++;
++				if (hot) { m_pk_win_hot++; m_pk_stat[6]++; }
++				else m_pk_win_kicks++;
 +				m_pk_last_us = now;
 +			}
 +			else
@@ -10727,10 +10803,10 @@ index 8f61814..d92e03b 100644
 +			for (const auto& e : m_pk) live += (e.sink && now - e.learned_us <= r3_precise_ttl_us);
 +			const double s = static_cast<double>(now - m_pk_report_us) / 1e6;
 +			std::fprintf(stderr, "[occ] precise 5 s: learned report addresses %u (new %llu); learned claims %llu: submitted at the "
-+				"claim %llu (%.1f/s), already submitted %llu, rate-limited %llu; waited on after a kick %llu (RSX_OCC_PRECISE=%u/frame, "
++				"claim %llu (%.1f/s; hot %llu), already submitted %llu, rate-limited %llu; waited on after a kick %llu (RSX_OCC_PRECISE=%u/frame, "
 +				"RSX_OCC_PRECISE_MIN_US=%llu; 0 = off)\n",
 +				live, static_cast<unsigned long long>(m_pk_stat[4]), static_cast<unsigned long long>(m_pk_stat[0]),
-+				static_cast<unsigned long long>(m_pk_stat[1]), s > 0 ? static_cast<double>(m_pk_stat[1]) / s : 0.0,
++				static_cast<unsigned long long>(m_pk_stat[1]), s > 0 ? static_cast<double>(m_pk_stat[1]) / s : 0.0, static_cast<unsigned long long>(m_pk_stat[6]),
 +				static_cast<unsigned long long>(m_pk_stat[2]), static_cast<unsigned long long>(m_pk_stat[3]),
 +				static_cast<unsigned long long>(m_pk_stat[5]), r3_precise_config().max_per_frame,
 +				static_cast<unsigned long long>(r3_precise_config().min_us));
@@ -10744,12 +10820,15 @@ index 8f61814..d92e03b 100644
 +			for (auto It = m_pending_writes.rbegin(); It != m_pending_writes.rend(); ++It)
 +			{
 +				if (It->sink && It->query && It->query->num_draws)
-+				{
+ 				{
+-					m_pending_writes.clear();
+-				}
 +					if (It->query->sync_tag > m_sync_tag)
 +					{
 +						ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = It->query });
 +					}
-+
+ 
+-				ptimer->async_tasks_pending -= processed;
 +					break;
 +				}
  			}
@@ -10761,19 +10840,38 @@ index 8f61814..d92e03b 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
+@@ -858,6 +1188,15 @@ namespace rsx
+ 			query_search_result result{};
+ 			u32 stat_id = umax;
+ 
++			// PORT: RSX_ZCULL_FIND_FAST (default on, 0 = always scan). SET_RENDER_ENABLE mostly names a report that has
++			// already been written; the scan below then walks the whole queue (hundreds of claimed writes while the RSX
++			// runs behind the GPU) to find nothing. No count in the filter = no match = same result.
++			static const bool s_find_fast = [] { const char* v = std::getenv("RSX_ZCULL_FIND_FAST"); return !(v && v[0] == '0'); }();
++			if (s_find_fast && sink_address && !m_r2_sink_refs[r2_sink_slot(sink_address)])
++			{
++				return result;
++			}
++
+ 			for (auto It = m_pending_writes.crbegin(); It != m_pending_writes.crend(); ++It)
+ 			{
+ 				if (stat_id != umax) [[unlikely]]
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..8cfbd93 100644
+index d262cec..0f21aea 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
-@@ -11,6 +11,7 @@
+@@ -9,8 +9,10 @@
+ #include "Utils/rsx_utils.h"
+ 
  #include <vector>
++#include <deque>
  #include <stack>
  #include <unordered_map>
 +#include <atomic>
  
  namespace rsx
  {
-@@ -35,6 +36,8 @@ namespace rsx
+@@ -35,6 +37,8 @@ namespace rsx
  			u32 slot_index;                      // Position in the unit's query pool. Providers key their host query objects by it.
  			u32 result;
  			u32 num_draws;
@@ -10782,7 +10880,7 @@ index d262cec..8cfbd93 100644
  			u32 data_type;
  			u64 sync_tag;
  			u64 timestamp;
-@@ -54,6 +57,7 @@ namespace rsx
+@@ -54,6 +58,7 @@ namespace rsx
  
  			vm::addr_t sink;                      // Memory location of the report
  			std::vector<vm::addr_t> sink_alias;   // Aliased memory addresses
@@ -10790,7 +10888,7 @@ index d262cec..8cfbd93 100644
  		};
  
  		struct query_search_result
-@@ -97,6 +101,35 @@ namespace rsx
+@@ -97,6 +102,35 @@ namespace rsx
  			max_stat_registers    = 8192   // Size of the statistics cache
  		};
  
@@ -10826,7 +10924,31 @@ index d262cec..8cfbd93 100644
  		// Host occlusion query provider. Implemented by the renderer.
  		// The defaults report everything as visible.
  		class occlusion_query_provider
-@@ -198,7 +231,14 @@ namespace rsx
+@@ -147,9 +181,22 @@ namespace rsx
+ 			u64 m_sync_tag = 0;
+ 			u64 m_timer = 0;
+ 
+-			std::vector<queued_report_write> m_pending_writes{};
++			// PORT: a deque (was a vector) so that retiring reports from the front is O(retired) instead of shifting the
++			// whole queue (RSX_ZCULL_RETIRE_FAST). Order, values and element addresses are kept as before.
++			std::deque<queued_report_write> m_pending_writes{};
+ 			std::array<query_stat_counter, max_stat_registers> m_statistics_map{};
+ 
++			// PORT: RSX_ZCULL_FIND_FAST. Counting filter of the sinks of the claimed writes in m_pending_writes, by
++			// (sink >> 4) & mask (reports are 16-byte records). A zero count proves no pending write has that sink, so
++			// find_query returns its "not found" result without scanning the queue.
++			static constexpr u32 r2_sink_filter_size = 4096;
++			std::array<u32, r2_sink_filter_size> m_r2_sink_refs{};
++			static u32 r2_sink_slot(u32 sink) { return (sink >> 4) & (r2_sink_filter_size - 1); }
++			void r2_sink_ref(u32 sink) { if (sink) m_r2_sink_refs[r2_sink_slot(sink)]++; }
++			void r2_sink_unref(u32 sink) { if (sink) m_r2_sink_refs[r2_sink_slot(sink)]--; }
++			// Removes the first 'processed' (retired) writes, keeping the order of the rest
++			void r2_pop_retired(usz processed);
++
+ 			// Enables/disables the ZCULL unit
+ 			void set_active(class ::rsx::thread* ptimer, bool state, bool flush_queue);
+ 
+@@ -198,7 +245,14 @@ namespace rsx
  			void read_report(class ::rsx::thread* ptimer, vm::addr_t sink, u32 type);
  
  			// Clears current stat block and increments stat_tag_id
@@ -10842,7 +10964,7 @@ index d262cec..8cfbd93 100644
  
  			// Forcefully flushes all
  			void sync(class ::rsx::thread* ptimer);
-@@ -222,6 +262,66 @@ namespace rsx
+@@ -222,6 +276,66 @@ namespace rsx
  			// Check for pending writes
  			bool has_pending() const { return !m_pending_writes.empty(); }
  
@@ -10900,8 +11022,8 @@ index d262cec..8cfbd93 100644
 +			struct r3_pk_entry { u32 sink; u32 waits; u64 learned_us; u64 kicked_us; };
 +			r3_pk_entry m_pk[256] = {};
 +			u64 m_pk_last_us = 0, m_pk_win_us = 0, m_pk_report_us = 0, m_pk_learned_req = 0;
-+			u32 m_pk_win_kicks = 0, m_pk_tick = 0;
-+			u64 m_pk_stat[6] = {}; // hot claims, kicks (submitted), already submitted, rate-limited, learned, waited after a kick
++			u32 m_pk_win_kicks = 0, m_pk_tick = 0, m_pk_win_hot = 0;
++			u64 m_pk_stat[7] = {}; // hot claims, kicks (submitted), already submitted, rate-limited, learned, waited after a kick, of the kicks: hot (RSX_OCC_PRECISE_HOT)
 +			void r3_precise_learn(u32 sink);
 +			void r3_precise_kick(class ::rsx::thread* ptimer, u32 sink);
 +			void r3_precise_report(u64 now);
@@ -20531,10 +20653,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..085aa0c
+index 0000000..2ee7405
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,2845 @@
+@@ -0,0 +1,2846 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -20586,6 +20708,7 @@ index 0000000..085aa0c
 +{
 +	volatile int g_r2fg_active = 0;
 +	int port_pds_fixed(void); // VKPresent.cpp: display sync's fixed-refresh pacing is on
++	int r2pc_reflex_skip(void); // VKR2PcExtras.cpp: R3_REFLEX_SLEEP_AUTO
 +
 +	// game side (project/stubs.cpp, r?_pcport.cpp); builds without them link the defaults below
 +	extern volatile unsigned long long g_r2_look_ms;
@@ -23307,7 +23430,7 @@ index 0000000..085aa0c
 +		id = f.sim_id;
 +	}
 +	sl::FrameToken* tok = nullptr;
-+	if (fgcfg().reflex_sleep && g_sl.fn_token(tok, &id) == sl::Result::eOk && tok)
++	if (fgcfg().reflex_sleep && !r2pc_reflex_skip() && g_sl.fn_token(tok, &id) == sl::Result::eOk && tok) // R3_REFLEX_SLEEP_AUTO
 +	{
 +		const double t0 = r2fgdiag::on() ? r2fgdiag::now_ms() : 0.0;
 +		g_sl.fn_r_sleep(*tok);
@@ -28656,10 +28779,10 @@ index 0000000..1f99625
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
 new file mode 100644
-index 0000000..8fd88c3
+index 0000000..8378fa1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PcExtras.cpp
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,563 @@
 +// R2PORT PC extras (not upstream RPCS3): HDR output, colour-blind filter, NVIDIA Reflex.
 +//
 +//  * HDR (R2_HDR=0 / auto / 1 HDR10 / scrgb, R2_HDR_PAPER nits, R2_HDR_PEAK nits, R2_HDR_SAT 0..2;
@@ -28892,8 +29015,32 @@ index 0000000..8fd88c3
 +	return g_pc_hdr_active || g_pc_cvd_mode;
 +}
 +
++// R2PORT (perf): R3_REFLEX_SLEEP_AUTO / R2_REFLEX_SLEEP_AUTO (default on; 0 = off, N >= 100 = threshold in us,
++// 1 = 2000). Reflex times the render stage from the first draw to present on the RSX thread. Here that stage streams
++// alongside the game thread (the RSX decodes the FIFO as the game writes it), so it looks as long as the game frame
++// and Reflex sleeps the game thread at the start of every frame. When the game thread already waited on the renderer
++// in its own frame (occlusion reports, frame label, job lists), it is in lockstep with it and that sleep is pure extra
++// frame time: skip the sleep, keep every Reflex marker. Smoothed over ~8 frames.
++extern "C" volatile int g_r2_frame_guest_wait_us = -1; // r2x_frame_tick: the game thread's guest waits last frame
++static bool s_reflex_skip = false;
++extern "C" int r2pc_reflex_skip(void) { return s_reflex_skip ? 1 : 0; }
++static void r2pc_reflex_skip_update()
++{
++	static const int thr = []
++	{
++		const int v = penv_int("REFLEX_SLEEP_AUTO", 1);
++		return v <= 0 ? 0 : v < 100 ? 2000 : v;
++	}();
++	static double ema = 0.0; // game thread only
++	const int w = g_r2_frame_guest_wait_us;
++	if (!thr || w < 0) { s_reflex_skip = false; return; }
++	ema += (static_cast<double>(std::min(w, 100'000)) - ema) * 0.125;
++	s_reflex_skip = ema >= thr;
++}
++
 +extern "C" void r2pc_reflex_sleep(void)
 +{
++	r2pc_reflex_skip_update();
 +	if (r2fg_game_frame()) return; // R2PORT frame generation: Reflex sleep + markers through Streamline
 +	const int kind = s_lat_kind.load(std::memory_order_relaxed);
 +	if (kind == 2)
@@ -28910,7 +29057,7 @@ index 0000000..8fd88c3
 +	bool slept = false;
 +	{
 +		std::lock_guard lk(g_pc.mu);
-+		if (g_pc.swapchain && g_pc.timeline && g_pc.sleep)
++		if (g_pc.swapchain && g_pc.timeline && g_pc.sleep && !s_reflex_skip)
 +		{
 +			dev = g_pc.dev;
 +			v = ++g_pc.value;
@@ -30661,7 +30808,7 @@ index 0000000..3cb23c0
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..db2b6f7
+index 0000000..da103ea
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 @@ -0,0 +1,12550 @@
@@ -35821,7 +35968,7 @@ index 0000000..db2b6f7
 +		static const int m = []
 +		{
 +			const char* v = std::getenv("RSX_PIPE_SPLIT");
-+			const int r = v && *v ? std::atoi(v) : 0;
++			const int r = v && *v ? std::atoi(v) : (std::getenv("RSX_HELPER_THREADS") && *std::getenv("RSX_HELPER_THREADS") == '0' ? 0 : 1); // R3PORT: default 1 (RSX_HELPER_THREADS=0: off)
 +			return r == 1 || r == 2 ? r : 0;
 +		}();
 +		return m;
@@ -45696,10 +45843,10 @@ index 0000000..6e892d7
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKRecordThread.cpp b/rpcs3/Emu/RSX/VK/VKRecordThread.cpp
 new file mode 100644
-index 0000000..f5fa571
+index 0000000..982281b
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKRecordThread.cpp
-@@ -0,0 +1,960 @@
+@@ -0,0 +1,962 @@
 +// R3PORT: RSX_RECORD_THREAD (see VKRecordThread.h)
 +#define R2REC_NO_REDIRECT
 +#include "stdafx.h"
@@ -46233,7 +46380,9 @@ index 0000000..f5fa571
 +			t_defer = true;
 +			return;
 +		}
-+		const int mode = env_int("RSX_RECORD_THREAD", 0);
++		// R3PORT (perf): on by default with RSX_PIPE_SPLIT / RSX_SPLIT2 (as R2 0.3.2); RSX_HELPER_THREADS=0 turns all three
++		// off, RSX_RECORD_THREAD=0/1/2 still wins
++		const int mode = env_int("RSX_RECORD_THREAD", (std::getenv("RSX_HELPER_THREADS") && *std::getenv("RSX_HELPER_THREADS") == '0' ? 0 : 1));
 +		if (mode != 1 && mode != 2)
 +		{
 +			return;
@@ -46270,7 +46419,7 @@ index 0000000..f5fa571
 +		g.tail.store(0);
 +		g.quit.store(false);
 +		g.spin_us = env_int("RSX_RECORD_SPIN_US", 250);
-+		g.stats = env_int("RSX_RECORD_STATS", 1) != 0;
++		g.stats = env_int("RSX_RECORD_STATS", 0) != 0; // R3PORT: [rec] line every 5 s only on request
 +		g.win_t0 = now_ns();
 +		g.running = true;
 +		g_mode = mode;
@@ -47468,10 +47617,10 @@ index 19f3ce9..4054c1b 100644
  
 diff --git a/rpcs3/Emu/RSX/VK/VKSplit2.h b/rpcs3/Emu/RSX/VK/VKSplit2.h
 new file mode 100644
-index 0000000..109bf25
+index 0000000..3f28670
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKSplit2.h
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,308 @@
 +#pragma once
 +
 +// RSX_SPLIT2 (r11 staged rsx::thread split, stage 2): the transform-constant UBO fill of VKGSRender::load_program_env
@@ -47516,7 +47665,7 @@ index 0000000..109bf25
 +		static const int m = []
 +		{
 +			const char* v = std::getenv("RSX_SPLIT2");
-+			const int x = (v && *v) ? std::atoi(v) : 0;
++			const int x = (v && *v) ? std::atoi(v) : (std::getenv("RSX_HELPER_THREADS") && *std::getenv("RSX_HELPER_THREADS") == '0' ? 0 : 1); // R3PORT: default 1 (RSX_HELPER_THREADS=0: off)
 +			if (x > 0) std::fprintf(stderr, "[split2] RSX_SPLIT2=%d: transform constant fill on the stage-2 worker%s\n", x > 2 ? 2 : x,
 +				x >= 2 ? " (validate)" : "");
 +			return x < 0 ? 0 : (x > 2 ? 2 : x);
@@ -47749,6 +47898,9 @@ index 0000000..109bf25
 +	{
 +		auto& S = g_s2;
 +		if (!S.started) return;
++		// R3PORT: the [split2] line only with RSX_SPLIT2_STATS=1 or validation (RSX_SPLIT2=2)
++		static const bool stats = [] { const char* e = std::getenv("RSX_SPLIT2_STATS"); return (e && *e && *e != '0') || mode() == 2; }();
++		if (!stats) return;
 +		S.frames++;
 +		const auto now = std::chrono::steady_clock::now();
 +		const double sec = std::chrono::duration<double>(now - S.t0).count();
