@@ -729,7 +729,8 @@ static void register_test_options()
                "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
                "data of every draw is written straight into video memory, so the graphics card no longer reads it "
                "across the PCIe bus each frame. 'Also texture uploads' does the same for new textures. Same picture. "
-               "Without Resizable BAR it changes nothing. Off: only the small constant buffers use it (old).",
+               "Each buffer moves only while Windows reports room for it in video memory (with 768 MB or more to spare); "
+               "otherwise, and without Resizable BAR, it stays where it was. Off: only the small constant buffers use it (old).",
                "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0, {}, "rpcs3");
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
