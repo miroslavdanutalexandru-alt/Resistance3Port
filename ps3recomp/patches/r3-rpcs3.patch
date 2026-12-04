@@ -54950,22 +54950,32 @@ index 81f65b3..ff20511 100644
  		{
  			return commands;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
-index 6d9d8cd..c7abc3d 100644
+index 6d9d8cd..05d444a 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/data_heap.cpp
-@@ -87,6 +87,7 @@ namespace vk
+@@ -3,6 +3,7 @@
+ #include "device.h"
+ 
+ #include "../../RSXOffload.h"
++#include "../../port_rsx_mt.h"
+ #include "../VKHelpers.h"
+ #include "../VKResourceManager.h"
+ #include "Emu/IdManager.h"
+@@ -87,6 +88,8 @@ namespace vk
  
  	void data_heap::destroy()
  	{
 +		r2memo::before_heap_unmap(); // RSX_SPLIT2: the stage-2 worker may still write through the mapping
++		rsx::port_mt::drain(rsx::port_mt::dr_other); // R3PORT R3_RSX_MT: moved texture jobs write through the mapping
  		if (mapped)
  		{
  			unmap(true);
-@@ -111,6 +112,7 @@ namespace vk
+@@ -111,6 +114,8 @@ namespace vk
  
  		// Wait for DMA activity to end
  		g_fxo->get<rsx::dma_manager>().sync();
 +		r2memo::before_heap_unmap(); // RSX_SPLIT2: the stage-2 worker may still write through the mapping
++		rsx::port_mt::drain(rsx::port_mt::dr_other); // R3PORT R3_RSX_MT: sync() returns early during offloader fault recovery
  
  		if (mapped)
  		{
