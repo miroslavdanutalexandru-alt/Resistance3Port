@@ -698,14 +698,17 @@ int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint6
         const uint32_t age = frame - r.frame;
         const bool recent = r.frame && age <= (uint32_t)g_fh_frames;
         if (g_fh_smooth && recent && v < r.val) {
-            /* R3_OCC_FLARE_SMOOTH: the last peak, fading linearly to 0 over the hold */
-            const uint32_t h = (uint32_t)((uint64_t)r.val * (uint32_t)(g_fh_frames + 1 - age) / (uint32_t)(g_fh_frames + 1));
+            /* R3_OCC_FLARE_SMOOTH: the last peak, fading linearly over the hold; rounded up so it stays >= 1 while
+               recent (a small peak must not reach 0 early and fall through to the full-value hold below) */
+            const uint32_t d = (uint32_t)(g_fh_frames + 1);
+            const uint32_t h = (uint32_t)(((uint64_t)r.val * (d - age) + d - 1) / d);
             if (h > v) {
                 st_be32(flags + (idx << 2), h);
-                if (v) dips++; else held++;
-                if (v) vis++;
-                return;
+                if (v) { dips++; vis++; } else held++;
+            } else {   /* v caught up with the fading peak: it is the new peak */
+                r.frame = frame; r.val = v; vis++;
             }
+            return;
         }
         if (!g_fh_smooth && recent && v && (uint64_t)v * 2 < r.val) dips++;   /* the log only: halved since last read */
         if (v) { r.frame = frame; r.val = v; vis++; }

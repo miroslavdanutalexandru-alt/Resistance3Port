@@ -755,6 +755,13 @@ static void register_test_options()
                "instead of to zero. On: a dip keeps the last bright value and fades it out over the hold time. Off: "
                "the flicker fix alone.",
                "R3_OCC_FLARE_SMOOTH", { {"On  (fix)", "1"}, {"Off  (old)", ""} }, 0);
+    // spu_channels.c semfix_wait_cap_us, R3_SEMFIX_CIRC_SEED
+    add_option(SEC_PC, "t_semfixseed", "Aim blur freeze, first of the session",
+               "When you aim down the sights, the graphics chip waits for the aim-blur job, and sometimes that job only "
+               "runs after the graphics chip moves on: the first time in a session this froze the game for about 0.2 s "
+               "(seen on the boat), later times were short. On: the short wait is used from the start, once a few aims "
+               "worked normally. Off: the old way (learned only after the first freeze).",
+               "R3_SEMFIX_CIRC_SEED", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKRenderTargets.cpp render_target::memory_barrier / can_collapse_surface (issue #50)
     add_option(SEC_PC, "t_inheritcycle", "Overlapping render targets crash  (#50)",
                "Two overlapping graphics images could each wait for a copy from the other, and preparing one then "
