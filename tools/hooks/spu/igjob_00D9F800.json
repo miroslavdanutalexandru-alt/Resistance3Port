@@ -1,0 +1,16 @@
+{
+  "pre": {},
+  "post": {
+    "igjob_00D9F800_spu_func_00001AA8": [
+      {
+        "at": 184,
+        "ctx": "        if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) { SPU_HOP(ctx, 0x1C00, igjob_00D9F800_spu_func_00001C00); }",
+        "rm": [],
+        "add": [
+          "        { extern volatile int g_r3nj_fill_on; extern int r3nj_region(spu_context*, int, int (*)(spu_context*)); extern int r3nj_fill406_lifted(spu_context*); const uint32_t _fd = SPU_W0(S_4) - SPU_W0(S_3); if (g_r3nj_fill_on && _fd - 64u <= 0x3FFC0u && !(_fd & 15u) && r3nj_region(ctx, 12 /* R3NJ_K_FILL406 */, r3nj_fill406_lifted)) { S_3 = ctx->gpr[3]; S_40 = ctx->gpr[40]; } }"
+        ]
+      }
+    ]
+  },
+  "preamble": []
+}

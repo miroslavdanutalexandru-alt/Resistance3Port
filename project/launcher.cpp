@@ -622,6 +622,13 @@ static void register_test_options()
                "sees them runs as native PC code, 8 triangles at a time. Self-checked like the other native jobs. "
                "Off: the original (lifted PS3) code.",
                "R3_NATIVE_JOBS_CULL", { {"On", "1"}, {"Off", ""} }, 0);
+    // r3_native_fill.c (jobs 403/406 fill loops, kernels 11/12; off by default)
+    add_option(SEC_PC, "t_jobfill", "Native job memory fill  (performance)",
+               "The two paired processor jobs the game waits on every frame (403 and 406) spend much of their time "
+               "filling memory 16 bytes at a time; this runs those fills as one native memory fill instead. "
+               "Self-checked like the other native jobs (switches itself off on any difference). "
+               "Off: the original (lifted PS3) code.",
+               "R3_NATIVE_JOBS_FILL", { {"Off", ""}, {"On", "1"} }, 0);
     // spu_channels.c PORT_SPU_LR_SPIN_US (jobs 403/406 hand-off; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_lrspin", "Faster job hand-off  (performance)",
                "Two paired processor jobs (403 and 406) hand work to each other many times per frame. On: a waiting "
