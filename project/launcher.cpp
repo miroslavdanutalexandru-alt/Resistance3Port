@@ -641,6 +641,12 @@ static void register_test_options()
                "When a level starts, the game checks every 100 ms whether it may go on. It now notices within "
                "1 ms, which cuts up to about 0.1 s from the stall at level start. Off: the old 100 ms checks.",
                "PS3_USLEEP_POLL", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // vm_native.cpp memory_protect: no VirtualQuery precheck (RSX_MM_FAST_PROTECT)
+    add_option(SEC_PC, "t_mmfast", "Faster memory protection on the renderer  (performance)",
+               "The renderer no longer asks Windows for a memory area's current protection before changing it. That "
+               "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
+               "targets and textures change. Off: the old check first.",
+               "RSX_MM_FAST_PROTECT", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
