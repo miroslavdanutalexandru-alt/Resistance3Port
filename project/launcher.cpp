@@ -724,6 +724,13 @@ static void register_test_options()
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
                "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+    // vkutils/data_heap.cpp: Resizable BAR placement of the per-draw heaps (RSX_REBAR_RINGS)
+    add_option(SEC_PC, "t_rebarrings", "Resizable BAR for per-draw data  (performance, test)",
+               "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
+               "data of every draw is written straight into video memory, so the graphics card no longer reads it "
+               "across the PCIe bus each frame. 'Also texture uploads' does the same for new textures. Same picture. "
+               "Without Resizable BAR it changes nothing. Off: only the small constant buffers use it (old).",
+               "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0, {}, "rpcs3");
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
@@ -858,7 +865,7 @@ static void register_test_options()
                "Writes a [vram] line to logs\\run.log every 5 seconds: video memory in use against the budget "
                "Windows gives the game, flagged OVER BUDGET when Windows has to move video memory to system memory "
                "(which slows the graphics card a lot). Changes nothing in the game. Off: nothing is logged.",
-               "RSX_VRAM_BUDGET_LOG", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
+               "RSX_VRAM_BUDGET_LOG", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_levelend", "Level-end freeze log (Mississippi)",
                "For the freeze at the end of the Mississippi chapter: logs a [levelend] line to logs\\run.log each "
                "time the game waits more than 5 seconds for the level to finish. Off: nothing is logged.",
