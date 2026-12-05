@@ -665,9 +665,32 @@ static void gpu_clear(void)
     ReleaseSRWLockExclusive(&s_gpulock);
 }
 
+/* R3_DOF_GPU_KEEP (default 30, 0 = old behaviour): after the self-check passed, one unserved request (light
+ * buffer briefly not the FP16 surface, e.g. right after a label-77 cap: 2026-12-05 14:49/14:53 runs, serial
+ * 0xD52 vkformat 44) turned the GPU path off for the session and every later aim frame ran the 15-33 ms CPU
+ * readback path. Now only that many unserved requests in a row turn it off (the RSX shows the previous
+ * blurred image meanwhile, R3_DOF_GPU_STALE_MS); a served frame resets the count. After such a give-up the
+ * GPU path is tried again on the next level or 3600 frames later (at most 4 times). A failed self-check
+ * (wrong image) still turns it off for the session. */
+extern int r3_level_gen(void);
+static int s_gkeep = 30, s_grec_n, s_goff_gen;
+static volatile long s_gfail_run, s_goff_soft;
+static volatile uint32_t s_gfailed;
+static long long s_goff_frame;
+
+/* 1 = tolerate this unserved request (counted once per serial) */
+static int gpu_tolerate(uint32_t serial)
+{
+    if (!s_gkeep) return 0;
+    if (s_gfailed == serial) return s_gfail_run < s_gkeep;
+    s_gfailed = serial;
+    return InterlockedIncrement(&s_gfail_run) < s_gkeep;
+}
+
 static void gpu_off(const char* why)
 {
     if (InterlockedCompareExchange(&s_gpu_state, -1, 0) != 0) return;
+    s_goff_frame = (long long)g_port_frame_no; s_goff_gen = r3_level_gen();
     gpu_clear();
     fprintf(stderr, "[dof-gpu] GAVE UP: %s -> CPU fast path (host approximation) for the session%c", why, 10);
     fflush(stderr);
@@ -721,12 +744,18 @@ void r3_dof_gpu_result(uint32_t serial, int status, double a, double b)
 {
     if (status == 1) {
         s_gserved = serial;
+        InterlockedExchange(&s_gfail_run, 0);
         InterlockedIncrement(&s_gframes);
         InterlockedAdd64(&s_grec_us, (long long)(a * 1000.0));
     } else if (status < 0) {
         static const char* const k[] = { "?", "no light buffer surface", "surface format/pitch/samples", "geometry", "texture dimensions" };
-        char why[128];
-        snprintf(why, sizeof why, "the RSX could not serve serial 0x%X (%s)", serial, k[-status < 5 ? -status : 0]);
+        if (gpu_tolerate(serial)) return;
+        char why[160];
+        if (s_gkeep)
+            snprintf(why, sizeof why, "the RSX could not serve %ld requests in a row (last serial 0x%X: %s)", s_gfail_run, serial, k[-status < 5 ? -status : 0]);
+        else
+            snprintf(why, sizeof why, "the RSX could not serve serial 0x%X (%s)", serial, k[-status < 5 ? -status : 0]);
+        InterlockedExchange(&s_goff_soft, 1);
         gpu_off(why);
     } else if (status == 2) {
         if (s_gself && !(a >= s_gpu_minpsnr)) {
@@ -766,7 +795,7 @@ static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_
     AcquireSRWLockExclusive(&s_gpulock);
     int off = 0, after = 0;
     if (s_gprev && s_gserved != s_gprev) {
-        if (s_gtrusted) off = after = 1;
+        if (s_gtrusted) { if (!gpu_tolerate(s_gprev)) off = after = 1; }
         else {
             off = ++s_gmiss >= s_gpu_maxmiss;
             if (s_gcheck_serial == s_gprev) s_gcheck_serial = 0;   /* check request missed: the next frame checks */
@@ -782,11 +811,14 @@ static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_
     ReleaseSRWLockExclusive(&s_gpulock);
     if (off) {
         char why[200];
-        if (after)
+        if (after && s_gkeep)
+            snprintf(why, sizeof why, "the RSX did not serve %ld requests in a row (last 0x%X) after %ld served frames", s_gfail_run, s_gprev, s_gframes);
+        else if (after)
             snprintf(why, sizeof why, "the RSX did not serve request 0x%X after %ld served frames (that frame showed the light buffer without the blur)", s_gprev, s_gframes);
         else
             snprintf(why, sizeof why, "the RSX did not serve %d requests %s (last serial 0x%X)", s_gmiss,
                      s_gself ? "before its self-check passed" : "while the CPU result was still written", s_gprev);
+        InterlockedExchange(&s_goff_soft, 1);
         gpu_off(why);
         return 0;
     }
@@ -2190,6 +2222,16 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
     LARGE_INTEGER t0, t1, ta, tb, tc; QueryPerformanceCounter(&t0);
     AcquireSRWLockExclusive(&s_fwork);
     uint8_t* reg = vm_base + R3DOF_FAST_EA;
+    /* R3_DOF_GPU_KEEP: a give-up on unserved requests (not a failed self-check) is retried on the next level */
+    if (s_gpu && s_gpu_state < 0 && s_gkeep && s_goff_soft && s_grec_n < 4 &&
+        (r3_level_gen() != s_goff_gen || (long long)g_port_frame_no - s_goff_frame >= 3600)) {
+        s_grec_n++;
+        AcquireSRWLockExclusive(&s_gpulock);
+        s_gprev = 0; s_gfailed = 0; s_gmiss = 0; s_gcheck_serial = 0; s_goff_soft = 0;
+        InterlockedExchange(&s_gfail_run, 0);
+        InterlockedExchange(&s_gpu_state, 0);
+        ReleaseSRWLockExclusive(&s_gpulock);
+    }
     /* R3_DOF_GPU: the RSX computes the image; until its one-time check passed
      * the CPU path still runs and writes guest memory (fallback for a miss) */
     int gpu = s_gpu && s_gpu_state == 0 && s_gpu_ready;
@@ -2843,6 +2885,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
             if (s_gpu) {
                 { const char* e = getenv("R3_DOF_GPU_MINPSNR"); if (e && *e) s_gpu_minpsnr = (float)atof(e); }
                 s_gpu_maxmiss = env_int("R3_DOF_GPU_MAXMISS", 3); if (s_gpu_maxmiss < 1) s_gpu_maxmiss = 1;
+                s_gkeep = env_int("R3_DOF_GPU_KEEP", 30); if (s_gkeep < 0) s_gkeep = 0;
                 s_gcheck_maxfail = env_int("R3_DOF_GPU_CHECK_MAXFAIL", 3); if (s_gcheck_maxfail < 1) s_gcheck_maxfail = 1;
                 s_gcheck_retry = env_int("R3_DOF_GPU_CHECK_RETRY", 300); if (s_gcheck_retry < 0) s_gcheck_retry = 0;
     s_gcheck_stale = env_int("R3_DOF_GPU_CHECK_STALE", 15); if (s_gcheck_stale < 0) s_gcheck_stale = 0;
