@@ -796,6 +796,12 @@ static void register_test_options()
                "marker, so the game does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake "
                "on their timer only (old).",
                "RSX_LABEL_KICK", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+    // ppu_loader.cpp ps3_indirect_call_impl: per-thread hit cache on the fast indirect-call path (PPU_ICALL_CACHE)
+    add_option(SEC_PC, "t_icallcache", "Faster game function calls  (performance)",
+               "The game code calls many of its functions through tables. On: each game thread remembers the "
+               "functions it called recently instead of searching the whole function list every time. Same "
+               "functions are called; only the search is skipped. Off: search every time (old).",
+               "PPU_ICALL_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
