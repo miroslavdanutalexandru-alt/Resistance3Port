@@ -777,6 +777,12 @@ static void register_test_options()
                "On: an identical block is not written again; the draw uses the copy it already has. Same picture. "
                "Off: written every time (old).",
                "RSX_FENV_MEMO", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+    // RSXZCULL.h r3_recycle_alloc: reuse the report queue's freed blocks (RSX_ZCULL_RECYCLE)
+    add_option(SEC_PC, "t_zcullrecycle", "Reuse occlusion report memory  (performance, test)",
+               "The renderer keeps a queue of the game's visibility (occlusion) reports. Every time the queue ran empty "
+               "its memory was handed back to Windows and requested again for the next report, hundreds of times a "
+               "frame. On: that memory is kept and reused. Same reports, same picture. Off: freed and requested every time (old).",
+               "RSX_ZCULL_RECYCLE", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (RSX_FIFO_DIRECT)
     add_option(SEC_PC, "t_fifodirect", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "

@@ -11758,7 +11758,7 @@ index 8f61814..d050810 100644
  			{
  				if (stat_id != umax) [[unlikely]]
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..0f21aea 100644
+index d262cec..53ec5ce 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
 @@ -9,8 +9,10 @@
@@ -11772,7 +11772,71 @@ index d262cec..0f21aea 100644
  
  namespace rsx
  {
-@@ -35,6 +37,8 @@ namespace rsx
+@@ -27,6 +29,63 @@ namespace rsx
+ 		return (address >= rsx::constants::local_mem_base) ? CELL_GCM_LOCATION_LOCAL : CELL_GCM_LOCATION_MAIN;
+ 	}
+ 
++	// R3PORT RSX_ZCULL_RECYCLE (default off): the ZCULL report queue is a deque that is cleared whenever every queued
++	// report has retired, which frees its map and every element block (one report write per block on MSVC); the next
++	// report allocates them again. With the switch on, freed small blocks (up to 256 bytes, one size per type: the
++	// element block, the map) are kept on a per-thread list and handed out again. The
++	// memory always comes from std::allocator, so either path may free a block from the other; order and values are unchanged.
++	template <typename T>
++	struct r3_recycle_alloc
++	{
++		using value_type = T;
++		r3_recycle_alloc() noexcept = default;
++		template <typename U> r3_recycle_alloc(const r3_recycle_alloc<U>&) noexcept {}
++		template <typename U> bool operator==(const r3_recycle_alloc<U>&) const noexcept { return true; }
++
++		static bool enabled()
++		{
++			static const bool on = [] { const char* v = std::getenv("RSX_ZCULL_RECYCLE"); return v && v[0] && v[0] != '0'; }();
++			return on;
++		}
++
++		struct pool_t
++		{
++			usz n = 0;
++			std::vector<T*> free;
++		};
++		// Never destroyed: a deque may free blocks after its thread's thread_local objects are gone (exit)
++		static pool_t& pool() { static thread_local pool_t* p = new pool_t; return *p; }
++
++		T* allocate(usz n)
++		{
++			if (n * sizeof(T) <= 256 && enabled())
++			{
++				auto& p = pool();
++				if (p.n == n && !p.free.empty())
++				{
++					T* r = p.free.back();
++					p.free.pop_back();
++					return r;
++				}
++			}
++			return std::allocator<T>().allocate(n);
++		}
++
++		void deallocate(T* ptr, usz n) noexcept
++		{
++			if (n * sizeof(T) <= 256 && enabled())
++			{
++				auto& p = pool();
++				if (p.n == 0) p.n = n;
++				if (p.n == n && p.free.size() < 4096)
++				{
++					try { p.free.push_back(ptr); return; } catch (...) {}
++				}
++			}
++			std::allocator<T>().deallocate(ptr, n);
++		}
++	};
++
+ 	namespace reports
+ 	{
+ 		struct occlusion_query_info
+@@ -35,6 +94,8 @@ namespace rsx
  			u32 slot_index;                      // Position in the unit's query pool. Providers key their host query objects by it.
  			u32 result;
  			u32 num_draws;
@@ -11781,7 +11845,7 @@ index d262cec..0f21aea 100644
  			u32 data_type;
  			u64 sync_tag;
  			u64 timestamp;
-@@ -54,6 +58,7 @@ namespace rsx
+@@ -54,6 +115,7 @@ namespace rsx
  
  			vm::addr_t sink;                      // Memory location of the report
  			std::vector<vm::addr_t> sink_alias;   // Aliased memory addresses
@@ -11789,7 +11853,7 @@ index d262cec..0f21aea 100644
  		};
  
  		struct query_search_result
-@@ -97,6 +102,35 @@ namespace rsx
+@@ -97,6 +159,35 @@ namespace rsx
  			max_stat_registers    = 8192   // Size of the statistics cache
  		};
  
@@ -11825,14 +11889,14 @@ index d262cec..0f21aea 100644
  		// Host occlusion query provider. Implemented by the renderer.
  		// The defaults report everything as visible.
  		class occlusion_query_provider
-@@ -147,9 +181,22 @@ namespace rsx
+@@ -147,9 +238,22 @@ namespace rsx
  			u64 m_sync_tag = 0;
  			u64 m_timer = 0;
  
 -			std::vector<queued_report_write> m_pending_writes{};
 +			// PORT: a deque (was a vector) so that retiring reports from the front is O(retired) instead of shifting the
 +			// whole queue (RSX_ZCULL_RETIRE_FAST). Order, values and element addresses are kept as before.
-+			std::deque<queued_report_write> m_pending_writes{};
++			std::deque<queued_report_write, r3_recycle_alloc<queued_report_write>> m_pending_writes{}; // R3PORT RSX_ZCULL_RECYCLE
  			std::array<query_stat_counter, max_stat_registers> m_statistics_map{};
  
 +			// PORT: RSX_ZCULL_FIND_FAST. Counting filter of the sinks of the claimed writes in m_pending_writes, by
@@ -11849,7 +11913,7 @@ index d262cec..0f21aea 100644
  			// Enables/disables the ZCULL unit
  			void set_active(class ::rsx::thread* ptimer, bool state, bool flush_queue);
  
-@@ -198,7 +245,14 @@ namespace rsx
+@@ -198,7 +302,14 @@ namespace rsx
  			void read_report(class ::rsx::thread* ptimer, vm::addr_t sink, u32 type);
  
  			// Clears current stat block and increments stat_tag_id
@@ -11865,7 +11929,7 @@ index d262cec..0f21aea 100644
  
  			// Forcefully flushes all
  			void sync(class ::rsx::thread* ptimer);
-@@ -222,6 +276,66 @@ namespace rsx
+@@ -222,6 +333,66 @@ namespace rsx
  			// Check for pending writes
  			bool has_pending() const { return !m_pending_writes.empty(); }
  
