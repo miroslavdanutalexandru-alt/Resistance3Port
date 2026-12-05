@@ -733,6 +733,13 @@ static void register_test_options()
                "question can take up to a millisecond for a large area, which slowed the renderer thread when render "
                "targets and textures change. Off: the old check first.",
                "RSX_MM_FAST_PROTECT", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // MM.cpp mm_flush(addr) / mm_protect(rw): apply only the queued protections a fault needs (RSX_AV_MM_EXACT)
+    add_option(SEC_PC, "t_avmmexact", "Fewer game pauses on renderer-watched memory  (performance, test)",
+               "When the game writes to memory the renderer watches, the game thread first applied every waiting "
+               "memory-protection change up to the one for that page, often dozens of unrelated ones. It now applies "
+               "only the changes for that page (and older ones that overlap them); the rest are still applied by the "
+               "renderer's helper thread, in order. Off: the old behaviour.",
+               "RSX_AV_MM_EXACT", { {"Off  (old behaviour)", ""}, {"On  (fewer pauses)", "1"} }, 0);
     // RSXFIFO.cpp run_FIFO: next command packet without the rsx::thread loop round trip (RSX_FIFO_CHAIN)
     add_option(SEC_PC, "t_fifochain", "Faster renderer command reading  (performance)",
                "The renderer reads the game's graphics commands in small packets and went back to its main loop after "
