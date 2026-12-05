@@ -5416,14 +5416,15 @@ index 4a50870..f16aff9 100644
  		u32 vertex_cache_request_count;
  		u32 vertex_cache_miss_count;
 diff --git a/rpcs3/Emu/RSX/Core/RSXDisplayEngine.cpp b/rpcs3/Emu/RSX/Core/RSXDisplayEngine.cpp
-index 4176076..533ab8a 100644
+index 4176076..5e5e92e 100644
 --- a/rpcs3/Emu/RSX/Core/RSXDisplayEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXDisplayEngine.cpp
-@@ -13,6 +13,16 @@
+@@ -13,6 +13,17 @@
  
  #include "util/asm.hpp"
  #include "util/serialization.hpp"
 +#include "Emu/RSX/port_prof.h" // R2PORT
++#include "Emu/RSX/port_guest_kick.h" // PORT RSX_LABEL_KICK
 +#define PORT_HITCH_PRESENT_IMPL // R2PORT: [hitch] present-to-present intervals
 +#include "../../../../../../include/ps3emu/port_hitch.h" // R2PORT: [hitch] logger
 +
@@ -5436,7 +5437,7 @@ index 4176076..533ab8a 100644
  
  extern atomic_t<u32> g_lv2_preempts_taken;
  
-@@ -158,7 +168,10 @@ namespace rsx
+@@ -158,7 +169,10 @@ namespace rsx
  				if (target_rsx_flip_time > time + 1000)
  				{
  					const auto delay_us = target_rsx_flip_time - time;
@@ -5447,7 +5448,15 @@ index 4176076..533ab8a 100644
  					m_pump->performance_counters.idle_time += delay_us;
  				}
  			}
-@@ -225,15 +238,7 @@ namespace rsx
+@@ -204,6 +218,7 @@ namespace rsx
+ 
+ 		last_guest_flip_timestamp = get_system_time() - 1000000;
+ 		flip_status = CELL_GCM_DISPLAY_FLIP_STATUS_DONE;
++		port_guest_kick(0); // PORT RSX_LABEL_KICK: flip-status pollers (cellGcmGetFlipStatus reads it on the host)
+ 		m_queued_flip.in_progress = false;
+ 
+ 		while (flip_notification_count--)
+@@ -225,15 +240,7 @@ namespace rsx
  
  			if (auto ptr = m_pump->flip_handler)
  			{
@@ -5464,7 +5473,7 @@ index 4176076..533ab8a 100644
  			}
  		}
  	}
-@@ -248,7 +253,20 @@ namespace rsx
+@@ -248,7 +255,20 @@ namespace rsx
  	void display_engine::flip(const display_flip_info_t& info)
  	{
  		auto renderer = m_pump->renderer();
@@ -5485,7 +5494,7 @@ index 4176076..533ab8a 100644
  
  		m_pump->eng_interrupt_mask.clear(rsx::display_interrupt);
  
-@@ -297,15 +315,7 @@ namespace rsx
+@@ -297,15 +317,7 @@ namespace rsx
  		{
  			if (auto ptr = m_pump->vblank_handler)
  			{
@@ -6371,10 +6380,10 @@ index 8452579..c6e60f6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..d02e910 100644
+index 7cb1137..91f0ee0 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-@@ -3,21 +3,79 @@
+@@ -3,22 +3,81 @@
  #include "nv47_sync.hpp"
  
  #include "Emu/RSX/RSXThread.h"
@@ -6452,9 +6461,11 @@ index 7cb1137..d02e910 100644
  			//dma.get.store(RSX(ctx)->fifo_ctrl->get_pos() + 4);
 +			RSX(ctx)->fifo_ctrl->sync_get_for_label(); // R3PORT: GET past this command before the REF it writes
  			dma.ref.store(arg);
++			port_guest_kick(RSX(ctx)->dma_address + ::offset32(&RsxDmaControl::ref)); // PORT RSX_LABEL_KICK: REF pollers
  		}
  
-@@ -38,8 +96,25 @@ namespace rsx
+ 		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
+@@ -38,8 +97,25 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
@@ -6480,7 +6491,7 @@ index 7cb1137..d02e910 100644
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +124,26 @@ namespace rsx
+@@ -49,13 +125,26 @@ namespace rsx
  
  				return;
  			}
@@ -6511,7 +6522,7 @@ index 7cb1137..d02e910 100644
  
  			while (sema != arg)
  			{
-@@ -71,6 +159,46 @@ namespace rsx
+@@ -71,6 +160,46 @@ namespace rsx
  					break;
  				}
  
@@ -6558,7 +6569,7 @@ index 7cb1137..d02e910 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +217,15 @@ namespace rsx
+@@ -89,6 +218,15 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -6574,7 +6585,7 @@ index 7cb1137..d02e910 100644
  						break;
  					}
  				}
-@@ -106,6 +243,14 @@ namespace rsx
+@@ -106,6 +244,14 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -6713,15 +6724,16 @@ index e6f0a4b..4fbf283 100644
  
  		///// Misc (sync objects, etc)
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-index 11910b8..9686c05 100644
+index 11910b8..4d2ef3d 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-@@ -3,9 +3,29 @@
+@@ -3,9 +3,30 @@
  #include "util/types.hpp"
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/Host/MM.h"
 +#include "Emu/RSX/port_prof.h" // R2PORT
 +#include "Emu/RSX/port_rsx_mt.h" // R3PORT R3_RSX_MT
++#include "Emu/RSX/port_guest_kick.h" // PORT RSX_LABEL_KICK
  
  #include "context_accessors.define.h"
  
@@ -6746,7 +6758,7 @@ index 11910b8..9686c05 100644
  namespace rsx
  {
  	namespace util
-@@ -14,16 +34,27 @@ namespace rsx
+@@ -14,16 +35,27 @@ namespace rsx
  		static void write_gcm_label(context* ctx, u32 type, u32 address, u32 data)
  		{
  			// Ensure atomic seq-cst memory ordering for FIFO GET updates
@@ -6775,7 +6787,7 @@ index 11910b8..9686c05 100644
  					// It's a no-op to write the same value (although there is a delay in real-hw so it's more accurate to allow GPU label in this case)
  					// There is no possible way for the guest to know that the label has been processed so we can skip MM sync here.
  					return;
-@@ -41,6 +72,18 @@ namespace rsx
+@@ -41,6 +73,18 @@ namespace rsx
  						g_fxo->get<rsx::dma_manager>().sync();
  					}
  
@@ -6794,7 +6806,7 @@ index 11910b8..9686c05 100644
  					if constexpr (FlushPipe)
  					{
  						// Syncronization point, may be associated with memory changes without actually changing addresses
-@@ -58,8 +101,17 @@ namespace rsx
+@@ -58,8 +102,18 @@ namespace rsx
  					return;
  				}
  			}
@@ -6808,6 +6820,7 @@ index 11910b8..9686c05 100644
 +			if (g_semfix_base) semfix_note_rsx(address);
 +			if (const auto wake = g_rsx_label_wake_hook) wake(address);
 +			else spu_coh_notify_range(address, 4); // R3PORT PORT_NOTIFY_ALL_WRITES (R3_SEMWAKE=0)
++			rsx::port_guest_kick(address); // PORT RSX_LABEL_KICK
 +			if (g_semlog_on) semlog_note_val(address, data, 4, RSX(ctx)->fifo_ctrl->get_pos(), type);
  		}
  	}
@@ -8431,7 +8444,7 @@ index fa7671f..1063ce7 100644
  			break;
  		}
 diff --git a/rpcs3/Emu/RSX/RSXFIFO.cpp b/rpcs3/Emu/RSX/RSXFIFO.cpp
-index 107f5b2..3c5062d 100644
+index 107f5b2..bce1398 100644
 --- a/rpcs3/Emu/RSX/RSXFIFO.cpp
 +++ b/rpcs3/Emu/RSX/RSXFIFO.cpp
 @@ -1,4 +1,5 @@
@@ -8440,7 +8453,7 @@ index 107f5b2..3c5062d 100644
  
  #include "Emu/System.h"
  #include "RSXFIFO.h"
-@@ -8,18 +9,127 @@
+@@ -8,18 +9,163 @@
  #include "Emu/Memory/vm_reservation.h"
  #include "Emu/Cell/lv2/sys_rsx.h"
  #include "NV47/HW/context.h"
@@ -8459,6 +8472,7 @@ index 107f5b2..3c5062d 100644
  #include <thread>
 +#include "port_wait_get.h" // R3PORT: R3_FIFO_WAIT_GET_MS
 +#include "port_diag.h" // PORT: PORT_DIAG statistics lines
++#include "port_fifo_direct.h" // R3PORT: RSX_FIFO_DIRECT
  
  using spu_rdata_t = std::byte[128];
  
@@ -8496,6 +8510,41 @@ index 107f5b2..3c5062d 100644
 +	const char* e = std::getenv("RSX_METHOD_SAME_SKIP");
 +	return !(e && e[0] == '0');
 +}();
++
++// RSX_FIFO_DIRECT (default off, 1 = on; R3_FIFO_DIRECT alias): R3 sends ~68k packets a frame of ~1.5 methods, and
++// most methods only store a register (no handler) or rewrite an unchanged value (RSX_METHOD_SAME_SKIP). A packet made
++// only of those is written straight from the fetch cache into the registers (port_fifo_direct.h), with the
++// puller state read() + read_unsafe() would leave, instead of read() -> header checks -> per-method hook tests ->
++// read_unsafe() per argument. NOPs while the FIFO runs go straight on to the next packet (RSX_FIFO_CHAIN rules)
++// instead of a trip through the rsx::thread loop. Anything else (handlers, flow control, cache misses, hooks,
++// a FIFO that is not running) takes the normal path.
++// RSX_FIFO_DIRECT_CHECK=1 (needs RSX_FIFO_DIRECT=1): every direct packet is also run through the normal path and
++// the results (registers, latch, dirty flags, puller state, method count) are compared; mismatches go to run.log.
++static int r3_env_flag(const char* a, const char* b, int def)
++{
++	const char* e = std::getenv(a);
++	if (!e && b) e = std::getenv(b);
++	return e && *e ? (*e != '0') : def;
++}
++static const bool s_r3_fifo_direct = r3_env_flag("RSX_FIFO_DIRECT", "R3_FIFO_DIRECT", 0);
++static const bool s_r3_fifo_direct_check = s_r3_fifo_direct && r3_env_flag("RSX_FIFO_DIRECT_CHECK", "R3_FIFO_DIRECT_CHECK", 0);
++
++namespace
++{
++	// RSX_FIFO_DIRECT counters and the RSX_FIFO_DIRECT_CHECK comparison (RSX thread only)
++	struct r3_direct_chk_t
++	{
++		bool armed = false;
++		u32 cmd = 0;
++		std::vector<std::pair<u32, u32>> pre, post; // touched registers: value before / after the direct write
++		u32 latch0 = 0, latch1 = 0, methods0 = 0, methods1 = 0;
++		decltype(rsx::draw_state_t::pending) pending0{}, pending1{};
++		decltype(rsx::context::graphics_state) graphics0{}, graphics1{};
++		rsx::FIFO::FIFO_control::direct_state fifo0{}, fifo1{};
++		u64 packets = 0, nops = 0, checked = 0, bad = 0, lost = 0;
++	};
++	r3_direct_chk_t s_r3_direct_chk;
++}
 +
 +static const std::array<u8, 0x10000 / 4>& r3_same_skip_table()
 +{
@@ -8568,7 +8617,7 @@ index 107f5b2..3c5062d 100644
  	namespace FIFO
  	{
  		FIFO_control::FIFO_control(::rsx::thread* pctrl)
-@@ -27,6 +137,19 @@ namespace rsx
+@@ -27,6 +173,19 @@ namespace rsx
  			m_thread = pctrl;
  			m_ctrl = pctrl->ctrl;
  			m_iotable = &pctrl->iomap_table;
@@ -8588,7 +8637,7 @@ index 107f5b2..3c5062d 100644
  		}
  
  		u32 FIFO_control::translate_address(u32 address) const
-@@ -34,17 +157,130 @@ namespace rsx
+@@ -34,17 +193,130 @@ namespace rsx
  			return m_iotable->get_addr(address);
  		}
  
@@ -8722,7 +8771,7 @@ index 107f5b2..3c5062d 100644
  		}
  
  		void FIFO_control::restore_state(u32 cmd, u32 count, u32 position)
-@@ -61,6 +297,10 @@ namespace rsx
+@@ -61,6 +333,10 @@ namespace rsx
  		void FIFO_control::set_channel(RsxDmaControl* ctrl)
  		{
  			invalidate_cache();
@@ -8733,7 +8782,7 @@ index 107f5b2..3c5062d 100644
  
  			m_ctrl = ctrl;
  			m_memwatch_addr = 0;
-@@ -105,6 +345,28 @@ namespace rsx
+@@ -105,6 +381,28 @@ namespace rsx
  			}
  		}
  
@@ -8762,7 +8811,7 @@ index 107f5b2..3c5062d 100644
  		std::pair<bool, u32> FIFO_control::fetch_u32(u32 addr)
  		{
  			if (addr - m_cache_addr >= m_cache_size)
-@@ -113,9 +375,89 @@ namespace rsx
+@@ -113,9 +411,89 @@ namespace rsx
  
  				if (put == addr)
  				{
@@ -8852,7 +8901,7 @@ index 107f5b2..3c5062d 100644
  				m_cache_addr = addr & -128;
  
  				const u32 addr1 = m_iotable->get_addr(m_cache_addr);
-@@ -134,6 +476,7 @@ namespace rsx
+@@ -134,6 +512,7 @@ namespace rsx
  					 	// No GET update here
  					 	m_cache_addr = addr;
  					 	m_cache_size = 4;
@@ -8860,7 +8909,7 @@ index 107f5b2..3c5062d 100644
  					 	return {true, cmd};
  					 }
  				}
-@@ -168,9 +511,21 @@ namespace rsx
+@@ -168,9 +547,21 @@ namespace rsx
  
  				u64 start_time = 0;
  				u32 bytes_read = 0;
@@ -8883,7 +8932,7 @@ index 107f5b2..3c5062d 100644
  
  				// Find the next set bit after every iteration
  				for (int i = 0;; i = (std::countr_zero<u32>(std::rotl<u8>(to_fetch, 0 - i - 1)) + i + 1) % 8)
-@@ -216,6 +571,7 @@ namespace rsx
+@@ -216,6 +607,7 @@ namespace rsx
  								{
  									// Cache trimmed due to FIFO control command
  									m_cache_size = std::max<u32>(fifo_code_path, addr + 4) - m_cache_addr;
@@ -8891,7 +8940,7 @@ index 107f5b2..3c5062d 100644
  									break;
  								}
  							}
-@@ -252,10 +608,12 @@ namespace rsx
+@@ -252,10 +644,12 @@ namespace rsx
  						}
  
  						m_thread->cpu_wait({});
@@ -8904,7 +8953,7 @@ index 107f5b2..3c5062d 100644
  					}
  					else
  					{
-@@ -268,6 +626,9 @@ namespace rsx
+@@ -268,6 +662,9 @@ namespace rsx
  					}
  				}
  
@@ -8914,7 +8963,7 @@ index 107f5b2..3c5062d 100644
  				// Update FIFO GET
  				sync_get();
  				atomic_fence_seq_cst();
-@@ -278,23 +639,166 @@ namespace rsx
+@@ -278,23 +675,166 @@ namespace rsx
  			return {true, ret};
  		}
  
@@ -9081,7 +9130,7 @@ index 107f5b2..3c5062d 100644
  			m_remaining_commands = 0;
  		}
  
-@@ -355,7 +859,7 @@ namespace rsx
+@@ -355,7 +895,7 @@ namespace rsx
  
  				if (g_cfg.core.rsx_fifo_accuracy) [[ unlikely ]]
  				{
@@ -9090,7 +9139,7 @@ index 107f5b2..3c5062d 100644
  
  					if (!ok)
  					{
-@@ -391,6 +895,16 @@ namespace rsx
+@@ -391,6 +931,16 @@ namespace rsx
  				return true;
  			}
  
@@ -9107,11 +9156,55 @@ index 107f5b2..3c5062d 100644
  			m_fifo_pos += 4;
  			return false;
  		}
-@@ -416,10 +930,13 @@ namespace rsx
+@@ -416,10 +966,57 @@ namespace rsx
  		void FIFO_control::abort()
  		{
  			m_remaining_commands = 0;
 +			m_aborted = true; // R2PORT
++		}
++
++		const unsigned char* FIFO_control::direct_peek(u32& cmd, u32& count) const
++		{
++			// read() starts the same way: no batch in flight, no memwatch spin, header fetched from the cache
++			if (m_remaining_commands || m_memwatch_addr || !g_cfg.core.rsx_fifo_accuracy || !g_fifo_inline)
++			{
++				return nullptr;
++			}
++
++			const u64 end = u64{m_cache_addr} + m_cache_size;
++			if (m_fifo_pos < m_cache_addr || u64{m_fifo_pos} + 4 > end)
++			{
++				return nullptr;
++			}
++
++			const auto* p = reinterpret_cast<const unsigned char*>(+m_cache[0]) + (m_fifo_pos - m_cache_addr);
++			cmd = port_fifo_direct::be32(p);
++			count = (cmd >> 18) & 0x7ff;
++
++			// NOP, flow control and malformed headers, and packets running past the cache: normal path
++			if ((cmd & RSX_METHOD_NON_METHOD_CMD_MASK) || !count || u64{m_fifo_pos} + 4 + u64{count} * 4 > end)
++			{
++				return nullptr;
++			}
++
++			return p;
++		}
++
++		void FIFO_control::direct_commit(u32 cmd, u32 count)
++		{
++			m_aborted = false;
++			m_cmd = cmd;
++			m_next_cmd_entry = m_fifo_pos + count * 4 + 4;
++
++			if (count > 1)
++			{
++				// read() set these up and each read_unsafe() stepped the register once per extra argument
++				m_command_inc = ((cmd & RSX_METHOD_NON_INCREMENT_CMD_MASK) == RSX_METHOD_NON_INCREMENT_CMD) ? 0 : 4;
++				m_command_reg = (cmd & 0xfffc) + m_command_inc * (count - 1);
++			}
++
++			m_remaining_commands = 0;
++			m_fifo_pos += count * 4 + 4; // the last read_unsafe() steps onto the next header
  		}
  
  		void FIFO_control::read(register_pair& data)
@@ -9121,7 +9214,7 @@ index 107f5b2..3c5062d 100644
  			if (m_remaining_commands)
  			{
  				// Previous block aborted to wait for PUT pointer
-@@ -474,7 +991,7 @@ namespace rsx
+@@ -474,7 +1071,7 @@ namespace rsx
  			}
  			else
  			{
@@ -9130,7 +9223,7 @@ index 107f5b2..3c5062d 100644
  				{
  					m_cmd = arg;
  				}
-@@ -529,7 +1046,7 @@ namespace rsx
+@@ -529,7 +1126,7 @@ namespace rsx
  			{
  				m_fifo_pos += 4;
  
@@ -9139,7 +9232,7 @@ index 107f5b2..3c5062d 100644
  
  				if (!ok)
  				{
-@@ -588,8 +1105,62 @@ namespace rsx
+@@ -588,8 +1185,62 @@ namespace rsx
  			}
  		}
  
@@ -9202,7 +9295,7 @@ index 107f5b2..3c5062d 100644
  			if (!enabled)
  			{
  				if (fifo_hint == optimization_hint::application_not_compatible)
-@@ -598,7 +1169,7 @@ namespace rsx
+@@ -598,7 +1249,7 @@ namespace rsx
  					return;
  				}
  
@@ -9211,7 +9304,7 @@ index 107f5b2..3c5062d 100644
  				{
  					// Low draw call pressure
  					fifo_hint = optimization_hint::load_low;
-@@ -615,7 +1186,7 @@ namespace rsx
+@@ -615,7 +1266,7 @@ namespace rsx
  			if (enabled)
  			{
  				// Currently activated. Check if there is any benefit
@@ -9220,7 +9313,7 @@ index 107f5b2..3c5062d 100644
  				{
  					// Not worth it, disable
  					enabled = false;
-@@ -623,7 +1194,7 @@ namespace rsx
+@@ -623,7 +1274,7 @@ namespace rsx
  				}
  
  				u32 real_total = total_draw_count + num_collapsed;
@@ -9229,7 +9322,7 @@ index 107f5b2..3c5062d 100644
  				{
  					// Low total number of draws submitted, no need to keep trying for now
  					enabled = false;
-@@ -635,7 +1206,7 @@ namespace rsx
+@@ -635,7 +1286,7 @@ namespace rsx
  			else
  			{
  				// Not enabled, check if we should try enabling
@@ -9238,16 +9331,112 @@ index 107f5b2..3c5062d 100644
  				if (fifo_hint != load_unoptimizable)
  				{
  					// If its set to unoptimizable, we already tried and it did not work
-@@ -736,6 +1307,8 @@ namespace rsx
+@@ -736,6 +1387,104 @@ namespace rsx
  
  	void thread::run_FIFO()
  	{
 +		const auto& r3_same_skip = r3_same_skip_table(); // RSX_METHOD_SAME_SKIP
++		// RSX_FIFO_CHAIN: the rsx::thread loop would only call run_FIFO again (FIFO state checked by the caller)
++		const auto r3_loop_idle = [this]()
++		{
++			return !state && !external_interrupt_lock && !sync_point_request && (m_cycles_counter & 63) != 0 && !eng_interrupt_mask;
++		};
 +	r3_chain: // RSX_FIFO_CHAIN
++		if (s_r3_fifo_direct) [[unlikely]]
++		{
++			if (s_r3_direct_chk.armed) [[unlikely]]
++			{
++				s_r3_direct_chk.armed = false; // the normal path did not finish that packet (never expected)
++				s_r3_direct_chk.lost++;
++			}
++
++			u32 dcmd = 0, dcount = 0;
++			const unsigned char* p = nullptr;
++			if (performance_counters.state == FIFO::state::running &&
++				(s_r2_hooks_fast && ((static_cast<u32>(g_r2_drawlog_open) | static_cast<u32>(capture_current_frame) | static_cast<u32>(m_flattener.is_enabled()) |
++				static_cast<u32>(r2prof::enabled) | static_cast<u32>(g_rsx_featcov_active)) == 0)) &&
++				(p = fifo_ctrl->direct_peek(dcmd, dcount)) != nullptr)
++			{
++				auto& rs = *m_ctx->register_state;
++				const auto has_handler = [](u32 reg) { return methods[reg] != nullptr; };
++				const auto same_skip = [&r3_same_skip](u32 reg) { return s_r3_same_skip && r3_same_skip[reg] != 0; };
++
++				if (port_fifo_direct::eligible(dcmd, dcount, p + 4, rs.registers, has_handler, same_skip))
++				{
++					auto& chk = s_r3_direct_chk;
++					if (s_r3_fifo_direct_check) [[unlikely]]
++					{
++						chk.pre.clear();
++						for (u32 i = 0; i < dcount; i++)
++						{
++							const u32 reg = port_fifo_direct::reg_at(dcmd, i);
++							chk.pre.emplace_back(reg, rs.registers[reg]);
++						}
++						chk.latch0 = rs.latch;
++						chk.pending0 = m_ctx->draw_state.pending;
++						chk.graphics0 = m_ctx->graphics_state;
++						chk.fifo0 = fifo_ctrl->direct_save();
++						chk.methods0 = g_r2_fifo_methods;
++					}
++
++					g_r2_fifo_methods += port_fifo_direct::apply(dcmd, dcount, p + 4, rs.registers, rs.latch, has_handler, [this](u32 reg, bool no_handler)
++					{
++						m_ctx->draw_state.pending |= draw_state_signals[reg];
++						if (no_handler) m_ctx->graphics_state |= state_signals[reg];
++					});
++					fifo_ctrl->direct_commit(dcmd, dcount);
++					if ((++s_r3_direct_chk.packets & 65535) == 0 && port_diag()) // PORT_DIAG=1: 5 s [fifo-direct] line
++					{
++						static u64 s_last_us = 0, s_last_p = 0, s_last_n = 0;
++						if (const u64 now = get_system_time(); now - s_last_us >= 5'000'000)
++						{
++							if (s_last_us)
++								std::fprintf(stderr, "[fifo-direct] RSX_FIFO_DIRECT=1: %.0f packets/s written directly, %.0f NOPs/s chained\n",
++									(s_r3_direct_chk.packets - s_last_p) * 1e6 / (now - s_last_us), (s_r3_direct_chk.nops - s_last_n) * 1e6 / (now - s_last_us));
++							s_last_us = now;
++							s_last_p = s_r3_direct_chk.packets;
++							s_last_n = s_r3_direct_chk.nops;
++						}
++					}
++
++					if (!s_r3_fifo_direct_check) [[likely]]
++					{
++						fifo_ctrl->sync_get();
++
++						if (s_r3_fifo_chain && r3_loop_idle())
++						{
++							m_cycles_counter++;
++							if (r2prof::enabled) [[unlikely]] r2prof::addx_st(r2prof::fifo_packets);
++							goto r3_chain;
++						}
++
++						return;
++					}
++
++					// RSX_FIFO_DIRECT_CHECK: keep the direct result, undo it, run the packet the normal way, compare below
++					chk.post.clear();
++					for (const auto& [reg, old] : chk.pre) chk.post.emplace_back(reg, rs.registers[reg]);
++					chk.latch1 = rs.latch;
++					chk.pending1 = m_ctx->draw_state.pending;
++					chk.graphics1 = m_ctx->graphics_state;
++					chk.fifo1 = fifo_ctrl->direct_save();
++					chk.methods1 = g_r2_fifo_methods;
++					chk.cmd = dcmd;
++					for (auto it = chk.pre.rbegin(); it != chk.pre.rend(); ++it) rs.registers[it->first] = it->second;
++					rs.latch = chk.latch0;
++					m_ctx->draw_state.pending = chk.pending0;
++					m_ctx->graphics_state = chk.graphics0;
++					fifo_ctrl->direct_load(chk.fifo0);
++					g_r2_fifo_methods = chk.methods0;
++					chk.armed = true;
++				}
++			}
++		}
++
  		FIFO::register_pair command;
  		fifo_ctrl->read(command);
  		const auto cmd = command.reg;
-@@ -749,7 +1322,27 @@ namespace rsx
+@@ -749,10 +1498,40 @@ namespace rsx
  			{
  				if (performance_counters.state == FIFO::state::running)
  				{
@@ -9276,7 +9465,20 @@ index 107f5b2..3c5062d 100644
  					performance_counters.state = FIFO::state::nop;
  				}
  
-@@ -760,11 +1353,24 @@ namespace rsx
++				// RSX_FIFO_DIRECT: the rsx::thread loop step after a NOP (no work pending: tick + call run_FIFO again)
++				if (s_r3_fifo_direct && s_r3_fifo_chain && performance_counters.state == FIFO::state::nop && r3_loop_idle())
++				{
++					m_cycles_counter++;
++					port_rcpu_tick();
++					s_r3_direct_chk.nops++;
++					if (r2prof::enabled) [[unlikely]] r2prof::addx_st(r2prof::fifo_packets);
++					goto r3_chain;
++				}
++
+ 				return;
+ 			}
+ 			case FIFO::FIFO_EMPTY:
+@@ -760,11 +1539,24 @@ namespace rsx
  				if (performance_counters.state == FIFO::state::running)
  				{
  					performance_counters.FIFO_idle_timestamp = get_system_time();
@@ -9302,7 +9504,7 @@ index 107f5b2..3c5062d 100644
  				}
  
  				return;
-@@ -777,7 +1383,85 @@ namespace rsx
+@@ -777,7 +1569,85 @@ namespace rsx
  			case FIFO::FIFO_ERROR:
  			{
  				rsx_log.error("FIFO error: possible desync event (last cmd = 0x%x)", get_fifo_cmd());
@@ -9389,7 +9591,7 @@ index 107f5b2..3c5062d 100644
  				return;
  			}
  			}
-@@ -797,12 +1481,20 @@ namespace rsx
+@@ -797,12 +1667,20 @@ namespace rsx
  						performance_counters.FIFO_idle_timestamp = get_system_time();
  						sync_point_request.release(true);
  					}
@@ -9410,7 +9612,7 @@ index 107f5b2..3c5062d 100644
  				}
  
  				//rsx_log.warning("rsx jump(0x%x) #addr=0x%x, cmd=0x%x, get=0x%x, put=0x%x", offs, m_ioAddress + get, cmd, get, put);
-@@ -820,6 +1512,8 @@ namespace rsx
+@@ -820,6 +1698,8 @@ namespace rsx
  				}
  
  				const u32 offs = cmd & RSX_METHOD_CALL_OFFSET_MASK;
@@ -9419,7 +9621,7 @@ index 107f5b2..3c5062d 100644
  				fifo_ret_addr = fifo_ctrl->get_pos() + 4;
  				fifo_ctrl->set_get(offs);
  				last_known_code_start = offs;
-@@ -834,6 +1528,8 @@ namespace rsx
+@@ -834,6 +1714,8 @@ namespace rsx
  					return;
  				}
  
@@ -9428,7 +9630,7 @@ index 107f5b2..3c5062d 100644
  				// Optimize returning to another CALL
  				if ((ctrl->put & ~3) != fifo_ret_addr)
  				{
-@@ -875,122 +1571,183 @@ namespace rsx
+@@ -875,122 +1757,183 @@ namespace rsx
  			}
  
  			// Update performance counters with time spent in idle mode
@@ -9463,10 +9665,7 @@ index 107f5b2..3c5062d 100644
 -
 -				if (!(reg == NV406E_SET_REFERENCE || reg == NV406E_SEMAPHORE_RELEASE || reg == NV406E_SEMAPHORE_ACQUIRE))
 +				if (r2prof::census_on) [[unlikely]]
- 				{
--					// todo: handle nv406e methods better?, do we care about call/jumps?
--					rsx::frame_capture_data::replay_command replay_cmd;
--					replay_cmd.rsx_command = std::make_pair((reg << 2) | (1u << 18), value);
++				{
 +					if (g_r2_drawlog_open) r2prof::census_inc(r2prof::census.hook_drawlog);
 +					if (capture_current_frame) r2prof::census_inc(r2prof::census.hook_capture);
 +					if (m_flattener.is_enabled()) r2prof::census_inc(r2prof::census.hook_flat);
@@ -9474,7 +9673,10 @@ index 107f5b2..3c5062d 100644
 +				}
 +				if (g_r2_drawlog_open) [[unlikely]] r2_drawlog_method(command.reg, command.value);
 +				if (capture_current_frame) [[unlikely]]
-+				{
+ 				{
+-					// todo: handle nv406e methods better?, do we care about call/jumps?
+-					rsx::frame_capture_data::replay_command replay_cmd;
+-					replay_cmd.rsx_command = std::make_pair((reg << 2) | (1u << 18), value);
 +					const u32 reg = (command.reg & 0xfffc) >> 2;
 +					const u32 value = command.value;
  
@@ -9571,10 +9773,10 @@ index 107f5b2..3c5062d 100644
 -			if (m_flattener.is_enabled()) [[unlikely]]
 -			{
 -				switch(m_flattener.test(command))
--				{
--				case FIFO::NOTHING:
 +				if (m_flattener.is_enabled()) [[unlikely]]
  				{
+-				case FIFO::NOTHING:
+-				{
 -					break;
 -				}
 -				case FIFO::EMIT_END:
@@ -9691,14 +9893,48 @@ index 107f5b2..3c5062d 100644
  
  				if (state & cpu_flag::again)
  				{
-@@ -1007,5 +1764,14 @@ namespace rsx
+@@ -1007,5 +1950,48 @@ namespace rsx
  		while (fifo_ctrl->read_unsafe(command));
  
  		fifo_ctrl->sync_get();
 +
++		if (s_r3_direct_chk.armed) [[unlikely]]
++		{
++			// RSX_FIFO_DIRECT_CHECK: the normal path just ran the packet the direct path wrote (and undid) above
++			auto& chk = s_r3_direct_chk;
++			chk.armed = false;
++			chk.checked++;
++			const auto& rs = *m_ctx->register_state;
++			std::string diff;
++			for (const auto& [reg, val] : chk.post)
++			{
++				if (rs.registers[reg] != val) fmt::append(diff, " reg 0x%x: direct 0x%x normal 0x%x;", reg << 2, val, rs.registers[reg]);
++			}
++			if (rs.latch != chk.latch1) fmt::append(diff, " latch 0x%x/0x%x;", chk.latch1, rs.latch);
++			if (m_ctx->draw_state.pending.load() != chk.pending1.load()) fmt::append(diff, " draw pending 0x%x/0x%x;", u64(chk.pending1.load()), u64(m_ctx->draw_state.pending.load()));
++			if (m_ctx->graphics_state.load() != chk.graphics1.load()) fmt::append(diff, " graphics 0x%x/0x%x;", u64(chk.graphics1.load()), u64(m_ctx->graphics_state.load()));
++			if (g_r2_fifo_methods != chk.methods1) fmt::append(diff, " methods %u/%u;", chk.methods1, g_r2_fifo_methods);
++			if (const auto f = fifo_ctrl->direct_save(); !(f == chk.fifo1))
++			{
++				fmt::append(diff, " puller pos 0x%x/0x%x reg 0x%x/0x%x inc %u/%u left %u/%u cmd 0x%x/0x%x next 0x%x/0x%x abort %d/%d;",
++					chk.fifo1.pos, f.pos, chk.fifo1.reg, f.reg, chk.fifo1.inc, f.inc, chk.fifo1.remaining, f.remaining,
++					chk.fifo1.cmd, f.cmd, chk.fifo1.next, f.next, int{chk.fifo1.aborted}, int{f.aborted});
++			}
++			if (!diff.empty() && ++chk.bad <= 32)
++			{
++				std::fprintf(stderr, "[fifo-direct] CHECK MISMATCH #%llu packet 0x%08x (direct/normal):%s\n", static_cast<unsigned long long>(chk.bad), chk.cmd, diff.c_str());
++				rsx_log.error("[fifo-direct] CHECK MISMATCH packet 0x%08x (direct/normal):%s", chk.cmd, diff);
++			}
++			if (chk.checked == 1000 || chk.checked % 1000000 == 0)
++			{
++				std::fprintf(stderr, "[fifo-direct] RSX_FIFO_DIRECT_CHECK: %llu packets compared, %llu mismatches, %llu not finished; %llu NOPs chained\n",
++					static_cast<unsigned long long>(chk.checked), static_cast<unsigned long long>(chk.bad), static_cast<unsigned long long>(chk.lost),
++					static_cast<unsigned long long>(chk.nops));
++			}
++		}
++
 +		// RSX_FIFO_CHAIN: exactly what the rsx::thread loop would do next when none of its checks has work (see top)
-+		if (s_r3_fifo_chain && !state && !external_interrupt_lock && !sync_point_request &&
-+			performance_counters.state == FIFO::state::running && (m_cycles_counter & 63) != 0 && !eng_interrupt_mask)
++		if (s_r3_fifo_chain && r3_loop_idle() && performance_counters.state == FIFO::state::running)
 +		{
 +			m_cycles_counter++;
 +			if (r2prof::enabled) [[unlikely]] r2prof::addx_st(r2prof::fifo_packets);
@@ -9707,7 +9943,7 @@ index 107f5b2..3c5062d 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/RSXFIFO.h b/rpcs3/Emu/RSX/RSXFIFO.h
-index d0611bc..cb85c1f 100644
+index d0611bc..39cecd9 100644
 --- a/rpcs3/Emu/RSX/RSXFIFO.h
 +++ b/rpcs3/Emu/RSX/RSXFIFO.h
 @@ -1,5 +1,7 @@
@@ -9777,6 +10013,32 @@ index d0611bc..cb85c1f 100644
  			std::span<const u32> get_current_arg_ptr(u32 length_in_words) const;
  			u32 get_remaining_args_count() const { return m_remaining_commands; }
  			void restore_state(u32 cmd, u32 count, u32 position);
+@@ -196,6 +225,25 @@ namespace rsx
+ 			void read(register_pair& data);
+ 			inline bool read_unsafe(register_pair& data);
+ 			bool skip_methods(u32 count);
++
++			// R3PORT RSX_FIFO_DIRECT (port_fifo_direct.h): the method packet at the FIFO position when its header and all
++			// arguments are in the atomic fetch cache (big-endian words, header first; nullptr otherwise)
++			const unsigned char* direct_peek(u32& cmd, u32& count) const;
++			// FIFO state exactly as read() + read_unsafe() leave it after running all methods of that packet
++			void direct_commit(u32 cmd, u32 count);
++			// RSX_FIFO_DIRECT_CHECK: the puller state the packet changes, saved / restored / compared
++			struct direct_state
++			{
++				u32 pos, reg, inc, remaining, cmd, next;
++				bool aborted;
++				bool operator==(const direct_state&) const = default;
++			};
++			direct_state direct_save() const { return {m_fifo_pos, m_command_reg, m_command_inc, m_remaining_commands, m_cmd, m_next_cmd_entry, m_aborted}; }
++			void direct_load(const direct_state& s)
++			{
++				m_fifo_pos = s.pos; m_command_reg = s.reg; m_command_inc = s.inc; m_remaining_commands = s.remaining;
++				m_cmd = s.cmd; m_next_cmd_entry = s.next; m_aborted = s.aborted;
++			}
+ 		};
+ 	}
+ }
 diff --git a/rpcs3/Emu/RSX/RSXOffload.cpp b/rpcs3/Emu/RSX/RSXOffload.cpp
 index 493fc8c..9cc6c8c 100644
 --- a/rpcs3/Emu/RSX/RSXOffload.cpp
@@ -10223,7 +10485,7 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..c0101e3 100644
+index a572df4..153b22d 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
 @@ -1,6 +1,10 @@
@@ -10237,17 +10499,18 @@ index a572df4..c0101e3 100644
  #include "Capture/rsx_capture.h"
  #include "Common/surface_store.h"
  #include "Core/RSXReservationLock.hpp"
-@@ -12,6 +16,9 @@
+@@ -12,6 +16,10 @@
  #include "NV47/HW/context_accessors.define.h"
  #include "Program/GLSLCommon.h"
  #include "rsx_methods.h"
 +#include "port_prof.h" // R2PORT
++#include "port_guest_kick.h" // PORT RSX_LABEL_KICK
 +#include "../../../../../include/ps3emu/port_hitch.h" // R3PORT: PORT_RSX_CPU_PROF
 +#include "../../../../../../project/port_native_summary.h" // R2PORT: RSX_ZCULL_IDLE_FLUSH switch rules
  
  #include "gcm_printing.h"
  #include "RSXDisAsm.h"
-@@ -46,9 +53,15 @@ atomic_t<bool> g_user_asked_for_frame_capture = false;
+@@ -46,9 +54,15 @@ atomic_t<bool> g_user_asked_for_frame_capture = false;
  atomic_t<bool> g_disable_frame_limit = false;
  rsx::frame_trace_data frame_debug;
  rsx::frame_capture_data frame_capture;
@@ -10263,7 +10526,7 @@ index a572df4..c0101e3 100644
  
  namespace rsx
  {
-@@ -579,7 +592,8 @@ namespace rsx
+@@ -579,7 +593,8 @@ namespace rsx
  		// The ZCULL unit belongs to the thread. The renderer only provides the host queries.
  		zcull_ctrl = std::make_unique<reports::ZCULL_control>();
  
@@ -10273,7 +10536,7 @@ index a572df4..c0101e3 100644
  		{
  			m_overlay_manager = g_fxo->init<rsx::overlays::display_manager>(0);
  
-@@ -671,6 +685,8 @@ namespace rsx
+@@ -671,6 +686,8 @@ namespace rsx
  
  	void thread::clear_surface(u32 arg)
  	{
@@ -10282,7 +10545,7 @@ index a572df4..c0101e3 100644
  		m_ctx->core.clear(arg);
  	}
  
-@@ -719,7 +735,13 @@ namespace rsx
+@@ -719,7 +736,13 @@ namespace rsx
  		}
  		else
  		{
@@ -10296,7 +10559,7 @@ index a572df4..c0101e3 100644
  			std::this_thread::yield();
  		}
  	}
-@@ -731,6 +753,9 @@ namespace rsx
+@@ -731,6 +754,9 @@ namespace rsx
  
  	void thread::on_task()
  	{
@@ -10306,7 +10569,7 @@ index a572df4..c0101e3 100644
  		g_tls_log_prefix = []
  		{
  			const auto rsx = get_current_renderer();
-@@ -759,6 +784,7 @@ namespace rsx
+@@ -759,6 +785,7 @@ namespace rsx
  
  		is_initialized = true;
  		is_initialized.notify_all();
@@ -10314,7 +10577,7 @@ index a572df4..c0101e3 100644
  
  		zcull_ctrl->set_provider(m_renderer->occlusion_queries());
  
-@@ -857,7 +883,8 @@ namespace rsx
+@@ -857,7 +884,8 @@ namespace rsx
  		} join_vblank_obj{ m_display };
  
  		// Raise priority above other threads
@@ -10324,7 +10587,7 @@ index a572df4..c0101e3 100644
  
  		if (g_cfg.core.thread_scheduler != thread_scheduler_mode::os)
  		{
-@@ -893,12 +920,41 @@ namespace rsx
+@@ -893,12 +921,41 @@ namespace rsx
  			// Update sub-units every 64 cycles. The local handler is invoked for other functions externally on-demand anyway.
  			// This avoids expensive calls to check timestamps which involves reading some values from TLS storage on windows.
  			// If something is going on in the backend that requires an update, set the interrupt bit explicitly.
@@ -10369,7 +10632,7 @@ index a572df4..c0101e3 100644
  
  				// Give other contexts their turn
  				if (m_context_count > 1) [[unlikely]]
-@@ -907,15 +963,50 @@ namespace rsx
+@@ -907,15 +964,50 @@ namespace rsx
  				}
  
  				// Update other sub-units
@@ -10421,7 +10684,7 @@ index a572df4..c0101e3 100644
  			run_FIFO();
  		}
  	}
-@@ -929,6 +1020,7 @@ namespace rsx
+@@ -929,6 +1021,7 @@ namespace rsx
  
  		// Retire the queued reports, then stop calling into the renderer's host queries
  		zcull_ctrl->sync(this);
@@ -10429,7 +10692,7 @@ index a572df4..c0101e3 100644
  		zcull_ctrl->set_provider(nullptr);
  
  		// Deregister violation handler
-@@ -987,6 +1079,7 @@ namespace rsx
+@@ -987,6 +1080,7 @@ namespace rsx
  
  		// Queries still in flight complete as "always visible"
  		zcull_ctrl->set_provider(nullptr);
@@ -10437,7 +10700,7 @@ index a572df4..c0101e3 100644
  
  		// Pending evaluations use the old backend's queries and cannot be handed to the new one. They pass as well.
  		for_each_context([this](context* ctx)
-@@ -1141,7 +1234,7 @@ namespace rsx
+@@ -1141,7 +1235,7 @@ namespace rsx
  				fifo_ctrl->sync_get();
  			}
  
@@ -10446,7 +10709,7 @@ index a572df4..c0101e3 100644
  			{
  				performance_counters.idle_time += now - performance_counters.FIFO_idle_timestamp;
  			}
-@@ -1173,6 +1266,7 @@ namespace rsx
+@@ -1173,6 +1267,7 @@ namespace rsx
  		m_ctx = ctx;
  		load_fifo_channel(ctx->fifo);
  
@@ -10454,7 +10717,7 @@ index a572df4..c0101e3 100644
  		if (performance_counters.state != FIFO::state::running)
  		{
  			performance_counters.FIFO_idle_timestamp = now;
-@@ -1377,6 +1471,7 @@ namespace rsx
+@@ -1377,6 +1472,7 @@ namespace rsx
  
  	bool thread::invalidate_fragment_program(u32 dst_dma, u32 dst_offset, u32 size)
  	{
@@ -10462,7 +10725,7 @@ index a572df4..c0101e3 100644
  		return m_ctx->core.graph().invalidate_fragment_program(dst_dma, dst_offset, size);
  	}
  
-@@ -1557,6 +1652,7 @@ namespace rsx
+@@ -1557,6 +1653,7 @@ namespace rsx
  			}
  		}
  
@@ -10470,7 +10733,7 @@ index a572df4..c0101e3 100644
  		rsx::reservation_lock<true> lock(sink, 16);
  		vm::_ptr<atomic_t<CellGcmReportData>>(sink)->store({timestamp(), value, 0});
  	}
-@@ -1621,6 +1717,8 @@ namespace rsx
+@@ -1621,6 +1718,8 @@ namespace rsx
  			zcull_ctrl->sync(this);
  		}
  
@@ -10479,7 +10742,7 @@ index a572df4..c0101e3 100644
  		// Fragment constants may have been updated
  		m_ctx->graphics_state |= rsx::pipeline_state::fragment_constants_dirty;
  
-@@ -1638,6 +1736,209 @@ namespace rsx
+@@ -1638,6 +1737,211 @@ namespace rsx
  		m_renderer->on_sync_hint(hint, payload);
  	}
  
@@ -10561,6 +10824,7 @@ index a572df4..c0101e3 100644
 +			{
 +				vm::write<atomic_t<RsxSemaphore>>(l.address, l.data);
 +				spu_coh_notify_range(l.address, 4); // R3PORT PORT_NOTIFY_ALL_WRITES
++				port_guest_kick(l.address); // PORT RSX_LABEL_KICK
 +			}
 +
 +			m_r2_deferred_labels.clear();
@@ -10579,6 +10843,7 @@ index a572df4..c0101e3 100644
 +			const auto& l = m_r2_deferred_labels.front();
 +			vm::write<atomic_t<RsxSemaphore>>(l.address, l.data);
 +			spu_coh_notify_range(l.address, 4); // R3PORT PORT_NOTIFY_ALL_WRITES
++			port_guest_kick(l.address); // PORT RSX_LABEL_KICK
 +			m_r2_deferred_labels.pop_front();
 +			r2prof::addx(r2prof::zc_released);
 +		}
@@ -10689,7 +10954,7 @@ index a572df4..c0101e3 100644
  	bool thread::is_fifo_idle(const context* ctx) const
  	{
  		const auto channel = ctx->fifo.ctrl;
-@@ -1761,8 +2062,42 @@ namespace rsx
+@@ -1761,8 +2065,42 @@ namespace rsx
  
  		if (kill_itself)
  		{
@@ -10734,7 +10999,7 @@ index a572df4..c0101e3 100644
  		}
  
  		// Error. Should reset the queue
-@@ -1770,6 +2105,7 @@ namespace rsx
+@@ -1770,6 +2108,7 @@ namespace rsx
  		fifo_ret_addr = saved_fifo_ret;
  		std::this_thread::sleep_for(2ms);
  		fifo_ctrl->abort();
@@ -10742,7 +11007,7 @@ index a572df4..c0101e3 100644
  
  		if (std::exchange(m_ctx->in_begin_end, false) && !REGS(m_ctx)->current_draw_clause.empty())
  		{
-@@ -2095,7 +2431,7 @@ namespace rsx
+@@ -2095,7 +2434,7 @@ namespace rsx
  		switch (request_code)
  		{
  		case rsx::mm_backend_ctrl::cmd_mm_flush:
@@ -10751,7 +11016,7 @@ index a572df4..c0101e3 100644
  			break;
  		default:
  			if (!m_renderer->on_renderctl(request_code, args))
-@@ -2168,6 +2504,26 @@ namespace rsx
+@@ -2168,6 +2507,26 @@ namespace rsx
  
  	void thread::on_frame_end(context* ctx, u32 buffer, bool forced)
  	{
@@ -10778,7 +11043,7 @@ index a572df4..c0101e3 100644
  		bool pause_emulator = false;
  
  		// MM sync. This is a pre-emptive operation, so we can use a deferred request.
-@@ -2192,7 +2548,7 @@ namespace rsx
+@@ -2192,7 +2551,7 @@ namespace rsx
  			frame_capture.replay_commands.push_back(std::move(replay_cmd));
  			capture::capture_display_tile_state(this, frame_capture.replay_commands.back());
  		}
@@ -10787,7 +11052,7 @@ index a572df4..c0101e3 100644
  		{
  			capture_current_frame = false;
  
-@@ -2226,7 +2582,29 @@ namespace rsx
+@@ -2226,7 +2585,29 @@ namespace rsx
  			}
  		}
  
@@ -10818,7 +11083,7 @@ index a572df4..c0101e3 100644
  		{
  			// NOTE: This is a workaround for buggy games.
  			// Some applications leave the zpass/stats gathering active but don't use the information.
-@@ -2277,9 +2655,29 @@ namespace rsx
+@@ -2277,9 +2658,29 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  
@@ -10899,14 +11164,15 @@ index 7f134af..7462f45 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..12419ce 100644
+index 8f61814..d050810 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
-@@ -3,6 +3,30 @@
+@@ -3,6 +3,31 @@
  #include "Core/RSXReservationLock.hpp"
  #include "Host/MM.h"
  #include "RSXThread.h"
 +#include "port_prof.h" // R2PORT
++#include "port_guest_kick.h" // PORT RSX_LABEL_KICK
 +#include "../../../../../include/ps3emu/port_hitch.h" // R3PORT: PORT_RSX_CPU_PROF
 +#include <cstdio> // R3PORT: [zcull] flip keep log
 +#include "port_diag.h" // PORT: PORT_DIAG statistics lines
@@ -10933,7 +11199,7 @@ index 8f61814..12419ce 100644
  
  namespace rsx
  {
-@@ -86,6 +110,8 @@ namespace rsx
+@@ -86,6 +111,8 @@ namespace rsx
  				return;
  			}
  
@@ -10942,7 +11208,7 @@ index 8f61814..12419ce 100644
  			m_provider->get_occlusion_query_result(query);
  		}
  
-@@ -117,6 +143,7 @@ namespace rsx
+@@ -117,6 +144,7 @@ namespace rsx
  
  		void ZCULL_control::set_active(class ::rsx::thread* ptimer, bool state, bool flush_queue)
  		{
@@ -10950,7 +11216,7 @@ index 8f61814..12419ce 100644
  			if (state != host_queries_active)
  			{
  				host_queries_active = state;
-@@ -219,6 +246,7 @@ namespace rsx
+@@ -219,6 +247,7 @@ namespace rsx
  
  		void ZCULL_control::read_report(::rsx::thread* ptimer, vm::addr_t sink, u32 type)
  		{
@@ -10958,7 +11224,7 @@ index 8f61814..12419ce 100644
  			if (m_current_task && type == CELL_GCM_ZPASS_PIXEL_CNT)
  			{
  				m_current_task->owned = true;
-@@ -255,12 +283,15 @@ namespace rsx
+@@ -255,12 +284,15 @@ namespace rsx
  			auto forwarder = &m_pending_writes.back();
  			m_statistics_map[m_statistics_tag_id].flags |= 1;
  
@@ -10974,7 +11240,7 @@ index 8f61814..12419ce 100644
  					It->type = type;
  					It->sync_tag = rsx::get_shared_tag();
  
-@@ -282,8 +313,18 @@ namespace rsx
+@@ -282,8 +314,18 @@ namespace rsx
  
  			on_report_enqueued(sink);
  
@@ -10993,7 +11259,7 @@ index 8f61814..12419ce 100644
  			if (m_statistics_map[m_statistics_tag_id].result != 0)
  			{
  				// Flush guaranteed results; only one positive is needed
-@@ -304,12 +345,14 @@ namespace rsx
+@@ -304,12 +346,14 @@ namespace rsx
  					m_current_task->ctx_id = ptimer->get_context()->id();
  					m_current_task->data_type = 0;
  					m_current_task->num_draws = 0;
@@ -11008,7 +11274,7 @@ index 8f61814..12419ce 100644
  
  					// Flags determine what kind of payload is carried by queries in the 'report'
  					if (zpass_count_enabled) m_current_task->data_type |= CELL_GCM_ZPASS_PIXEL_CNT;
-@@ -344,8 +387,44 @@ namespace rsx
+@@ -344,8 +388,44 @@ namespace rsx
  			m_free_occlusion_pool.push(query);
  		}
  
@@ -11054,7 +11320,7 @@ index 8f61814..12419ce 100644
  			if (!(type & CELL_GCM_ZPASS_PIXEL_CNT))
  			{
  				// Other types do not generate queries at the moment
-@@ -353,7 +432,8 @@ namespace rsx
+@@ -353,7 +433,8 @@ namespace rsx
  			}
  
  			// Discard any running queries. The results will never be read anyway.
@@ -11064,7 +11330,7 @@ index 8f61814..12419ce 100644
  			{
  				discard_host_query(m_current_task);
  				free_query(m_current_task);
-@@ -407,10 +487,58 @@ namespace rsx
+@@ -407,10 +488,58 @@ namespace rsx
  			current_stats.result = 0;
  		}
  
@@ -11123,7 +11389,7 @@ index 8f61814..12419ce 100644
  				m_current_task->num_draws++;
  				m_current_task->sync_tag = m_timer++;
  			}
-@@ -427,6 +555,7 @@ namespace rsx
+@@ -427,6 +556,7 @@ namespace rsx
  
  			auto scale_result = [](u32 value)
  			{
@@ -11131,7 +11397,7 @@ index 8f61814..12419ce 100644
  				const auto scale = get_current_renderer()->resolution_scaling_config.scale_percent;
  				const auto result = (value * 10000ull) / (scale * scale);
  				return std::max(1u, static_cast<u32>(result));
-@@ -454,9 +583,21 @@ namespace rsx
+@@ -454,9 +584,22 @@ namespace rsx
  				break;
  			}
  
@@ -11139,6 +11405,7 @@ index 8f61814..12419ce 100644
  			rsx::reservation_lock<true> lock(sink, 16);
  			auto report = vm::get_super_ptr<atomic_t<CellGcmReportData>>(sink);
  			report->store({timestamp, value, 0});
++			port_guest_kick(sink); // PORT RSX_LABEL_KICK: report pollers
 +
 +			// PORT: RSX_OCC_SPEC_VISIBLE report fence (guest_wait_state::spec_sink)
 +			if (auto& gw = g_guest_wait; gw.spec_armed.load() > 0) [[unlikely]]
@@ -11153,7 +11420,7 @@ index 8f61814..12419ce 100644
  		}
  
  		void ZCULL_control::write(queued_report_write* writer, u64 timestamp, u32 value)
-@@ -466,11 +607,16 @@ namespace rsx
+@@ -466,11 +609,16 @@ namespace rsx
  
  			write(writer->sink, timestamp, writer->type, value);
  			on_report_completed(writer->sink);
@@ -11170,7 +11437,7 @@ index 8f61814..12419ce 100644
  		}
  
  		void ZCULL_control::retire(::rsx::thread* ptimer, queued_report_write* writer, u32 result)
-@@ -518,6 +664,7 @@ namespace rsx
+@@ -518,6 +666,7 @@ namespace rsx
  
  		void ZCULL_control::sync(::rsx::thread* ptimer)
  		{
@@ -11178,7 +11445,7 @@ index 8f61814..12419ce 100644
  			if (m_pending_writes.empty())
  			{
  				// Nothing to do
-@@ -530,6 +677,9 @@ namespace rsx
+@@ -530,6 +679,9 @@ namespace rsx
  				return;
  			}
  
@@ -11188,7 +11455,7 @@ index 8f61814..12419ce 100644
  			if (g_cfg.video.relaxed_zcull_sync)
  			{
  				update(ptimer, 0, true);
-@@ -572,8 +722,9 @@ namespace rsx
+@@ -572,8 +724,9 @@ namespace rsx
  
  					if (implemented && !have_result && query->num_draws)
  					{
@@ -11199,7 +11466,7 @@ index 8f61814..12419ce 100644
  					}
  					else
  					{
-@@ -591,23 +742,15 @@ namespace rsx
+@@ -591,23 +744,15 @@ namespace rsx
  			if (!has_unclaimed)
  			{
  				ensure(processed == m_pending_writes.size());
@@ -11226,7 +11493,7 @@ index 8f61814..12419ce 100644
  			}
  
  			// Delete all statistics caches but leave the current one
-@@ -626,10 +769,12 @@ namespace rsx
+@@ -626,10 +771,12 @@ namespace rsx
  
  			//Decrement jobs counter
  			ptimer->async_tasks_pending -= processed;
@@ -11239,7 +11506,7 @@ index 8f61814..12419ce 100644
  			if (m_pending_writes.empty())
  			{
  				return;
-@@ -716,8 +861,9 @@ namespace rsx
+@@ -716,8 +863,9 @@ namespace rsx
  					}
  					else if (force_read || check_host_query(query))
  					{
@@ -11250,7 +11517,7 @@ index 8f61814..12419ce 100644
  					}
  					else
  					{
-@@ -738,28 +884,212 @@ namespace rsx
+@@ -738,28 +886,212 @@ namespace rsx
  
  			if (processed)
  			{
@@ -11474,7 +11741,7 @@ index 8f61814..12419ce 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -858,6 +1188,15 @@ namespace rsx
+@@ -858,6 +1190,15 @@ namespace rsx
  			query_search_result result{};
  			u32 stat_id = umax;
  
@@ -57848,6 +58115,76 @@ index 0000000..78a6e54
 +	static const bool on = ps3_diag_enabled() != 0;
 +	return on;
 +}
+diff --git a/rpcs3/Emu/RSX/port_fifo_direct.h b/rpcs3/Emu/RSX/port_fifo_direct.h
+new file mode 100644
+index 0000000..3eef536
+--- /dev/null
++++ b/rpcs3/Emu/RSX/port_fifo_direct.h
+@@ -0,0 +1,64 @@
++#pragma once
++
++// RSX_FIFO_DIRECT (R3PORT, see RSXFIFO.cpp run_FIFO): a method packet whose methods are all state-only is written
++// straight from the fetch cache into the register file, with the same register / latch / dirty-flag results as the
++// per-method loop. "State-only" = no handler (the method only stores its register), or a RSX_METHOD_SAME_SKIP handler
++// rewriting the value the register already holds (that handler returns at once). Any other method sends the whole
++// packet down the normal path. No RPCS3 types here so tests\fifo_direct_test.cpp can check it against the loop.
++
++#include <cstdint>
++
++namespace port_fifo_direct
++{
++	inline std::uint32_t be32(const unsigned char* p)
++	{
++		return (std::uint32_t{p[0]} << 24) | (std::uint32_t{p[1]} << 16) | (std::uint32_t{p[2]} << 8) | std::uint32_t{p[3]};
++	}
++
++	// Method register index (in u32 units) of the i-th method of a packet with header cmd
++	inline std::uint32_t reg_at(std::uint32_t cmd, std::uint32_t i)
++	{
++		const std::uint32_t inc = (cmd & 0xe0030003u) == 0x40000000u ? 0u : 4u; // RSX_METHOD_NON_INCREMENT_CMD
++		return (((cmd & 0xfffcu) + inc * i) & 0xffffu) >> 2;
++	}
++
++	// args = the count big-endian argument words after the header. A handled method must rewrite its current value:
++	// with an incrementing packet every register is distinct; a non-incrementing packet repeats one register, and
++	// while every value equals the current one, none of them changes it.
++	template <class Regs, class HasHandler, class SameSkip>
++	inline bool eligible(std::uint32_t cmd, std::uint32_t count, const unsigned char* args, const Regs& regs,
++		const HasHandler& has_handler, const SameSkip& same_skip)
++	{
++		for (std::uint32_t i = 0; i < count; i++)
++		{
++			const std::uint32_t reg = reg_at(cmd, i);
++			if (has_handler(reg) && !(same_skip(reg) && regs[reg] == be32(args + i * 4)))
++			{
++				return false;
++			}
++		}
++
++		return true;
++	}
++
++	// The per-method loop body for an eligible packet: decode (latch = old value), draw-state signals on a change,
++	// state signals on a change of a register without handler. Returns the number of methods.
++	template <class Regs, class HasHandler, class OnChange>
++	inline std::uint32_t apply(std::uint32_t cmd, std::uint32_t count, const unsigned char* args, Regs& regs,
++		std::uint32_t& latch, const HasHandler& has_handler, const OnChange& on_change)
++	{
++		for (std::uint32_t i = 0; i < count; i++)
++		{
++			const std::uint32_t reg = reg_at(cmd, i);
++			const std::uint32_t value = be32(args + i * 4);
++			latch = regs[reg];
++			regs[reg] = value;
++			if (latch != value)
++			{
++				on_change(reg, !has_handler(reg));
++			}
++		}
++
++		return count;
++	}
++}
 diff --git a/rpcs3/Emu/RSX/port_fifo_return_capture.h b/rpcs3/Emu/RSX/port_fifo_return_capture.h
 new file mode 100644
 index 0000000..820718c
@@ -58041,6 +58378,51 @@ index 0000000..161770e
 +static inline uint32_t port_get_at_label(uint32_t published_get, uint32_t exec_pos)
 +{
 +	return exec_pos - published_get < 0x100000u ? exec_pos + 4u : 0u;
++}
+diff --git a/rpcs3/Emu/RSX/port_guest_kick.h b/rpcs3/Emu/RSX/port_guest_kick.h
+new file mode 100644
+index 0000000..d158eb8
+--- /dev/null
++++ b/rpcs3/Emu/RSX/port_guest_kick.h
+@@ -0,0 +1,39 @@
++#pragma once
++
++// PORT RSX_LABEL_KICK (R3_LABEL_KICK / R2_LABEL_KICK aliases; default off, 1 = on): wake the guest's poll loops when
++// rsx::thread writes something they poll. A PPU thread waiting for an RSX label, a ZCULL report, the REF register or
++// a flip polls with a short sys_timer_usleep; after PS3_USLEEP_PARK_AFTER_US (default 200 us) of polling one site it
++// parks on an event that ps3_guest_mem_notify sets (SPU stores already call it), with the guest's usleep as a
++// high-resolution timer fallback that in practice fires every ~0.5 ms. rsx::thread never called it, so a guest
++// waiting on the RSX woke only on that timer. Idea from the inFAMOUS 2 port's frame-clock kick wait (MIT).
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++
++extern "C" void ps3_guest_mem_notify(std::uint32_t ea); // ps3recomp runtime, sys_timer.c
++
++namespace rsx
++{
++	inline bool port_guest_kick_on()
++	{
++		static const bool on = []
++		{
++			const char* e = std::getenv("RSX_LABEL_KICK");
++			if (!(e && *e)) e = std::getenv("R3_LABEL_KICK");
++			if (!(e && *e)) e = std::getenv("R2_LABEL_KICK");
++			return e && *e && *e != '0';
++		}();
++		return on;
++	}
++
++	// Call after the store. The fence orders it before the waiter-flag loads in ps3_guest_mem_notify (a waiter that
++	// armed after reading the old value is then seen; one that misses the wake still has its timer).
++	inline void port_guest_kick(std::uint32_t ea)
++	{
++		if (port_guest_kick_on())
++		{
++			std::atomic_thread_fence(std::memory_order_seq_cst);
++			ps3_guest_mem_notify(ea);
++		}
++	}
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644

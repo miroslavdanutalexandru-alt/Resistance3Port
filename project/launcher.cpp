@@ -762,6 +762,20 @@ static void register_test_options()
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
                "RSX_PUSH_DELTA", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+    // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (RSX_FIFO_DIRECT)
+    add_option(SEC_PC, "t_fifodirect", "Direct renderer command path  (performance, test)",
+               "Most of the game's graphics command packets only store a setting. On: such a packet is written "
+               "straight into the renderer's state in one step, and filler (NOP) words no longer send the renderer "
+               "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
+               "the full command reader (old).",
+               "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+    // port_guest_kick.h: RSX label / report / REF / flip writes wake parked guest polls (RSX_LABEL_KICK)
+    add_option(SEC_PC, "t_labelkick", "Wake the game when the renderer signals  (performance, test)",
+               "The game often waits for the renderer to reach a marker by checking it in a loop, and after a "
+               "short while it sleeps between checks. On: the renderer wakes those waits as soon as it writes the "
+               "marker, so the game does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake "
+               "on their timer only (old).",
+               "RSX_LABEL_KICK", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
