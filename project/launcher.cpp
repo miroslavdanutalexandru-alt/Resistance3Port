@@ -986,6 +986,14 @@ static void register_test_options()
                "explosion in Haven). On: such a word only counts as a jump when it points near the commands the game "
                "is writing. Off: the old way.",
                "RSX_FIFO_RELINK_NEAR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXZCULL.cpp / VKShaderInterpreter.cpp / FragmentInterpreter.glsl (patch): RSX_ZCULL_20198 (RPCS3 PR #20198)
+    add_option(SEC_PC, "t_zcull20198", "Visibility check and shader interpreter fixes  (RPCS3 #20198)",
+               "Two fixes from RPCS3. Visibility checks: when the game reads a result that is still on its way, the "
+               "renderer's count of results it must wait for could drop below zero, and from then on it kept stopping "
+               "to wait for nothing (lower frame rate). Shader interpreter (only with Shader interpreter while "
+               "compiling): shaders with if/else blocks or loops took the wrong branch or ran the wrong number of "
+               "times until the real shader was ready. On: both fixed. Off: the old way.",
+               "RSX_ZCULL_20198", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
