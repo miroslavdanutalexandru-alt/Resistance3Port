@@ -668,8 +668,10 @@ static void gpu_clear(void)
 /* R3_DOF_GPU_KEEP (default 30, 0 = old behaviour): after the self-check passed, one unserved request (light
  * buffer briefly not the FP16 surface, e.g. right after a label-77 cap: 2026-12-05 14:49/14:53 runs, serial
  * 0xD52 vkformat 44) turned the GPU path off for the session and every later aim frame ran the 15-33 ms CPU
- * readback path. Now only that many unserved requests in a row turn it off (the RSX shows the previous
- * blurred image meanwhile, R3_DOF_GPU_STALE_MS); a served frame resets the count. After such a give-up the
+ * readback path. Now only that many unserved requests in a row turn it off, and only while the RSX showed the
+ * previous blurred image for each of them (VKR3DofGpu.cpp status 4; it stops reusing after R3_DOF_GPU_STALE_MS,
+ * on a texture size change and before the first served frame): the first frame that showed the raw light
+ * buffer turns it off at once, as before. A served frame resets the count. After such a give-up the
  * GPU path is tried again on the next level or 3600 frames later (at most 4 times). A failed self-check
  * (wrong image) still turns it off for the session. */
 extern int r3_level_gen(void);
@@ -739,7 +741,8 @@ int r3_dof_gpu_request(uint32_t* serial, uint32_t* geom, float* par, const uint8
     return ok;
 }
 
-/* status 1 served (a = RSX record ms), 2 check result (a = PSNR dB, b = % equal CoC bytes), < 0 not served */
+/* status 1 served (a = RSX record ms), 2 check result (a = PSNR dB, b = % equal CoC bytes), < 0 not served
+ * (this frame showed the raw light buffer), 4 not served but the previous blurred image was shown (a = reason) */
 void r3_dof_gpu_result(uint32_t serial, int status, double a, double b)
 {
     if (status == 1) {
@@ -747,14 +750,18 @@ void r3_dof_gpu_result(uint32_t serial, int status, double a, double b)
         InterlockedExchange(&s_gfail_run, 0);
         InterlockedIncrement(&s_gframes);
         InterlockedAdd64(&s_grec_us, (long long)(a * 1000.0));
-    } else if (status < 0) {
+    } else if (status < 0 || status == 4) {
         static const char* const k[] = { "?", "no light buffer surface", "surface format/pitch/samples", "geometry", "texture dimensions" };
-        if (gpu_tolerate(serial)) return;
+        const int r = status == 4 ? (int)a : -status;
+        /* R3_DOF_GPU_KEEP: only while the RSX covered the frame with a reused image (it stops after
+         * R3_DOF_GPU_STALE_MS, on a texture size change or before the first served frame) */
+        if (status == 4 && gpu_tolerate(serial)) return;
         char why[160];
-        if (s_gkeep)
-            snprintf(why, sizeof why, "the RSX could not serve %ld requests in a row (last serial 0x%X: %s)", s_gfail_run, serial, k[-status < 5 ? -status : 0]);
+        if (s_gkeep && s_gfail_run > 1)
+            snprintf(why, sizeof why, "the RSX could not serve %ld requests in a row (last serial 0x%X: %s%s)", s_gfail_run, serial, k[r > 0 && r < 5 ? r : 0],
+                     status < 0 ? ", no recent blurred image to reuse" : "");
         else
-            snprintf(why, sizeof why, "the RSX could not serve serial 0x%X (%s)", serial, k[-status < 5 ? -status : 0]);
+            snprintf(why, sizeof why, "the RSX could not serve serial 0x%X (%s)", serial, k[r > 0 && r < 5 ? r : 0]);
         InterlockedExchange(&s_goff_soft, 1);
         gpu_off(why);
     } else if (status == 2) {
@@ -795,7 +802,9 @@ static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_
     AcquireSRWLockExclusive(&s_gpulock);
     int off = 0, after = 0;
     if (s_gprev && s_gserved != s_gprev) {
-        if (s_gtrusted) { if (!gpu_tolerate(s_gprev)) off = after = 1; }
+        /* R3_DOF_GPU_KEEP: tolerated only if the RSX reported this serial as covered by a reused image (status 4);
+         * a request it never reported may have shown the raw light buffer */
+        if (s_gtrusted) { if (!(s_gkeep && s_gfailed == s_gprev && s_gfail_run < s_gkeep)) off = after = 1; }
         else {
             off = ++s_gmiss >= s_gpu_maxmiss;
             if (s_gcheck_serial == s_gprev) s_gcheck_serial = 0;   /* check request missed: the next frame checks */

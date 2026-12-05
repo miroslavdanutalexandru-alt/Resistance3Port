@@ -637,8 +637,9 @@ static void register_test_options()
                "4 times). Off: a give-up lasts until the game is restarted (old).",
                "R3_DOF_FAST_RECOVER", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_dofgpukeep", "Aim blur: GPU blur survives a bad frame",
-               "On: the GPU aim blur only turns off after 30 frames in a row it could not draw (it shows the "
-               "previous blurred frame meanwhile) and tries again on the next level. Off: one such frame turned it "
+               "On: a frame the GPU aim blur cannot draw shows the previous blurred frame (if one from the last "
+               "0.25 s exists, else it turns off as before); it turns off after 30 such frames in a row and tries "
+               "again on the next level. Off: one such frame turned it "
                "off for the session, and every later aim used the slow CPU blur (old).",
                "R3_DOF_GPU_KEEP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_dofps3gate", "Aim blur: wait for the GPU (game's blur)",
