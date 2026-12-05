@@ -954,6 +954,17 @@ static void register_test_options()
                "explosion in Haven). On: such a word only counts as a jump when it points near the commands the game "
                "is writing. Off: the old way.",
                "RSX_FIFO_RELINK_NEAR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Gfx.cpp r2gx_bind: shadow-map overlap guard for half-size effect and 4-sample targets too (shared with R2)
+    add_option(SEC_PC, "t_fxsmapall", "Effects over shadow-map memory fix",
+               "The game reuses the memory of its shadow maps for effect pictures. Only the quarter-size ones were kept "
+               "at normal size there; enlarged half-size effect and anti-aliased pictures could cover a shadow map and "
+               "show as black blocks (explosions, dark patches). On: those keep the normal size too. Off: the old way.",
+               "RSX_FX_SMAP_ALL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_a2csoft", "Grass squares fix  (soft see-through edges)",
+               "Ground grass and plant cards were drawn as solid squares with their background showing. On: their "
+               "see-through part uses a fine pattern that sticks to the surface (the upscaler smooths it), like the "
+               "PS3's anti-aliased cut-out, instead of a hard half-way cut. Off: the old hard cut.",
+               "RSX_AA_A2C_SOFT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",

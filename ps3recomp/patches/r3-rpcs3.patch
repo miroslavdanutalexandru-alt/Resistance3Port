@@ -19789,17 +19789,18 @@ index 3427f2c..43ae668 100644
  		void run_pool_cleanup();
 diff --git a/rpcs3/Emu/RSX/VK/VKR2A2C.h b/rpcs3/Emu/RSX/VK/VKR2A2C.h
 new file mode 100644
-index 0000000..dd8284d
+index 0000000..07d4be7
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2A2C.h
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,190 @@
 +#pragma once
 +// R2PORT: alpha-to-coverage under DLSS / FSR (RSX_AA_A2C=hashed, RSX_AA_A2C_MIPSCALE).
 +//
 +// The game's MSAA is forced off with the upscaler, so RPCS3 emulates A2C in the fragment shader (single sample):
 +//   noise  (upstream)  alpha > rand(gl_FragCoord)   screen-fixed noise, boils under jitter
-+//   stable (default)   alpha >= 0.5                 hard cutoff: no boiling, but aliased foliage/fence/hair edges
-+//   hashed (opt-in)    alpha >= hashed threshold    Wyman & McGuire 2017 "Hashed Alpha Testing" (isotropic form)
++//   stable             alpha >= 0.5                 hard cutoff: no boiling, but aliased foliage/fence/hair edges
++//   hashed (default)   alpha >= hashed threshold    Wyman & McGuire 2017 "Hashed Alpha Testing" (isotropic form);
++//                      default since RSX_AA_A2C_SOFT (=0: stable is the default again)
 +//
 +// Hashed: the threshold is a hash of the OBJECT-SPACE vertex position (vertex attribute 0, passed through varying
 +// location 18), quantised to cells about one render pixel wide (scale from the screen derivatives of that
@@ -19863,9 +19864,24 @@ index 0000000..dd8284d
 +
 +	// Read once. The vertex side writes the varying whenever hashed is selected; the fragment side reads it only
 +	// for A2C programs with the upscaler on (a superset, so the interface always matches).
++	// R3PORT: RSX_AA_A2C_SOFT (default 1; 0 = old). With RSX_AA_A2C unset, A2C programs use the hashed threshold
++	// instead of the hard 0.5 cut (plus its mip-scale boost): R3's ground-cover cards (G-buffer pre-pass, alpha =
++	// tex5.x * scale + bias) have a soft-alpha fill that the PS3's 2x MSAA coverage blends away, while alpha >= 0.5
++	// made whole cards opaque squares. An explicit RSX_AA_A2C=stable / noise still wins.
++	inline bool soft_env()
++	{
++		static const bool v = [] { const char* e = std::getenv("RSX_AA_A2C_SOFT"); return !(e && *e == '0'); }();
++		return v;
++	}
++
 +	inline bool hashed_env()
 +	{
-+		static const bool v = parse_mode(std::getenv("RSX_AA_A2C")) == a2c_mode::hashed;
++		static const bool v = []
++		{
++			const char* e = std::getenv("RSX_AA_A2C");
++			if (e && *e) return parse_mode(e) == a2c_mode::hashed;
++			return soft_env();
++		}();
 +		return v;
 +	}
 +
@@ -26241,10 +26257,10 @@ index 0000000..4df809b
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..16206c3
+index 0000000..394111b
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3110 @@
+@@ -0,0 +1,3131 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -27178,6 +27194,14 @@ index 0000000..16206c3
 +		*oldest = { lo, hi, frame };
 +	}
 +
++	// RSX_FX_SMAP_ALL (default 1, 0 = old): the shadow-map overlap guard also covers half-size effect targets (k 2, any
++	// RSX_FX_FULLRES) and 4-sample targets (RSX_AA_SAMPLE_RES), not only the quarter-size ones of RSX_FX_FULLRES=2
++	bool fx_smap_all_on()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_FX_SMAP_ALL"); return !e || !*e || std::atoi(e) != 0; }();
++		return on;
++	}
++
 +	bool smap_overlaps(u32 addr, u32 pitch, u32 w, u32 h, u32 frame)
 +	{
 +		const u32 lo = addr, hi = addr + std::max(pitch, w * 4u) * h;
@@ -27361,7 +27385,7 @@ index 0000000..16206c3
 +	st.cur_w = L.width;
 +	st.cur_h = L.height;
 +
-+	if (c.fx >= 2 && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
++	if ((c.fx >= 2 || (fx_smap_all_on() && (c.fx || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
 +		(L.depth_format == rsx::surface_depth_format2::z16_uint || L.depth_format == rsx::surface_depth_format2::z16_float) &&
 +		L.width && L.height && L.width <= 2048 && L.height <= 2048)
 +		smap_note(L.zeta_address, L.zeta_pitch, L.width, L.height, st.frame);
@@ -27414,6 +27438,19 @@ index 0000000..16206c3
 +	{
 +		k = 2;
 +		aa_full = true;
++		// the guest memory of a 4-sample target is its 2x2 sample grid: twice the rows
++		if (fx_smap_all_on() && fx_smap_skip_on() && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, 2 * L.height, st.frame))
++		{
++			static u32 logged_aa = 0;
++			if (logged_aa < 4)
++			{
++				logged_aa++;
++				gxlog("4-sample target %ux%u (color 0x%08x) shares memory with a shadow map: kept at %u%% (RSX_FX_SMAP_ALL=0: x2)",
++					L.width, L.height, L.color_addresses[0], st.saved.scale_percent);
++			}
++			k = 1;
++			aa_full = false;
++		}
 +	}
 +	else if (c.shadow > 1 && layout_depth_only(L) && L.zeta_address && L.width == L.height && L.width >= 256 && L.width <= 2048 &&
 +		(L.width & (L.width - 1)) == 0)
@@ -27446,7 +27483,7 @@ index 0000000..16206c3
 +			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) k = 2;
 +			else if (c.fx >= 2 && std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) k = 4;
 +		}
-+		if (k == 4 && fx_smap_skip_on() && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height, st.frame))
++		if ((k == 4 || (k == 2 && fx_smap_all_on())) && fx_smap_skip_on() && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height, st.frame))
 +		{
 +			static u32 logged_skip = 0;
 +			if (logged_skip < 4)
@@ -33398,10 +33435,10 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..2fa5c71
+index 0000000..b0ffb74
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12604 @@
+@@ -0,0 +1,12605 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -33424,6 +33461,7 @@ index 0000000..2fa5c71
 +#include "Emu/RSX/port_r2preload.h" // R2PORT: r2preload::driver_call (issue #10/#23)
 +#include "VKR2DeformLogic.h" // R2PORT: RSX_DLSS_OBJMV_DEFORM capture policy (unit-tested in project\tests\fg_logic_test.cpp)
 +#include "VKR2DlssQuality.h" // PORT_DLSS_BIAS_MASK / PORT_DLSS_RESET_* helpers (unit-tested in scratch\dlss_quality)
++#include "VKR2A2C.h" // R3PORT: RSX_AA_A2C_SOFT
 +#include "../../../../../../../project/port_native_summary.h" // R2PORT: on/off switch words of the promoted defaults
 +#include "Emu/RSX/port_r2aa_memo.h" // R2PORT: RSX_AA_DRAW_MEMO (unit-tested in scratch\r2aa_memo)
 +#include "Emu/RSX/port_diag.h" // PORT: PORT_DIAG statistics lines
@@ -40568,7 +40606,7 @@ index 0000000..2fa5c71
 +		auto& st = g_r2;
 +		if (st.fol_logged) return;
 +		st.fol_atest += atest ? 1u : 0u;
-+		st.fol_a2c += (a2c && r2cfg().atest_a2c && r2cfg().a2c == PDQ_A2C_STABLE) ? 1u : 0u;
++		st.fol_a2c += (a2c && r2cfg().atest_a2c && r2cfg().a2c == PDQ_A2C_STABLE && !vk::r2a2c::hashed_env()) ? 1u : 0u;
 +	}
 +
 +	void r2aa_camera(float& n, float& f, float& fov)
