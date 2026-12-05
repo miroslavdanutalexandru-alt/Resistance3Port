@@ -979,6 +979,13 @@ static void register_test_options()
                "the stored depth, and a card lying just above the ground then painted its whole square. On: cut-out "
                "surfaces are repainted exactly where the first pass drew them. Off: the old way.",
                "RSX_EQ_SKIN_CUTOUT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp r3_cut_loose_key: the cut-out fix above also recognises repaints whose buffers moved
+    add_option(SEC_PC, "t_eqcutloose", "Grass blocks fix  (moved buffers)",
+               "The grass-blocks fix above only recognised a repaint when it used the very same vertex and index "
+               "buffers as the first pass, but the game rebuilds grass in a ring buffer between the two passes, so "
+               "near grass still showed as squares. On: a repaint with the same shape of geometry also counts. "
+               "Off: exact buffers only (needs the fix above On).",
+               "RSX_EQ_CUTOUT_LOOSE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp return capture: a JUMP/CALL-looking word only counts as a re-link when its target is near PUT
     add_option(SEC_PC, "t_fiforelink", "Explosion black block fix  (command buffer)",
                "A data word in the graphics command buffer was taken for a jump to another command list; the graphics "
@@ -986,6 +993,17 @@ static void register_test_options()
                "explosion in Haven). On: such a word only counts as a jump when it points near the commands the game "
                "is writing. Off: the old way.",
                "RSX_FIFO_RELINK_NEAR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Gfx.cpp r2gx_bind: shadow-map overlap guard for half-size effect and 4-sample targets too (shared with R2)
+    add_option(SEC_PC, "t_fxsmapall", "Effects over shadow-map memory fix",
+               "The game reuses the memory of its shadow maps for effect pictures. Only the quarter-size ones were kept "
+               "at normal size there; enlarged half-size effect and anti-aliased pictures could cover a shadow map and "
+               "show as black blocks (explosions, dark patches). On: those keep the normal size too. Off: the old way.",
+               "RSX_FX_SMAP_ALL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_a2csoft", "Grass squares fix  (soft see-through edges)",
+               "Ground grass and plant cards were drawn as solid squares with their background showing. On: their "
+               "see-through part uses a fine pattern that sticks to the surface (the upscaler smooths it), like the "
+               "PS3's anti-aliased cut-out, instead of a hard half-way cut. Off: the old hard cut.",
+               "RSX_AA_A2C_SOFT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
