@@ -954,6 +954,13 @@ static void register_test_options()
                "near grass still showed as squares. On: a repaint with the same shape of geometry also counts. "
                "Off: exact buffers only (needs the fix above On).",
                "RSX_EQ_CUTOUT_LOOSE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // GLSLCommon.cpp insert_rop / VKFragmentProgram.cpp owner buffer: the 5% window only over skinned pre-pass depth
+    add_option(SEC_PC, "t_eqnearowned", "Grass blocks fix  (owner check)",
+               "Near grass cards were painted as solid squares: the 5% 'nearer' depth window for animated meshes also "
+               "let a grass card's see-through part paint over the ground right behind it. On: the window only applies "
+               "where the stored depth was written by an animated mesh's first pass (the ground never is). "
+               "Off: old behaviour.",
+               "RSX_EQ_NEAR_OWNED", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp return capture: a JUMP/CALL-looking word only counts as a re-link when its target is near PUT
     add_option(SEC_PC, "t_fiforelink", "Explosion black block fix  (command buffer)",
                "A data word in the graphics command buffer was taken for a jump to another command list; the graphics "
