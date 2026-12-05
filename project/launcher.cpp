@@ -1039,6 +1039,14 @@ static void register_test_options()
                "formats: 16-bit depth was handled as 32-bit and 32-bit as 16-bit, so that copy could have the wrong "
                "size or a scrambled layout. On: fixed. Off: the old way.",
                "RSX_DEPTH_DMA_20181", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // ProgramStateCache.cpp / ProgramStateCache512.h / RSXGraphEngine.cpp (patch): RSX_FP_FLOWCTRL_20173 (RPCS3 PR #20173)
+    add_option(SEC_PC, "t_fpflowctrl20173", "Shader flow-control fix  (RPCS3 #20173)",
+               "A fix from RPCS3. For pixel shaders with if/else blocks or loops, the renderer could mistake an if/else "
+               "or loop instruction for one followed by a constant and skip the next instruction when it measured, "
+               "identified and compared the shader: a wrong shader or wrong constants could be used, or the same shader "
+               "built again and again. Also lets Shader interpreter while compiling run the game's if/else blocks "
+               "(before, the interpreter ran them as a multiply). On: fixed. Off: the old way.",
+               "RSX_FP_FLOWCTRL_20173", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
