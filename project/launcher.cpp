@@ -114,9 +114,11 @@ static std::vector<Setting> g_set = {
       "Above your screen's resolution it acts as supersampling: 3840 x 2160 with DLAA on a 1080p screen "
       "looks like NVIDIA DLDSR. With DLSS/FSR upscaling (Quality/Performance) keep it at your screen: "
       "upscaling to more than the screen and scaling back down only costs GPU time. "
-      "Match screen picks the largest step that fits the screen (Windowed: the window).",
-      { {"1280 x 720  (PS3 original)", "1"}, {"1920 x 1080", "1.5"}, {"2560 x 1440", "2"},
-        {"3200 x 1800", "2.5"}, {"3840 x 2160", "3"}, {"Match screen  (auto)", "auto"} }, 4 },
+      "Match screen picks the largest step that fits the screen (Windowed: the window). "
+      "Resistance 3 draws its 3D scene at 3/4 of the width (960 x 704 on PS3) and stretches it to 16:9: the "
+      "brackets show the 3D size. Advanced > Testing > Full-width 3D picture draws it at the full width.",
+      { {"1280 x 720  (PS3 original)", "1"}, {"1920 x 1080  (3D 1440 x 1056)", "1.5"}, {"2560 x 1440  (3D 1920 x 1408)", "2"},
+        {"3200 x 1800  (3D 2400 x 1760)", "2.5"}, {"3840 x 2160  (3D 2880 x 2112)", "3"}, {"Match screen  (auto)", "auto"} }, 4 },
     { "fsr", "Anti-aliasing",
       "Smooths jagged edges and shimmer. NVIDIA DLSS uses NVIDIA's AI model on GeForce RTX cards - the "
       "sharpest and steadiest; it falls back to FSR on other GPUs. AMD FSR 3.1 works on any GPU. "
@@ -878,6 +880,14 @@ static void register_test_options()
                "Goes with the lines fix: shader pixel positions and light / flare visibility counts use the same "
                "\"is this image scaled\" rule as the images themselves. Off: the old rule (height only).",
                "RSX_SCALE_MATCH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r2rsx_bridge.cpp apply_launcher_overrides: render scale x 1280/960 so the 960 x 704 3D scene reaches the output width
+    add_option(SEC_PC, "t_scenefit", "Full-width 3D picture  (sharper, costs GPU time)",
+               "Resistance 3 draws its 3D scene at 960 x 704 (3/4 of the width) and stretches it to 16:9, so at Render "
+               "resolution 2560 x 1440 the 3D picture (and the DLSS / FSR output) was only 1920 pixels wide and looked "
+               "softer than the screen. On: the scene is drawn wide enough to fill the chosen resolution (2560 x 1440: "
+               "2640 x 1936, scaled down to the screen); about 1.8x the GPU work and more video memory. "
+                              "Off: 3D scene at 3/4 of the width (old).",
+               "R3_RES_SCENE_FIT", { {"Off  (old)", ""}, {"On  (fix)", "1"} }, 0, {}, "rpcs3");
     // VKRenderTargets.cpp (RPCS3 #17416 / #16548)
     add_option(SEC_PC, "t_surftrim", "Video memory growth fix",
                "Video memory kept growing at high render resolutions. On: old render targets that nothing used for "
@@ -1855,8 +1865,24 @@ static void play();
 #include "launcher_extra.inc"               // PC extras options, Saves & tools page, benchmark
 #include "launcher_cats.inc"                // which options each page lists
 
+// Render resolution labels: the output size and, in brackets, the 3D scene's size, which depends on Full-width 3D
+// picture (t_scenefit, R3_RES_SCENE_FIT: scale x 1280/960 rounded up to 25%, r2rsx_bridge.cpp)
+static void res_labels_sync()
+{
+    static const char* const old_l[] = { "1920 x 1080  (3D 1440 x 1056)", "2560 x 1440  (3D 1920 x 1408)",
+                                         "3200 x 1800  (3D 2400 x 1760)", "3840 x 2160  (3D 2880 x 2112)" };
+    static const char* const fit_l[] = { "1920 x 1080  (3D 1920 x 1408)", "2560 x 1440  (3D 2640 x 1936)",
+                                         "3200 x 1800  (3D 3360 x 2464)", "3840 x 2160  (3D 3840 x 2816)" };
+    bool fit = false;
+    for (int i = S_COUNT; i < (int)g_set.size(); i++)
+        if (!strcmp(g_set[i].key, "t_scenefit")) { fit = !strcmp(val(i), "1"); break; }
+    auto& c = g_set[S_RES].choices;
+    for (size_t i = 1; i <= 4 && i < c.size(); i++) c[i].label = (fit ? fit_l : old_l)[i - 1];
+}
+
 static void layout()
 {
+    res_labels_sync();
     lx_sync_root();                         // launcher_extra.inc: PS3_GAMEDATA_ROOT follows Save location
     { static bool once = false; if (!once) { once = true; lx_import_recover(); } }   // finish an RPCS3 import a crash cut short
     g_w.clear(); g_deco.clear();
