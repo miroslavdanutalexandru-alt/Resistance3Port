@@ -2995,9 +2995,13 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
                 "PPU_TOCFIX", "PPU_RETWATCH" };
             for (const char* n : dbg) if (getenv(n)) return 0;
             return 1; }();
+        /* R3 ppuhot: the fast path probed the multi-MB hash table on every call (2.6 % of the
+           game thread in haven_town_defense, self time). The per-thread hit cache of the slow
+           path returns the same function (any registration retires it). PPU_ICALL_CACHE=0: off. */
+        static const int icache = [] { const char* e = getenv("PPU_ICALL_CACHE"); return !(e && *e == '0'); }();
         if (fast) {
             const uint32_t a = g_icall_target_set ? g_icall_target : (uint32_t)ctx->ctr;
-            const ppu_fn f = a ? ppu_lookup(a) : nullptr;
+            const ppu_fn f = a ? (icache ? ppu_lookup_icall(a) : ppu_lookup(a)) : nullptr;
             int& s_depth = g_dispatch_depth;
             if (f && s_depth <= 4000) {
                 g_icall_target_set = 0;
