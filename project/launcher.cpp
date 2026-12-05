@@ -1051,8 +1051,9 @@ static void register_test_options()
     add_option(SEC_PC, "t_texun3d", "3D texture scale fix  (RPCS3 #19779)",
                "A fix from RPCS3 (not merged there yet). Textures the game reads by pixel position instead of 0 to 1 "
                "were scaled wrongly: for a 3D texture every point read the same layer (in Resistance 2 and Killzone 3 "
-               "the water lost its ripples). On: RPCS3's current fix; also leaves cube maps read this way alone and "
-               "no longer corrects the width of some flat textures twice. Earlier fix: the port's first version "
+               "the water lost its ripples). On: RPCS3's current fix; also leaves cube maps read this way alone, and "
+               "flat textures read this way with a row length of 0 now get their width scaled (before it stayed at "
+               "1). Earlier fix: the port's first version "
                "(3D depth only). Off: the old way. No visible change is known in Resistance 3 yet.",
                "R3_TEX_UN3D_DEPTH", { {"On  (fix)", ""}, {"Earlier fix", "2"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
