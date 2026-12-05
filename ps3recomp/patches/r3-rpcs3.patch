@@ -14254,7 +14254,7 @@ index 2c736de..f6804b5 100644
  	return true;
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
-index 439cd37..30973c3 100644
+index 439cd37..c874929 100644
 --- a/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKFragmentProgram.cpp
 @@ -5,6 +5,46 @@
@@ -14408,16 +14408,14 @@ index 439cd37..30973c3 100644
  	if (m_prog.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING)
  	{
  		const std::string_view att_type = (m_prog.ctrl & RSX_SHADER_CONTROL_ROP_MULTISAMPLED)
-@@ -449,6 +565,56 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
+@@ -449,6 +565,54 @@ void VKFragmentDecompilerThread::insertGlobalFunctions(std::stringstream &OS)
  		"#define texture_base_index _fs_texture_base_index\n"
  		"#define TEX_PARAM(index) texture_parameters_##index\n\n";
  
 +	bool r2_a2c_stable = false;
 +	if (m_shader_props.ROP_alpha_to_coverage_test && vk::r2a2c::hashed_env() && vk::r2aa_mode()) // R2PORT: RSX_AA_A2C=hashed (VKR2A2C.h)
 +	{
-+		static std::atomic<u32> s_hashed{0};
-+		if (const u32 i = s_hashed++; i < 4 || (i & (i - 1)) == 0)
-+			std::printf("[r2rsx] RSX_AA_A2C=hashed: alpha-to-coverage program #%u uses the object-space hashed threshold\n", i + 1);
++		vk::r2aa_a2c_hashed_note();
 +		OS << "#define _ENABLE_ALPHA_TO_COVERAGE_HASHED\n\n";
 +	}
 +	else if (m_shader_props.ROP_alpha_to_coverage_test && vk::r2aa_a2c_program()) // R2PORT: RSX_AA_A2C=stable (VKR2Upscaler.cpp)
@@ -14465,7 +14463,7 @@ index 439cd37..30973c3 100644
  	glsl::insert_glsl_legacy_function(OS, m_shader_props);
  }
  
-@@ -557,9 +723,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -557,9 +721,14 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  		RSX_SHADER_CONTROL_EMULATE_DEPTH_COMPARE |
  		RSX_SHADER_CONTROL_ROP_OUTPUT_REMAP |
  		RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING |
@@ -14482,7 +14480,7 @@ index 439cd37..30973c3 100644
  	{
  		OS << "	const uint rop_control = fs_contexts[_fs_context_offset].rop_control;\n";
  
-@@ -573,6 +744,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -573,6 +742,10 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  
  	::glsl::insert_rop_init(OS, m_prog.mrt_buffers_count);
  
@@ -14493,7 +14491,7 @@ index 439cd37..30973c3 100644
  	OS << "\n" << "	fs_main();\n\n";
  
  	if (m_prog.ctrl & RSX_SHADER_CONTROL_DISABLE_EARLY_Z)
-@@ -594,6 +769,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -594,6 +767,18 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  			// https://www.khronos.org/registry/OpenGL/extensions/NV/NV_fragment_program.txt
  
  			// NOTE: Depth writes are unclamped. Targeted hardware tests disprove the theory that depth must be clamped.
@@ -14512,7 +14510,7 @@ index 439cd37..30973c3 100644
  			OS << "	gl_FragDepth = r1.z;\n";
  		}
  		else
-@@ -603,6 +790,22 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
+@@ -603,6 +788,22 @@ void VKFragmentDecompilerThread::insertMainEnd(std::stringstream & OS)
  		}
  	}
  
@@ -14535,7 +14533,7 @@ index 439cd37..30973c3 100644
  	glsl::insert_fragment_epilogue(OS, m_shader_props);
  
  	OS << "}\n";
-@@ -633,7 +836,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
+@@ -633,7 +834,15 @@ void VKFragmentProgram::Decompile(const RSXFragmentProgram& prog)
  		decompiler.device_props.has_native_half_support = pdev->get_shader_types_support().allow_float16;
  	}
  
@@ -33472,10 +33470,10 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..b0ffb74
+index 0000000..5c8694f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12605 @@
+@@ -0,0 +1,12612 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -36256,6 +36254,13 @@ index 0000000..b0ffb74
 +		if (const u32 i = n++; i < 4 || (i & (i - 1)) == 0)
 +			r2logd("RSX_AA_A2C=stable: alpha-to-coverage program #%u uses the 0.5 alpha threshold", i + 1);
 +		return true;
++	}
++
++	void r2aa_a2c_hashed_note()
++	{
++		static std::atomic<u32> n{0};
++		if (const u32 i = n++; i < 4 || (i & (i - 1)) == 0)
++			r2logd("RSX_AA_A2C=hashed: alpha-to-coverage program #%u uses the object-space hashed threshold", i + 1);
 +	}
 +
 +	float r2aa_atest_mipscale(int unit)
@@ -46083,10 +46088,10 @@ index 0000000..b0ffb74
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.h b/rpcs3/Emu/RSX/VK/VKR2Upscaler.h
 new file mode 100644
-index 0000000..b378609
+index 0000000..8309260
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.h
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,84 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +// Temporal anti-aliasing of the 3D scene with AMD FSR 3.1 (FidelityFX API, amd_fidelityfx_vk.dll) or
 +// NVIDIA DLAA (r2_dlss.dll, NGX) or Intel XeSS (libxess.dll, VKR2XeSS.cpp). Enabled by RSX_FSR=1 (FSR 3.1) /
@@ -46110,6 +46115,8 @@ index 0000000..b378609
 +	// VKFragmentProgram.cpp, for programs using RPCS3's alpha-to-coverage emulation: true = emit the stable 0.5
 +	// threshold instead of the screen-fixed noise (RSX_AA_A2C=stable with RSX_FSR on; false otherwise)
 +	bool r2aa_a2c_program();
++	// RSX_AA_A2C=hashed: per-program diagnostics line (PORT_DIAG=1 or RSX_AA_DEBUG=1 only)
++	void r2aa_a2c_hashed_note();
 +	// RSX_AA_ATEST_MIPSCALE: coverage-preserving alpha-test scale for an alpha-tested program whose col0.a comes from
 +	// the one 2D texture unit 'unit' (decompiler data-flow; -1 = none / several / unknown, always 0). 0 = off; logs.
 +	float r2aa_atest_mipscale(int unit);
