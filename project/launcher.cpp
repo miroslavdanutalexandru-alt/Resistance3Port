@@ -724,6 +724,12 @@ static void register_test_options()
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
                "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (RSX_PUSH_DELTA, needs RSX_VK_PUSH_DESC on)
+    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance, test)",
+               "With Cheaper texture binding per draw On, the renderer handed all of a draw's textures and buffers to "
+               "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
+               "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
+               "RSX_PUSH_DELTA", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
