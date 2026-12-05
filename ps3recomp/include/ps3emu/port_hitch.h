@@ -90,6 +90,24 @@ __declspec(selectany) port_hitch_split_state g_port_hsplit = {};
 __declspec(selectany) port_hitch_split_state g_port_hsplit = { 0 };
 #endif
 
+/* R3_RSX_MT / R2_RSX_MT (rpcs3 RSXOffload.cpp, port_rsx_mt.h): texture staging work moved off rsx::thread onto the
+ * RSX offloader thread. Updated only while PORT_HITCH_LOG is on; the 5 s summary prints them per frame as "rsx-mt".
+ * work = offloader TSC ticks running moved jobs; wait = rsx::thread ticks blocked draining them; on = mode seen. */
+typedef struct port_rsxmt_state {
+    volatile int64_t work;
+    volatile int64_t wait;
+    volatile int64_t bytes;
+    volatile long    jobs;
+    volatile long    drains;   /* drains that had to wait */
+    volatile int     on;
+} port_rsxmt_state;
+
+#ifdef __cplusplus
+__declspec(selectany) port_rsxmt_state g_port_rsxmt = {};
+#else
+__declspec(selectany) port_rsxmt_state g_port_rsxmt = { 0 };
+#endif
+
 static __inline uint64_t port_hitch_t0(void) { return __rdtsc(); }
 
 static __inline void port_hitch_add_ticks(int cat, int64_t d)
@@ -928,6 +946,20 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
                 sm_game / dn, sm_cpu / dn, sm_gw / dn, sm_mrsx / dn, sm_lim / dn, sm_fifo / dn, sm_label / dn, sm_zcull / dn, sm_hard / dn,
                 sm_rlim / dn, sm_sub / dn, sm_ring / dn, sm_av / dn, rcpu_s);
         if (rcpu_d[0]) port_log_async(1, "%s", rcpu_d);
+        {   /* R3_RSX_MT: texture staging moved to the offloader thread (per frame of this window) */
+            static int64_t mt_w = 0, mt_t = 0, mt_b = 0;
+            static long mt_j = 0, mt_d = 0;
+            if (g_port_rsxmt.on) {
+                const int64_t w = g_port_rsxmt.work, t = g_port_rsxmt.wait, b = g_port_rsxmt.bytes;
+                const long j = g_port_rsxmt.jobs, d = g_port_rsxmt.drains;
+                port_log_async(1, "[hitch] rsx-mt per frame (R3_RSX_MT/R2_RSX_MT=%d): %.0f uploads %.2f MB moved to the offloader,"
+                                  " helper %.2f ms, rsx::thread waited %.2f ms in %.1f drains (net rsx::thread saving ~%.2f ms)\n",
+                        g_port_rsxmt.on, (double)(j - mt_j) / dn, (double)(b - mt_b) / dn / 1048576.0,
+                        (double)(w - mt_w) / (k * 1e6) / dn, (double)(t - mt_t) / (k * 1e6) / dn, (double)(d - mt_d) / dn,
+                        ((double)(w - mt_w) - (double)(t - mt_t)) / (k * 1e6) / dn);
+                mt_w = w; mt_t = t; mt_b = b; mt_j = j; mt_d = d;
+            }
+        }
         sm_game = sm_gw = sm_cpu = sm_fifo = sm_label = sm_zcull = sm_hard = sm_rlim = sm_sub = sm_lim = 0.0;
         sm_mrsx = sm_ring = sm_av = 0.0;
         for (int i = 0; i < RC_COUNT; i++) rc_win[i] = 0;

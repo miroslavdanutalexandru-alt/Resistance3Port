@@ -747,6 +747,15 @@ static void register_test_options()
                "Each buffer moves only while Windows reports room for it in video memory (with 768 MB or more to spare); "
                "otherwise, and without Resizable BAR, it stays where it was. Off: only the small constant buffers use it (old).",
                "RSX_REBAR_RINGS", { {"Off  (old)", ""}, {"On  (per-draw data)", "1"}, {"On  (also texture uploads)", "2"} }, 0, {}, "rpcs3");
+    // RSXOffload.cpp / VKTexture.cpp R3_RSX_MT: texture staging copies on the RSX offloader thread (port_rsx_mt.h)
+    add_option(SEC_PC, "t_rsxmt", "Texture loading on a helper thread  (performance, test)",
+               "The renderer thread copies every new texture from game memory itself, which adds to the stutters when "
+               "a new area or many effects appear (hundreds of textures in one frame). On: those copies run on the "
+               "renderer's helper thread while the renderer carries on, and it waits for them only before the GPU or "
+               "the game can see the result. Same pictures expected; report any wrong, flickering or garbled textures. "
+               "Needs 8 or more CPU threads (on smaller CPUs it costs about as much as it saves, so On does nothing there; "
+               "Force runs it anyway). Off: the old behaviour.",
+               "R3_RSX_MT", { {"Off  (old)", ""}, {"On  (8+ CPU threads, test)", "1"}, {"Force  (test)", "2"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
