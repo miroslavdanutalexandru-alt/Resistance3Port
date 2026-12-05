@@ -1047,6 +1047,14 @@ static void register_test_options()
                "built again and again. Also lets Shader interpreter while compiling run the game's if/else blocks "
                "(before, the interpreter ran them as a multiply). On: fixed. Off: the old way.",
                "RSX_FP_FLOWCTRL_20173", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // texture_cache.h (patch): R3_TEX_UN3D_DEPTH (RPCS3 PR #19779)
+    add_option(SEC_PC, "t_texun3d", "3D texture scale fix  (RPCS3 #19779)",
+               "A fix from RPCS3 (not merged there yet). Textures the game reads by pixel position instead of 0 to 1 "
+               "were scaled wrongly: for a 3D texture every point read the same layer (in Resistance 2 and Killzone 3 "
+               "the water lost its ripples). On: RPCS3's current fix; also leaves cube maps read this way alone and "
+               "no longer corrects the width of some flat textures twice. Earlier fix: the port's first version "
+               "(3D depth only). Off: the old way. No visible change is known in Resistance 3 yet.",
+               "R3_TEX_UN3D_DEPTH", { {"On  (fix)", ""}, {"Earlier fix", "2"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
