@@ -561,6 +561,12 @@ static void register_test_options()
                "land slightly behind the earlier pass. Off: the normal setting (a hand or collar can never be painted "
                "over by the neck).",
                "RSX_EQ_SKIN_FAR", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0, {}, "rpcs3");
+    // r2rsx_bridge.cpp R2_MSAA (issue #48: green surfaces seen only with Anti-aliasing Off, where the scene is multisampled)
+    add_option(SEC_PC, "t_msaa", "Green surfaces with Anti-aliasing Off  (try)",
+               "Issue #48: with Anti-aliasing Off the game's scene is drawn with multisampling (MSAA), a path DLSS, FSR "
+               "and XeSS never use; green surfaces were only reported there. Off: no MSAA, the same drawing path as with "
+               "DLSS / FSR (edges are not smoothed). Has no effect while DLSS, FSR or XeSS is on.",
+               "R2_MSAA", { {"MSAA  (normal)", ""}, {"No MSAA  (try for green)", "0"} }, 0, {}, "rpcs3");
     // GLSLCommon.h r3_depth_eq_far_lsb (RSXROPEpilogue.glsl)
     add_option(SEC_PC, "t_eqfar", "Distant flicker fix  (depth match far away)",
                "Textures, walls and tree shadows in the distance flickering or blinking. Much of the scenery is drawn "
