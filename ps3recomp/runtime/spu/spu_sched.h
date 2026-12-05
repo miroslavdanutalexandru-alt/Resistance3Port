@@ -89,3 +89,46 @@ static inline int spu_sched_idle_next(int quiet, int timed_out, int missed)
     if (!timed_out) return quiet < 0 ? quiet : 0;
     return quiet < (1 << 20) ? quiet + 1 : quiet;
 }
+
+/* PORT_SPU_LR_SPIN_SITE (opt-in; default 0 = off; needs PORT_SPU_LR_SPIN_US):
+ * the PORT_SPU_SPIN_ADAPT estimate of the lost-reservation spin, kept per
+ * wait site (image, pc) instead of once per lane thread. A SPURS lane mixes
+ * two kinds of lost-reservation waits: the job hand-offs of 403/406 (pc
+ * 0x101D8 / 0x1658 / 0x1690, mostly < 10 us -- the spin catches them) and the
+ * ig kernel's idle wait for new work (pc 0x3F750 / 0x3F648, mostly >= 1 ms --
+ * the spin never does). With one estimate per thread the idle misses keep
+ * pulling it under the threshold, so the hand-offs lose their spin and pay an
+ * OS wake again. A small per-thread table (SPU_LRG_N sites, round-robin
+ * replacement; a new site starts optimistic) keeps them apart: the idle site
+ * stops spinning by itself, the hand-off sites keep spinning. Same threshold
+ * and re-measure rule (every 8th skipped wait spins) as the shared gate.
+ * Latency only: the wait still ends only when the line changed. */
+enum { SPU_LRG_N = 8 };
+typedef struct {
+    uint32_t tag[SPU_LRG_N];
+    int p[SPU_LRG_N];
+    unsigned skip[SPU_LRG_N];
+    unsigned char used[SPU_LRG_N];
+    unsigned next;
+} spu_lrg_tab;
+
+static inline uint32_t spu_lrg_tag(uint32_t image_id, uint32_t pc) { return (image_id << 18) ^ (pc & 0x3FFFFu); }
+
+/* The slot of `tag`, claiming one (round robin) for a new site. */
+static inline int spu_lrg_slot(spu_lrg_tab* t, uint32_t tag)
+{
+    for (int i = 0; i < SPU_LRG_N; i++)
+        if (t->used[i] && t->tag[i] == tag) return i;
+    const int i = (int)(t->next++ % SPU_LRG_N);
+    t->used[i] = 1; t->tag[i] = tag; t->p[i] = 1024; t->skip[i] = 0;
+    return i;
+}
+
+/* 1 = skip this wait's spin (thr: PORT_SPU_SPIN_ADAPT threshold of 1024, 0 = never skip). */
+static inline int spu_lrg_skip(spu_lrg_tab* t, int i, int thr)
+{
+    if (!thr || t->p[i] >= thr) return 0;
+    return (++t->skip[i] & 7u) != 0;
+}
+
+static inline void spu_lrg_note(spu_lrg_tab* t, int i, int hit) { t->p[i] += ((hit ? 1024 : 0) - t->p[i]) / 8; }

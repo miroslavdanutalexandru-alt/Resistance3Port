@@ -687,6 +687,13 @@ static void register_test_options()
                "job briefly spins (up to 50 microseconds) instead of going to sleep, so it does not pay a Windows "
                "wake-up each time; it stops spinning by itself where waits are long. Off: it sleeps at once, as before.",
                "PORT_SPU_LR_SPIN_US", { {"On  (50 us)", "50"}, {"Off  (old)", ""} }, 0);
+    // spu_channels.c PORT_SPU_LR_SPIN_SITE (per-site gate of the hand-off spin above; off by default)
+    add_option(SEC_PC, "t_lrspinsite", "Smarter job hand-off spin  (performance)",
+               "Works with \"Faster job hand-off\" (that one must be On). Each processor lane decides whether spinning "
+               "pays off separately for each place it waits, instead of once for everything. Without this, the lane's "
+               "long idle waits (where spinning never helps) switch the spin off for the short hand-offs between jobs "
+               "403 and 406 too, so they pay a Windows wake-up again. Only the timing changes. Off: one decision per lane.",
+               "PORT_SPU_LR_SPIN_SITE", { {"Off", ""}, {"On", "1"} }, 0);
     // sys_timer.c R3_JOBWAIT_HELP (napping SPU pollers woken by the store they wait for / the game thread's job wait)
     add_option(SEC_PC, "t_jobhelp", "Wake waiting jobs early  (performance)",
                "The game thread often waits for processor jobs that are themselves waiting for new data and take short naps "

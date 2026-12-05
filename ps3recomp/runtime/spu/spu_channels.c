@@ -2486,6 +2486,20 @@ static int spu_lrspin_us(void)
     }
     return s;
 }
+/* PORT_SPU_LR_SPIN_SITE=1 (opt-in, spu_sched.h spu_lrg_*): that spin's adaptive
+ * gate per wait site instead of per lane thread. */
+static SPU_THREAD_LOCAL spu_lrg_tab t_lrg;
+static int spu_lrspin_site(void)
+{
+    static int s = -1;
+    if (__builtin_expect(s < 0, 0)) {
+        const int v = spu_sched_parse_bool(getenv("PORT_SPU_LR_SPIN_SITE"), 0);
+        if (v) fprintf(stderr, "[spuwait] PORT_SPU_LR_SPIN_SITE=1: lost-reservation spin gated per wait site%s\n",
+                       spu_lrspin_us() ? "" : " (inactive: PORT_SPU_LR_SPIN_US is off)");
+        s = v;
+    }
+    return s;
+}
 
 /* PORT_SPU_WAIT_STATS=1 (opt-in): every 10 s one [spu-waitstat] line per SPU
  * image with blocked channel waits (count, total ms, average, a duration
@@ -2670,11 +2684,16 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
          * (spu_id >= 8) never spin above, so every lost-reservation wait --
          * job 403/406 queue pops and locks -- pays a full OS wake-up after the
          * peer's PUTLLC. Spin on the line first, under the adaptive gate. */
+        int lrg = -1;   /* PORT_SPU_LR_SPIN_SITE: this site's gate slot */
         if (spun_ok < 0 && ctx->spu_id >= 8u && !s_spin_all && spu_lrspin_us() &&
             channel == SPU_RdEventStat && (ctx->event_mask & SPU_SCHED_LR_EVENT) && ctx->resv_valid &&
-            !spu_spin_gate()) {
+            (spu_lrspin_site()
+                 ? (lrg = spu_lrg_slot(&t_lrg, spu_lrg_tag(ctx->image_id, ctx->pc & SPU_LS_MASK)),
+                    !spu_lrg_skip(&t_lrg, lrg, s_spin_adapt < 0 ? spu_spin_adapt_init() : s_spin_adapt))
+                 : !spu_spin_gate())) {
             spun_ok = spu_spinwait_backoff(ctx, channel, spu_lrspin_us(), s_spinwait_nospin ? 0 : s_low);
-            spu_spin_note(spun_ok);
+            if (lrg >= 0) spu_lrg_note(&t_lrg, lrg, spun_ok);
+            else spu_spin_note(spun_ok);
             if (spun_ok) _InterlockedIncrement64((volatile long long*)&g_lrspin_ok);
             _InterlockedIncrement64((volatile long long*)&g_lrspin_n);
             ws_spun = spun_ok ? 1 : 2;
