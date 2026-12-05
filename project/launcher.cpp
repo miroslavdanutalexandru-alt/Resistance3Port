@@ -762,6 +762,14 @@ static void register_test_options()
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
                "RSX_PUSH_DELTA", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+    // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
+    add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
+               "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
+               "again right after almost every draw, so the renderer mostly sat waiting for the helper to wake up and "
+               "copy. On: the renderer copies whatever the helper has not started yet itself and only waits for the "
+               "one copy already under way. Same data, same picture. Off: always wait for the helper (old). "
+               "Does nothing with Renderer helper threads Off.",
+               "RSX_SPLIT2_STEAL", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (RSX_FIFO_DIRECT)
     add_option(SEC_PC, "t_fifodirect", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
