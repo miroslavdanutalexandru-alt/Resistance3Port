@@ -947,6 +947,13 @@ static void register_test_options()
                "the stored depth, and a card lying just above the ground then painted its whole square. On: cut-out "
                "surfaces are repainted exactly where the first pass drew them. Off: the old way.",
                "RSX_EQ_SKIN_CUTOUT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp r3_cut_loose_key: the cut-out fix above also recognises repaints whose buffers moved
+    add_option(SEC_PC, "t_eqcutloose", "Grass blocks fix  (moved buffers)",
+               "The grass-blocks fix above only recognised a repaint when it used the very same vertex and index "
+               "buffers as the first pass, but the game rebuilds grass in a ring buffer between the two passes, so "
+               "near grass still showed as squares. On: a repaint with the same shape of geometry also counts. "
+               "Off: exact buffers only (needs the fix above On).",
+               "RSX_EQ_CUTOUT_LOOSE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp return capture: a JUMP/CALL-looking word only counts as a re-link when its target is near PUT
     add_option(SEC_PC, "t_fiforelink", "Explosion black block fix  (command buffer)",
                "A data word in the graphics command buffer was taken for a jump to another command list; the graphics "
