@@ -939,6 +939,21 @@ static void register_test_options()
                "looped between the two until the game crashed (stack overflow). On: that loop is broken and the copy "
                "that waits on itself is skipped. Off: the old code.",
                "RSX_INHERIT_CYCLE_GUARD", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp load_program_env: no #43 nearer window for redraws of cut-out (alpha-tested) depth passes
+    add_option(SEC_PC, "t_eqcutout", "Flat grass drawn as blocks fix",
+               "Ground grass and other cut-out cards near the camera showed as solid squares. The game draws them "
+               "first with the see-through parts cut away, then paints them again only where that first pass left "
+               "its depth. The character-neck fix (#43) also let that second pass paint pixels slightly nearer than "
+               "the stored depth, and a card lying just above the ground then painted its whole square. On: cut-out "
+               "surfaces are repainted exactly where the first pass drew them. Off: the old way.",
+               "RSX_EQ_SKIN_CUTOUT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXFIFO.cpp return capture: a JUMP/CALL-looking word only counts as a re-link when its target is near PUT
+    add_option(SEC_PC, "t_fiforelink", "Explosion black block fix  (command buffer)",
+               "A data word in the graphics command buffer was taken for a jump to another command list; the graphics "
+               "thread then read garbage, gave up and skipped a whole block of commands (a black rectangle in an "
+               "explosion in Haven). On: such a word only counts as a jump when it points near the commands the game "
+               "is writing. Off: the old way.",
+               "RSX_FIFO_RELINK_NEAR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
