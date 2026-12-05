@@ -739,6 +739,12 @@ static void register_test_options()
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
                "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (RSX_AA_HOOK_FAST)
+    add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
+               "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
+               "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
+               "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
+               "RSX_AA_HOOK_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
     // vkutils/data_heap.cpp: Resizable BAR placement of the per-draw heaps (RSX_REBAR_RINGS)
     add_option(SEC_PC, "t_rebarrings", "Resizable BAR for per-draw data  (performance, test)",
                "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
