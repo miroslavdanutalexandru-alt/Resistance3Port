@@ -46670,10 +46670,10 @@ index 0000000..b72f402
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
 new file mode 100644
-index 0000000..c7e2963
+index 0000000..0e125e2
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,534 @@
 +// R3PORT R3_DOF_GPU (default on; host side and env in project\r3_native_dof.c): the "PC fast" aim-down-sights blur on the GPU.
 +//
 +// With R3_DOF_GPU_APPROX=1 the host skips SPU job 419 (the ADS depth of field) and computes a close approximation of its
@@ -46803,14 +46803,16 @@ index 0000000..c7e2963
 +
 +	dofgpu_state g_dg;
 +
-+	void dg_fail(u32 serial, u32 why, const char* text)
++	// shown: stale() put the previous blurred image on screen (status 4, a = why: the host may keep the GPU path);
++	// nullptr = this frame shows the raw light buffer (status -why)
++	void dg_fail(u32 serial, u32 why, const char* text, bool shown)
 +	{
 +		if (g_dg.fail_logged++ < 8)
 +		{
 +			std::fprintf(stderr, "[dof-gpu] RSX: frame serial 0x%X not served: %s\n", serial, text);
 +			std::fflush(stderr);
 +		}
-+		r3_dof_gpu_result(serial, -static_cast<int>(why), 0, 0);
++		r3_dof_gpu_result(serial, shown ? 4 : -static_cast<int>(why), shown ? why : 0, 0);
 +	}
 +
 +	void dg_poll_timestamps()
@@ -47002,28 +47004,32 @@ index 0000000..c7e2963
 +
 +		if (!rt)
 +		{
-+			dg_fail(serial, DG_FAIL_SURFACE, "no render target at the DOF light buffer");
-+			return stale("no render target at the DOF light buffer");
++			vk::image_view* const shown = stale("no render target at the DOF light buffer");
++			dg_fail(serial, DG_FAIL_SURFACE, "no render target at the DOF light buffer", shown != nullptr);
++			return shown;
 +		}
 +		if (!fp16(rt))
 +		{
 +			char why[128];
 +			std::snprintf(why, sizeof why, "light buffer is vkformat %u, %u samples, pitch %u (expected RGBA16F, 1, 8192)",
 +				static_cast<u32>(rt->format()), static_cast<u32>(rt->samples()), rt->get_rsx_pitch());
-+			dg_fail(serial, DG_FAIL_FORMAT, why);
-+			return stale("light buffer format");
++			vk::image_view* const shown = stale("light buffer format");
++			dg_fail(serial, DG_FAIL_FORMAT, why, shown != nullptr);
++			return shown;
 +		}
 +
 +		const u32 w = geom[0], h = geom[1], zx = geom[2];
 +		if (!w || !h || (w & 1) || (h & 1) || w > 512 || h > 512 || (zx & 3) || zx < w * 4 || zx + w * 4 > 8192u)
 +		{
-+			dg_fail(serial, DG_FAIL_GEOM, "bad image geometry in the request");
-+			return stale("bad image geometry");
++			vk::image_view* const shown = stale("bad image geometry");
++			dg_fail(serial, DG_FAIL_GEOM, "bad image geometry in the request", shown != nullptr);
++			return shown;
 +		}
 +		if (tex_w > 2048 || tex_h > 1024 || !tex_w || !tex_h)
 +		{
-+			dg_fail(serial, DG_FAIL_TEXDIMS, "unexpected texture size");
-+			return stale("unexpected texture size");
++			vk::image_view* const shown = stale("unexpected texture size");
++			dg_fail(serial, DG_FAIL_TEXDIMS, "unexpected texture size", shown != nullptr);
++			return shown;
 +		}
 +
 +		const auto t0 = std::chrono::steady_clock::now();
@@ -47035,8 +47041,9 @@ index 0000000..c7e2963
 +		const u32 a_gh = rt->surface_height, a_hw = rt->width() * 2;   // host 32-bit words per row
 +		if (rows > a_gh)
 +		{
-+			dg_fail(serial, DG_FAIL_GEOM, "texture taller than the light buffer");
-+			return stale("texture taller than the light buffer");
++			vk::image_view* const shown = stale("texture taller than the light buffer");
++			dg_fail(serial, DG_FAIL_GEOM, "texture taller than the light buffer", shown != nullptr);
++			return shown;
 +		}
 +		const u32 b_rows = rt2 ? std::min<u32>(rows, rt2->surface_height) : 0;
 +		const u32 b_hw = rt2 ? rt2->width() * 2 : 0;

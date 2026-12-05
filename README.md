@@ -389,6 +389,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Aim blur depth fix (boat) | **On**, Off | `R3_DOF_DEPTH_RELEARN` (`0` = old: trust the depth column in the game's block; PC fast gave up in scenes that move it) |
 | Advanced › Testing: new fixes | Aim blur fallback fix (firing) | **On**, Off | `R3_DOF_PS3_FALLBACK_FIX` (`0` = old: the game's own aim blur unchecked except on probe frames) |
 | Advanced › Testing: new fixes | Aim blur: retry fast blur next level | **On**, Off | `R3_DOF_FAST_RECOVER` (`0` = old: a fast aim blur give-up lasts the session) |
+| Advanced › Testing: new fixes | Aim blur: GPU blur survives a bad frame | **On**, Off | `R3_DOF_GPU_KEEP` (default `30`: unserved frames covered by the previous blurred image, at most 0.25 s old, tolerated up to 30 in a row; an uncovered one gives up as before; retried on the next level; `0` = old: one unserved frame turns it off for the session) |
 | Advanced › Testing: new fixes | Aim blur: wait for the GPU (game's blur) | **On**, Off | `R3_DOF_PS3_RSX_GATE` (`0` = old: the game's aim blur job may read the light buffer before the GPU finished it) |
 | Advanced › Testing: new fixes | Faster texture check | **On**, Off | `RSX_TEX_EXPIRY_FAST` (`0` = old) |
 | Advanced › Testing: new fixes | Native random-number job | **On** (test builds), Off | `R3_NATIVE_JOBS_MTSEED` (`1` = on; the game's own default is off) |
