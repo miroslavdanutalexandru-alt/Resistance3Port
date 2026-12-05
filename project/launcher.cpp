@@ -1032,6 +1032,13 @@ static void register_test_options()
                "compiling): shaders with if/else blocks or loops took the wrong branch or ran the wrong number of "
                "times until the real shader was ready. On: both fixed. Off: the old way.",
                "RSX_ZCULL_20198", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKTextureCache.h (patch): RSX_DEPTH_DMA_20181 (RPCS3 PR #20181)
+    add_option(SEC_PC, "t_depthdma20181", "Depth copy-back format fix  (RPCS3 #20181)",
+               "A fix from RPCS3. When a depth buffer is copied back to the game's memory (a GPU copy into a depth "
+               "buffer, or with Write Depth Buffer on in rpcs3_config.yml), the renderer mixed up its two depth "
+               "formats: 16-bit depth was handled as 32-bit and 32-bit as 16-bit, so that copy could have the wrong "
+               "size or a scrambled layout. On: fixed. Off: the old way.",
+               "RSX_DEPTH_DMA_20181", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
 
     // diagnostics (all off by default; they write to logs\)
     add_option(SEC_PC, "t_frametime", "Frame-time report",
