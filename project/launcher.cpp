@@ -961,6 +961,19 @@ static void register_test_options()
                "where the stored depth was written by an animated mesh's first pass (the ground never is). "
                "Off: old behaviour.",
                "RSX_EQ_NEAR_OWNED", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXFIFO.cpp: idle-puller / JUMP GET stores drain the R3_RSX_MT texture jobs like publish_get does
+    add_option(SEC_PC, "t_mtdrainidle", "Texture copy finish before idle  (threaded RSX)",
+               "With the threaded graphics thread on, big texture copies (the sharpest mip level) run on a helper "
+               "thread. When the graphics thread went idle by two side paths, it told the game it was done before "
+               "those copies had read the texture, so the game could reuse that memory and the copy took wrong "
+               "pixels (squares or hard-edged sprites up close). On: those paths wait for the copies first. Off: old.",
+               "RSX_MT_DRAIN_IDLE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
+    add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
+               "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
+               "report a false MISMATCH, turning the speed-up off for the rest of the session. On: only the numbers "
+               "that are used are compared. Off: old check.",
+               "RSX_TEX_RT_REUSE_CMP_EXACT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp return capture: a JUMP/CALL-looking word only counts as a re-link when its target is near PUT
     add_option(SEC_PC, "t_fiforelink", "Explosion black block fix  (command buffer)",
                "A data word in the graphics command buffer was taken for a jump to another command list; the graphics "
