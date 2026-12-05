@@ -803,6 +803,14 @@ static void register_test_options()
                "one copy already under way. Same data, same picture. Off: always wait for the helper (old). "
                "Does nothing with Renderer helper threads Off.",
                "RSX_SPLIT2_STEAL", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+    // RSXGraphEngine.cpp null_fs_eligible: shared null fragment program for draws that write no colour (RSX_NULL_FS, RPCS3 PR #19786 idea)
+    add_option(SEC_PC, "t_nullfs", "Skip pixel shading in shadow and depth-only passes  (performance, test)",
+               "Shadow maps, the depth pre-pass and stencil light volumes are drawn with colour writes switched off, but "
+               "the GPU still ran the game's pixel shader for every pixel of them, textures included. On: such draws use "
+               "one shared empty pixel shader, so the GPU only computes depth. Draws whose shader can still cut pixels "
+               "(alpha test, cut-out foliage, depth written by the shader) keep their own shader. Same picture expected; "
+               "report missing or wrong shadows. Off: the game's shader always runs (old).",
+               "RSX_NULL_FS", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
     // VKGSRender.cpp load_program_env: reuse the bound fragment env when its 32 bytes did not change (RSX_FENV_MEMO)
     add_option(SEC_PC, "t_fenvmemo", "Reuse unchanged pixel-shader settings  (performance, test)",
                "Before most draws the renderer wrote a small block of pixel-shader settings (fog, alpha test, pixel "
