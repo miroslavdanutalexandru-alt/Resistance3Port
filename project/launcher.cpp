@@ -770,6 +770,13 @@ static void register_test_options()
                "one copy already under way. Same data, same picture. Off: always wait for the helper (old). "
                "Does nothing with Renderer helper threads Off.",
                "RSX_SPLIT2_STEAL", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp load_program_env: reuse the bound fragment env when its 32 bytes did not change (RSX_FENV_MEMO)
+    add_option(SEC_PC, "t_fenvmemo", "Reuse unchanged pixel-shader settings  (performance, test)",
+               "Before most draws the renderer wrote a small block of pixel-shader settings (fog, alpha test, pixel "
+               "position) into video memory again, even when it was exactly the same as the block already in use. "
+               "On: an identical block is not written again; the draw uses the copy it already has. Same picture. "
+               "Off: written every time (old).",
+               "RSX_FENV_MEMO", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (RSX_FIFO_DIRECT)
     add_option(SEC_PC, "t_fifodirect", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
