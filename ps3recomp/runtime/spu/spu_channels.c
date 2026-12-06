@@ -675,15 +675,30 @@ void semfix_note_spu(uint32_t ea, uint32_t size)
     }
 }
 
-/* RSX release of label word `ea` (after the store) */
-void semfix_note_rsx(uint32_t ea)
+/* RSX release of label word `ea` processed (also when the store is queued behind ZCULL reports) */
+void semfix_note_rsx_queued(uint32_t ea)
+{
+    const uint32_t base = g_semfix_base;
+    const uint32_t off = ea - base;
+    if (!base || off >= 0x1000u || (off & 15u)) return;
+    __atomic_add_fetch(&s_semfix_rsx_rel_n[off >> 4], 1u, __ATOMIC_RELEASE);
+}
+
+/* RSX release of label word `ea` stored (a deferred release: when it actually lands) */
+void semfix_note_rsx_landed(uint32_t ea)
 {
     const uint32_t base = g_semfix_base;
     const uint32_t off = ea - base;
     if (!base || off >= 0x1000u || (off & 15u)) return;
     semfix_ent* s = &s_semfix[off >> 4];
-    __atomic_add_fetch(&s_semfix_rsx_rel_n[off >> 4], 1u, __ATOMIC_RELEASE);
     if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) == 1u) s->state = 2u;
+}
+
+/* RSX release of label word `ea` (after the store) */
+void semfix_note_rsx(uint32_t ea)
+{
+    semfix_note_rsx_queued(ea);
+    semfix_note_rsx_landed(ea);
 }
 
 /* RSX acquire on `ea` expecting `expect` does not match: 1 = the SPU already

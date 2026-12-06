@@ -6724,10 +6724,10 @@ index 8452579..c6e60f6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..91f0ee0 100644
+index 7cb1137..2091025 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-@@ -3,22 +3,81 @@
+@@ -3,22 +3,87 @@
  #include "nv47_sync.hpp"
  
  #include "Emu/RSX/RSXThread.h"
@@ -6798,6 +6798,12 @@ index 7cb1137..91f0ee0 100644
  		void set_reference(context* ctx, u32 /*reg*/, u32 arg)
  		{
  			RSX(ctx)->sync();
++			// R2PORT: R2_ZCULL_EXACTFAST leaves labels queued at sync(); REF must not overtake them (a guest that saw REF
++			// reads the labels released before it). Blocking only for the reports in front of the queued labels.
++			if (RSX(ctx)->r2_has_deferred_labels())
++			{
++				RSX(ctx)->r2_poll_deferred_labels(true);
++			}
 +			rsx::port_mt::drain(rsx::port_mt::dr_label); // R3PORT R3_RSX_MT: REF tells the guest how far the RSX got
  
  			// Write ref+get (get will be written again with the same value at command end)
@@ -6809,13 +6815,15 @@ index 7cb1137..91f0ee0 100644
  		}
  
  		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
-@@ -38,8 +97,25 @@ namespace rsx
+@@ -38,8 +103,27 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
-+			// R2PORT: deferred labels whose reports are done land first; the rest drain if this has to wait
++			// R2PORT: deferred labels whose reports are done land first; the rest always drain before the compare.
++			// A queued release to this label can sit behind a stale value that already equals arg (label reset /
++			// SPU clear, R3 label 77); passing on it would let that release land after the RSX moved on.
 +			RSX(ctx)->r2_poll_deferred_labels(false);
-+			if (sema != arg && RSX(ctx)->r2_has_deferred_labels())
++			if (RSX(ctx)->r2_has_deferred_labels())
 +			{
 +				RSX(ctx)->r2_poll_deferred_labels(true);
 +			}
@@ -6835,7 +6843,7 @@ index 7cb1137..91f0ee0 100644
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +125,26 @@ namespace rsx
+@@ -49,13 +133,26 @@ namespace rsx
  
  				return;
  			}
@@ -6866,7 +6874,7 @@ index 7cb1137..91f0ee0 100644
  
  			while (sema != arg)
  			{
-@@ -71,6 +160,46 @@ namespace rsx
+@@ -71,6 +168,46 @@ namespace rsx
  					break;
  				}
  
@@ -6913,7 +6921,7 @@ index 7cb1137..91f0ee0 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +218,15 @@ namespace rsx
+@@ -89,6 +226,15 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -6929,7 +6937,7 @@ index 7cb1137..91f0ee0 100644
  						break;
  					}
  				}
-@@ -106,6 +244,14 @@ namespace rsx
+@@ -106,6 +252,14 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -7068,10 +7076,10 @@ index e6f0a4b..4fbf283 100644
  
  		///// Misc (sync objects, etc)
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-index 11910b8..4d2ef3d 100644
+index 11910b8..61694e5 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-@@ -3,9 +3,30 @@
+@@ -3,9 +3,31 @@
  #include "util/types.hpp"
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/Host/MM.h"
@@ -7090,6 +7098,7 @@ index 11910b8..4d2ef3d 100644
 +extern "C" volatile u32 g_semfix_base;
 +extern "C" void semfix_set_base(u32 base);
 +extern "C" void semfix_note_rsx(u32 ea);
++extern "C" void semfix_note_rsx_queued(u32 ea);
 +extern "C" int semfix_try_acquire(u32 ea, u32 expect);
 +extern "C" void semfix_acquired(u32 ea);
 +extern "C" u64 semfix_wait_cap_us(u32 ea, u32 expect);
@@ -7102,7 +7111,7 @@ index 11910b8..4d2ef3d 100644
  namespace rsx
  {
  	namespace util
-@@ -14,16 +35,27 @@ namespace rsx
+@@ -14,16 +36,27 @@ namespace rsx
  		static void write_gcm_label(context* ctx, u32 type, u32 address, u32 data)
  		{
  			// Ensure atomic seq-cst memory ordering for FIFO GET updates
@@ -7131,7 +7140,7 @@ index 11910b8..4d2ef3d 100644
  					// It's a no-op to write the same value (although there is a delay in real-hw so it's more accurate to allow GPU label in this case)
  					// There is no possible way for the guest to know that the label has been processed so we can skip MM sync here.
  					return;
-@@ -41,6 +73,18 @@ namespace rsx
+@@ -41,6 +74,19 @@ namespace rsx
  						g_fxo->get<rsx::dma_manager>().sync();
  					}
  
@@ -7139,7 +7148,8 @@ index 11910b8..4d2ef3d 100644
 +					if (!handled && RSX(ctx)->r2_try_defer_label(address, data, FlushPipe))
 +					{
 +						if (g_semlog_on) semlog_note_val(address, data, 5, RSX(ctx)->fifo_ctrl->get_pos(), type);
-+						if (g_semfix_base) semfix_note_rsx(address);
++						// R3_SEMFIX: only the release count here; state and wake follow the store (r2_deferred_label_landed)
++						if (g_semfix_base) semfix_note_rsx_queued(address);
 +						if constexpr (FlushPipe)
 +						{
 +							ctx->graphics_state |= rsx::pipeline_state::fragment_program_needs_rehash;
@@ -7150,7 +7160,7 @@ index 11910b8..4d2ef3d 100644
  					if constexpr (FlushPipe)
  					{
  						// Syncronization point, may be associated with memory changes without actually changing addresses
-@@ -58,8 +102,18 @@ namespace rsx
+@@ -58,8 +104,18 @@ namespace rsx
  					return;
  				}
  			}
@@ -11557,7 +11567,7 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..900184b 100644
+index a572df4..d0b8c38 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
 @@ -1,6 +1,10 @@
@@ -11586,7 +11596,7 @@ index a572df4..900184b 100644
  
  #include "gcm_printing.h"
  #include "RSXDisAsm.h"
-@@ -46,9 +55,15 @@ atomic_t<bool> g_user_asked_for_frame_capture = false;
+@@ -46,13 +55,25 @@ atomic_t<bool> g_user_asked_for_frame_capture = false;
  atomic_t<bool> g_disable_frame_limit = false;
  rsx::frame_trace_data frame_debug;
  rsx::frame_capture_data frame_capture;
@@ -11599,10 +11609,20 @@ index a572df4..900184b 100644
 +extern "C" int ps3_host_prio_boost();
 +extern "C" int r2rsx_osd_wanted(void); // R2PORT: libs/video/rpcs3_bridge/r2rsx_osd.cpp
 +namespace cpu_replay_rsx { extern bool g_on; extern bool g_active; void on_frame_end(rsx::thread*); } // cpu-replay: rpcs3_shim/cpu_replay_rsx.cpp
++
++extern "C" volatile u32 g_semfix_base; // R2PORT: deferred labels land like immediate ones (nv47_sync.hpp)
++extern "C" void semfix_note_rsx_landed(u32 ea);
++extern "C" void (*volatile g_rsx_label_wake_hook)(u32 ea);
  
  namespace rsx
  {
-@@ -542,7 +557,10 @@ namespace rsx
+ 	std::function<bool(u32 addr, bool is_writing)> g_access_violation_handler;
++	static bool r2_zcull_exactfast(); // R2PORT: R2_ZCULL_EXACTFAST (defined with the deferred labels)
++	static u64 r2_zcull_exactfast_max_us();
+ 
+ 	rsx_iomap_table::rsx_iomap_table() noexcept
+ 		: ea(fill_array(-1))
+@@ -542,7 +563,10 @@ namespace rsx
  
  		g_access_violation_handler = [this](u32 address, bool is_writing)
  		{
@@ -11614,7 +11634,7 @@ index a572df4..900184b 100644
  
  			const auto handle_fault = [&]()
  			{
-@@ -565,7 +583,9 @@ namespace rsx
+@@ -565,7 +589,9 @@ namespace rsx
  			}
  			else
  			{
@@ -11624,7 +11644,7 @@ index a572df4..900184b 100644
  				handled = handle_fault();
  			}
  
-@@ -579,7 +599,8 @@ namespace rsx
+@@ -579,7 +605,8 @@ namespace rsx
  		// The ZCULL unit belongs to the thread. The renderer only provides the host queries.
  		zcull_ctrl = std::make_unique<reports::ZCULL_control>();
  
@@ -11634,7 +11654,7 @@ index a572df4..900184b 100644
  		{
  			m_overlay_manager = g_fxo->init<rsx::overlays::display_manager>(0);
  
-@@ -671,6 +692,8 @@ namespace rsx
+@@ -671,6 +698,8 @@ namespace rsx
  
  	void thread::clear_surface(u32 arg)
  	{
@@ -11643,7 +11663,7 @@ index a572df4..900184b 100644
  		m_ctx->core.clear(arg);
  	}
  
-@@ -719,7 +742,13 @@ namespace rsx
+@@ -719,7 +748,13 @@ namespace rsx
  		}
  		else
  		{
@@ -11657,7 +11677,7 @@ index a572df4..900184b 100644
  			std::this_thread::yield();
  		}
  	}
-@@ -731,6 +760,9 @@ namespace rsx
+@@ -731,6 +766,9 @@ namespace rsx
  
  	void thread::on_task()
  	{
@@ -11667,7 +11687,7 @@ index a572df4..900184b 100644
  		g_tls_log_prefix = []
  		{
  			const auto rsx = get_current_renderer();
-@@ -759,6 +791,7 @@ namespace rsx
+@@ -759,6 +797,7 @@ namespace rsx
  
  		is_initialized = true;
  		is_initialized.notify_all();
@@ -11675,7 +11695,7 @@ index a572df4..900184b 100644
  
  		zcull_ctrl->set_provider(m_renderer->occlusion_queries());
  
-@@ -857,7 +890,8 @@ namespace rsx
+@@ -857,7 +896,8 @@ namespace rsx
  		} join_vblank_obj{ m_display };
  
  		// Raise priority above other threads
@@ -11685,7 +11705,7 @@ index a572df4..900184b 100644
  
  		if (g_cfg.core.thread_scheduler != thread_scheduler_mode::os)
  		{
-@@ -893,12 +927,41 @@ namespace rsx
+@@ -893,12 +933,41 @@ namespace rsx
  			// Update sub-units every 64 cycles. The local handler is invoked for other functions externally on-demand anyway.
  			// This avoids expensive calls to check timestamps which involves reading some values from TLS storage on windows.
  			// If something is going on in the backend that requires an update, set the interrupt bit explicitly.
@@ -11730,7 +11750,7 @@ index a572df4..900184b 100644
  
  				// Give other contexts their turn
  				if (m_context_count > 1) [[unlikely]]
-@@ -907,15 +970,50 @@ namespace rsx
+@@ -907,15 +976,65 @@ namespace rsx
  				}
  
  				// Update other sub-units
@@ -11761,8 +11781,23 @@ index a572df4..900184b 100644
 +					r2_poll_deferred_labels(false); // R2PORT
 +					if (!m_r2_deferred_labels.empty() && is_fifo_idle(m_ctx))
 +					{
-+						// R2PORT: nothing left to run, so the guest may be spinning on one of these labels
-+						r2_poll_deferred_labels(true);
++						if (r2_zcull_exactfast())
++						{
++							// R2_ZCULL_EXACTFAST: submit and keep polling; wait only for a label that is long overdue
++							if (get_system_time() - m_r2_deferred_labels.front().queued_us >= r2_zcull_exactfast_max_us())
++							{
++								r2_poll_deferred_labels(true);
++							}
++							else
++							{
++								if (zcull_ctrl->has_pending()) zcull_ctrl->r2_hint_newest(this);
++							}
++						}
++						else
++						{
++							// R2PORT: nothing left to run, so the guest may be spinning on one of these labels
++							r2_poll_deferred_labels(true);
++						}
 +					}
 +				}
  
@@ -11782,7 +11817,7 @@ index a572df4..900184b 100644
  			run_FIFO();
  		}
  	}
-@@ -929,6 +1027,7 @@ namespace rsx
+@@ -929,6 +1048,7 @@ namespace rsx
  
  		// Retire the queued reports, then stop calling into the renderer's host queries
  		zcull_ctrl->sync(this);
@@ -11790,7 +11825,7 @@ index a572df4..900184b 100644
  		zcull_ctrl->set_provider(nullptr);
  
  		// Deregister violation handler
-@@ -987,6 +1086,7 @@ namespace rsx
+@@ -987,6 +1107,7 @@ namespace rsx
  
  		// Queries still in flight complete as "always visible"
  		zcull_ctrl->set_provider(nullptr);
@@ -11798,7 +11833,7 @@ index a572df4..900184b 100644
  
  		// Pending evaluations use the old backend's queries and cannot be handed to the new one. They pass as well.
  		for_each_context([this](context* ctx)
-@@ -1141,7 +1241,7 @@ namespace rsx
+@@ -1141,7 +1262,7 @@ namespace rsx
  				fifo_ctrl->sync_get();
  			}
  
@@ -11807,7 +11842,7 @@ index a572df4..900184b 100644
  			{
  				performance_counters.idle_time += now - performance_counters.FIFO_idle_timestamp;
  			}
-@@ -1173,6 +1273,7 @@ namespace rsx
+@@ -1173,6 +1294,7 @@ namespace rsx
  		m_ctx = ctx;
  		load_fifo_channel(ctx->fifo);
  
@@ -11815,7 +11850,7 @@ index a572df4..900184b 100644
  		if (performance_counters.state != FIFO::state::running)
  		{
  			performance_counters.FIFO_idle_timestamp = now;
-@@ -1377,6 +1478,7 @@ namespace rsx
+@@ -1377,6 +1499,7 @@ namespace rsx
  
  	bool thread::invalidate_fragment_program(u32 dst_dma, u32 dst_offset, u32 size)
  	{
@@ -11823,7 +11858,7 @@ index a572df4..900184b 100644
  		return m_ctx->core.graph().invalidate_fragment_program(dst_dma, dst_offset, size);
  	}
  
-@@ -1557,6 +1659,7 @@ namespace rsx
+@@ -1557,6 +1680,7 @@ namespace rsx
  			}
  		}
  
@@ -11831,16 +11866,16 @@ index a572df4..900184b 100644
  		rsx::reservation_lock<true> lock(sink, 16);
  		vm::_ptr<atomic_t<CellGcmReportData>>(sink)->store({timestamp(), value, 0});
  	}
-@@ -1621,6 +1724,8 @@ namespace rsx
+@@ -1621,6 +1745,8 @@ namespace rsx
  			zcull_ctrl->sync(this);
  		}
  
-+		r2_poll_deferred_labels(true); // R2PORT: labels queued before this sync point land now
++		r2_poll_deferred_labels(!r2_zcull_exactfast()); // R2PORT: labels queued before this sync point land now (R2_ZCULL_EXACTFAST: only those whose reports are in; set_reference drains the rest)
 +
  		// Fragment constants may have been updated
  		m_ctx->graphics_state |= rsx::pipeline_state::fragment_constants_dirty;
  
-@@ -1638,6 +1743,211 @@ namespace rsx
+@@ -1638,6 +1764,277 @@ namespace rsx
  		m_renderer->on_sync_hint(hint, payload);
  	}
  
@@ -11861,6 +11896,39 @@ index a572df4..900184b 100644
 +		return on;
 +	}
 +
++	// R2PORT: R2_ZCULL_EXACTFAST (default on, 0 = off; only with relaxed ZCULL, the R2 default, and R2_ZCULL_DEFER on).
++	// Relaxed ZCULL wrote a pipe-flushing label (back-end label, NV406E release) at once, ahead of the occlusion reports
++	// issued before it, so guest code that waits for the label and then reads the reports read last frame's values
++	// (objects judged hidden for a frame: popping). Strict ZCULL ("Exact", R2_ZCULL=sync) kept the order but made the
++	// RSX thread wait for the GPU at every flip, at sync points and whenever the FIFO went idle: each wait read EVERY
++	// claimed report, i.e. a command-buffer submit plus a fence wait for the GPU to finish all queued work (heli rp7:
++	// 14 ms/frame, 48 -> 33 fps). Here the labels are queued behind their reports as in strict mode (same values and
++	// order the guest sees), but nothing waits unless the guest itself waits on one of them:
++	//   - reports still retire without blocking (relaxed update, crit/idle flush submits);
++	//   - flip, sync points and an idle FIFO only poll (labels land as soon as their reports are in) and submit;
++	//   - a blocking drain (an NV406E acquire that cannot pass, the flip semaphore, a label older than
++	//     R2_ZCULL_EXACTFAST_MS / two flips, exit) reads only the reports in front of the newest queued label.
++	static bool r2_zcull_exactfast()
++	{
++		static const bool on = []
++		{
++			const char* v = std::getenv("R2_ZCULL_EXACTFAST");
++			return !(v && v[0] == '0');
++		}();
++		return on && g_cfg.video.relaxed_zcull_sync && !g_cfg.video.disable_zcull_queries && r2_zcull_defer_enabled();
++	}
++
++	static u64 r2_zcull_exactfast_max_us()
++	{
++		static const u64 us = []
++		{
++			const char* v = std::getenv("R2_ZCULL_EXACTFAST_MS");
++			const long long ms = v && *v ? std::atoll(v) : 50;
++			return static_cast<u64>(std::max(1ll, ms)) * 1000;
++		}();
++		return us;
++	}
++
 +	bool thread::r2_try_defer_label(u32 address, u32 data, bool flush_pipe)
 +	{
 +		const bool queued = !m_r2_deferred_labels.empty();
@@ -11871,7 +11939,7 @@ index a572df4..900184b 100644
 +
 +		u64 target = queued ? m_r2_deferred_labels.back().target : 0;
 +
-+		if (flush_pipe && r2_zcull_defer_enabled() && !g_cfg.video.relaxed_zcull_sync &&
++		if (flush_pipe && r2_zcull_defer_enabled() && (!g_cfg.video.relaxed_zcull_sync || r2_zcull_exactfast()) &&
 +			zcull_ctrl->has_pending() && zcull_ctrl->r2_has_critical())
 +		{
 +			if (const u32 claimed = zcull_ctrl->r2_claimed_count())
@@ -11895,9 +11963,19 @@ index a572df4..900184b 100644
 +			zcull_ctrl->r2_hint_newest(this);
 +		}
 +
-+		m_r2_deferred_labels.push_back({ address, data, target, m_r2_flip_seq });
++		m_r2_deferred_labels.push_back({ address, data, target, m_r2_flip_seq, get_system_time() });
 +		r2prof::addx(r2prof::zc_deferred);
 +		return true;
++	}
++
++	// R2PORT: tail of a deferred label store, same as the immediate path in write_gcm_label (nv47_sync.hpp):
++	// R3_SEMFIX release bookkeeping after the store, the SPURS wake (R3_SEMWAKE / R2_SEMWAKE), then the guest kick
++	static void r2_deferred_label_landed(u32 address)
++	{
++		if (g_semfix_base) semfix_note_rsx_landed(address);
++		if (const auto wake = g_rsx_label_wake_hook) wake(address);
++		else spu_coh_notify_range(address, 4); // R3PORT PORT_NOTIFY_ALL_WRITES
++		port_guest_kick(address);
 +	}
 +
 +	void thread::r2_poll_deferred_labels(bool block)
@@ -11912,7 +11990,12 @@ index a572df4..900184b 100644
 +			r2prof::addx(r2prof::zc_drain_block);
 +			r2prof::scope_x r2prof_scope(r2prof::zc_drain_ns);
 +
-+			if (zcull_ctrl->has_pending())
++			if (r2_zcull_exactfast())
++			{
++				// Only the reports in front of the newest queued label
++				zcull_ctrl->r2_retire_until(this, m_r2_deferred_labels.back().target);
++			}
++			else if (zcull_ctrl->has_pending())
 +			{
 +				zcull_ctrl->sync(this);
 +			}
@@ -11921,8 +12004,7 @@ index a572df4..900184b 100644
 +			for (const auto& l : m_r2_deferred_labels)
 +			{
 +				vm::write<atomic_t<RsxSemaphore>>(l.address, l.data);
-+				spu_coh_notify_range(l.address, 4); // R3PORT PORT_NOTIFY_ALL_WRITES
-+				port_guest_kick(l.address); // PORT RSX_LABEL_KICK
++				r2_deferred_label_landed(l.address);
 +			}
 +
 +			m_r2_deferred_labels.clear();
@@ -11940,8 +12022,7 @@ index a572df4..900184b 100644
 +		{
 +			const auto& l = m_r2_deferred_labels.front();
 +			vm::write<atomic_t<RsxSemaphore>>(l.address, l.data);
-+			spu_coh_notify_range(l.address, 4); // R3PORT PORT_NOTIFY_ALL_WRITES
-+			port_guest_kick(l.address); // PORT RSX_LABEL_KICK
++			r2_deferred_label_landed(l.address);
 +			m_r2_deferred_labels.pop_front();
 +			r2prof::addx(r2prof::zc_released);
 +		}
@@ -11965,6 +12046,26 @@ index a572df4..900184b 100644
 +		const u64 cur = m_r2_flip_seq++;
 +		if (m_r2_deferred_labels.empty())
 +		{
++			return;
++		}
++
++		if (r2_zcull_exactfast())
++		{
++			// R2_ZCULL_EXACTFAST: the frame's labels keep their place behind the reports and land when those are in;
++			// only a label from two flips ago (or older than R2_ZCULL_EXACTFAST_MS) is waited for here
++			r2_poll_deferred_labels(false);
++			if (!m_r2_deferred_labels.empty())
++			{
++				const auto& f = m_r2_deferred_labels.front();
++				if (f.flip_seq + 2 <= cur || get_system_time() - f.queued_us >= r2_zcull_exactfast_max_us())
++				{
++					r2_poll_deferred_labels(true);
++					return;
++				}
++
++				if (zcull_ctrl->has_pending()) zcull_ctrl->r2_hint_newest(this);
++				r2prof::addx(r2prof::zc_flip_carried, m_r2_deferred_labels.size());
++			}
 +			return;
 +		}
 +
@@ -12052,7 +12153,7 @@ index a572df4..900184b 100644
  	bool thread::is_fifo_idle(const context* ctx) const
  	{
  		const auto channel = ctx->fifo.ctrl;
-@@ -1761,8 +2071,42 @@ namespace rsx
+@@ -1761,8 +2158,42 @@ namespace rsx
  
  		if (kill_itself)
  		{
@@ -12097,7 +12198,7 @@ index a572df4..900184b 100644
  		}
  
  		// Error. Should reset the queue
-@@ -1770,6 +2114,7 @@ namespace rsx
+@@ -1770,6 +2201,7 @@ namespace rsx
  		fifo_ret_addr = saved_fifo_ret;
  		std::this_thread::sleep_for(2ms);
  		fifo_ctrl->abort();
@@ -12105,7 +12206,7 @@ index a572df4..900184b 100644
  
  		if (std::exchange(m_ctx->in_begin_end, false) && !REGS(m_ctx)->current_draw_clause.empty())
  		{
-@@ -2095,7 +2440,7 @@ namespace rsx
+@@ -2095,7 +2527,7 @@ namespace rsx
  		switch (request_code)
  		{
  		case rsx::mm_backend_ctrl::cmd_mm_flush:
@@ -12114,7 +12215,7 @@ index a572df4..900184b 100644
  			break;
  		default:
  			if (!m_renderer->on_renderctl(request_code, args))
-@@ -2168,6 +2513,26 @@ namespace rsx
+@@ -2168,6 +2600,26 @@ namespace rsx
  
  	void thread::on_frame_end(context* ctx, u32 buffer, bool forced)
  	{
@@ -12141,7 +12242,7 @@ index a572df4..900184b 100644
  		bool pause_emulator = false;
  
  		// MM sync. This is a pre-emptive operation, so we can use a deferred request.
-@@ -2192,7 +2557,7 @@ namespace rsx
+@@ -2192,7 +2644,7 @@ namespace rsx
  			frame_capture.replay_commands.push_back(std::move(replay_cmd));
  			capture::capture_display_tile_state(this, frame_capture.replay_commands.back());
  		}
@@ -12150,7 +12251,7 @@ index a572df4..900184b 100644
  		{
  			capture_current_frame = false;
  
-@@ -2226,7 +2591,29 @@ namespace rsx
+@@ -2226,7 +2678,29 @@ namespace rsx
  			}
  		}
  
@@ -12181,7 +12282,7 @@ index a572df4..900184b 100644
  		{
  			// NOTE: This is a workaround for buggy games.
  			// Some applications leave the zpass/stats gathering active but don't use the information.
-@@ -2277,9 +2664,29 @@ namespace rsx
+@@ -2277,9 +2751,29 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  
@@ -12213,7 +12314,7 @@ index a572df4..900184b 100644
  
  	void thread::request_renderer_update()
 diff --git a/rpcs3/Emu/RSX/RSXThread.h b/rpcs3/Emu/RSX/RSXThread.h
-index 7f134af..7462f45 100644
+index 7f134af..b2cea90 100644
 --- a/rpcs3/Emu/RSX/RSXThread.h
 +++ b/rpcs3/Emu/RSX/RSXThread.h
 @@ -129,6 +129,16 @@ namespace rsx
@@ -12247,7 +12348,7 @@ index 7f134af..7462f45 100644
  
 +		// R2PORT: deferred GCM labels (R2_ZCULL_DEFER). A pipe-flushing label release that would wait for ZCULL
 +		// reports on the GPU is queued instead and written once the reports it follows have retired.
-+		struct r2_deferred_label { u32 address; u32 data; u64 target; u64 flip_seq; };
++		struct r2_deferred_label { u32 address; u32 data; u64 target; u64 flip_seq; u64 queued_us; };
 +		std::deque<r2_deferred_label> m_r2_deferred_labels;
 +		u64 m_r2_flip_seq = 0; // R2PORT: flips seen by flip_command (deferred-label age)
 +		void r2_flip_drain_deferred_labels(); // R2PORT: flip-time drain with R2_ZCULL_FLIP_LAG
@@ -12262,7 +12363,7 @@ index 7f134af..7462f45 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..9d74af6 100644
+index 8f61814..21878dc 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
 @@ -3,6 +3,39 @@
@@ -12386,7 +12487,7 @@ index 8f61814..9d74af6 100644
  
 -		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type)
 +		void ZCULL_control::r2_pop_retired(usz processed)
- 		{
++		{
 +			for (usz i = 0; i < processed; ++i)
 +			{
 +				r2_sink_unref(m_pending_writes[i].sink); // PORT: RSX_ZCULL_FIND_FAST
@@ -12421,7 +12522,7 @@ index 8f61814..9d74af6 100644
 +		}
 +
 +		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type, bool discard_active)
-+		{
+ 		{
 +			port_rcpu_scope r2_rc(RC_ZCULL); // R3PORT: PORT_RSX_CPU_PROF
  			if (!(type & CELL_GCM_ZPASS_PIXEL_CNT))
  			{
@@ -12623,7 +12724,7 @@ index 8f61814..9d74af6 100644
  					}
  					else
  					{
-@@ -738,28 +894,212 @@ namespace rsx
+@@ -738,28 +894,235 @@ namespace rsx
  
  			if (processed)
  			{
@@ -12821,21 +12922,43 @@ index 8f61814..9d74af6 100644
 +			for (auto& v : m_pk_stat) v = 0;
 +		}
 +
++		// R2PORT: R2_ZCULL_EXACTFAST (see thread::r2_poll_deferred_labels)
++		void ZCULL_control::r2_retire_until(::rsx::thread* ptimer, u64 target)
++		{
++			r2_hint_newest(ptimer);
++			while (m_r2_retired < target && !m_pending_writes.empty())
++			{
++				const u32 claimed = r2_claimed_count();
++				if (!claimed)
+ 				{
+-					m_pending_writes.clear();
++					break;
+ 				}
+ 
+-				ptimer->async_tasks_pending -= processed;
++				// update() force-reads in order up to the first write to this sink, then retires what is ready
++				const usz last = static_cast<usz>(std::min<u64>(target - m_r2_retired, claimed) - 1);
++				const u64 before = m_r2_retired;
++				update(ptimer, m_pending_writes[last].sink);
++				if (m_r2_retired == before)
++				{
++					break;
++				}
++			}
++		}
++
 +		// R2PORT: same reverse scan as sync()
 +		void ZCULL_control::r2_hint_newest(::rsx::thread* ptimer)
 +		{
 +			for (auto It = m_pending_writes.rbegin(); It != m_pending_writes.rend(); ++It)
 +			{
 +				if (It->sink && It->query && It->query->num_draws)
- 				{
--					m_pending_writes.clear();
--				}
++				{
 +					if (It->query->sync_tag > m_sync_tag)
 +					{
 +						ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = It->query });
 +					}
- 
--				ptimer->async_tasks_pending -= processed;
++
 +					break;
 +				}
  			}
@@ -12847,7 +12970,7 @@ index 8f61814..9d74af6 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -858,6 +1198,15 @@ namespace rsx
+@@ -858,6 +1221,15 @@ namespace rsx
  			query_search_result result{};
  			u32 stat_id = umax;
  
@@ -12863,7 +12986,7 @@ index 8f61814..9d74af6 100644
  			for (auto It = m_pending_writes.crbegin(); It != m_pending_writes.crend(); ++It)
  			{
  				if (stat_id != umax) [[unlikely]]
-@@ -958,6 +1307,36 @@ namespace rsx
+@@ -958,6 +1330,36 @@ namespace rsx
  		void ZCULL_control::on_report_completed(vm::addr_t address)
  		{
  			const auto location = rsx::classify_location(address);
@@ -12900,7 +13023,7 @@ index 8f61814..9d74af6 100644
  			if (!m_pages_accessed[location])
  			{
  				const auto page_address = utils::page_start(static_cast<u32>(address));
-@@ -983,7 +1362,11 @@ namespace rsx
+@@ -983,7 +1385,11 @@ namespace rsx
  		{
  			// Externally synchronized
  			rsx_log.warning("Reports area at location %s was accessed. ZCULL optimizations will be disabled.", location_tostring(location));
@@ -12913,7 +13036,7 @@ index 8f61814..9d74af6 100644
  
  			// Unlock pages
  			for (auto& p : m_locked_pages[location])
-@@ -1005,6 +1388,12 @@ namespace rsx
+@@ -1005,6 +1411,12 @@ namespace rsx
  			}
  
  			m_locked_pages[location].clear();
@@ -12926,7 +13049,7 @@ index 8f61814..9d74af6 100644
  		}
  
  		bool ZCULL_control::on_access_violation(u32 address)
-@@ -1018,6 +1407,53 @@ namespace rsx
+@@ -1018,6 +1430,53 @@ namespace rsx
  				return false;
  			}
  
@@ -12981,7 +13104,7 @@ index 8f61814..9d74af6 100644
  			{
  				reader_lock lock(m_pages_mutex);
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..53ec5ce 100644
+index d262cec..1e815a7 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
 @@ -9,8 +9,10 @@
@@ -13152,7 +13275,7 @@ index d262cec..53ec5ce 100644
  
  			// Forcefully flushes all
  			void sync(class ::rsx::thread* ptimer);
-@@ -222,6 +333,66 @@ namespace rsx
+@@ -222,6 +333,69 @@ namespace rsx
  			// Check for pending writes
  			bool has_pending() const { return !m_pending_writes.empty(); }
  
@@ -13167,6 +13290,9 @@ index d262cec..53ec5ce 100644
 +			bool r2_has_critical() const { return m_critical_reports_in_flight != 0; }
 +			// Submits the newest claimed query to the GPU so that the reports retire without a later hard sync
 +			void r2_hint_newest(class ::rsx::thread* ptimer);
++			// R2PORT: R2_ZCULL_EXACTFAST. Blocking read of the oldest claimed reports until m_r2_retired >= target (only the
++			// reports a deferred label waits for; strict sync() reads every claimed report).
++			void r2_retire_until(class ::rsx::thread* ptimer, u64 target);
 +			// R2PORT: RSX_ZCULL_CRIT_FLUSH_US. Claim timestamp (us) of the oldest claimed query not yet hinted, 0 = none.
 +			// RSX_ZCULL_OU_RESUME (default 1, 0 = full scan): a claimed write that is skipped here (no query, no draws, or
 +			// already hinted) stays skipped: claimed queries are ended (num_draws/sync_tag fixed) and m_sync_tag only grows.
