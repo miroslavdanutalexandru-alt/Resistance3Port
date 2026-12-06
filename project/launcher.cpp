@@ -1033,6 +1033,12 @@ static void register_test_options()
                "at normal size there; enlarged half-size effect and anti-aliased pictures could cover a shadow map and "
                "show as black blocks (explosions, dark patches). On: those keep the normal size too. Off: the old way.",
                "RSX_FX_SMAP_ALL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Gfx.cpp RSX_FX_SMAP_SURF: every scaled surface of a half-size / 4-sample bind checked (issue #41, shared with R2)
+    add_option(SEC_PC, "t_fxsmapsurf", "Dark bodies fix 2  (all surfaces)",
+               "Dead bodies or the gun still nearly black with the two fixes above on. They only checked the first colour "
+               "image of an enlarged effect or anti-aliased pass for shared shadow-map memory. On: the pass's depth "
+               "buffer and every colour image are checked too. Off: the old check.",
+               "RSX_FX_SMAP_SURF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_a2csoft", "Grass squares fix  (soft see-through edges)",
                "Ground grass and plant cards were drawn as solid squares with their background showing. On: their "
                "see-through part uses a fine pattern that sticks to the surface (the upscaler smooths it), like the "

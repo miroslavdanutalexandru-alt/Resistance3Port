@@ -26831,10 +26831,10 @@ index 0000000..4df809b
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..394111b
+index 0000000..21ba44d
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3131 @@
+@@ -0,0 +1,3157 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -27785,6 +27785,29 @@ index 0000000..394111b
 +		}
 +		return false;
 +	}
++
++	// RSX_FX_SMAP_SURF (default 1, 0 = old: colour slot 0 only; same switch as R2): the shadow-map overlap test of a
++	// x2 / x4 bind covers every surface the bind scales: the active colour slots (MRT 0-3, from the surface target, not
++	// the stale addresses of unused slots) and the depth-stencil buffer. The old test read color_addresses[0] only, so
++	// a half-size / 4-sample pass whose depth buffer (or 2nd-4th colour target) lives over shadow-map memory was still
++	// scaled unchecked and the light pass met the scaled surface instead of the map (GitHub #41, dark bodies).
++	bool fx_smap_surf_on()
++	{
++		static const bool on = [] { const char* e = std::getenv("RSX_FX_SMAP_SURF"); return !e || !*e || std::atoi(e) != 0; }();
++		return on;
++	}
++
++	// whether any scaled surface of the bind overlaps a recorded shadow map (h: guest rows of the colour / depth memory)
++	bool smap_overlaps_bind(const rsx::framebuffer_layout& L, u32 h, u32 frame)
++	{
++		if (!fx_smap_surf_on()) return smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, h, frame);
++		for (const u8 index : rsx::utility::get_rtt_indexes(L.target))
++		{
++			if (L.color_addresses[index] && smap_overlaps(L.color_addresses[index], L.color_pitch[index], L.width, h, frame))
++				return true;
++		}
++		return L.zeta_address && smap_overlaps(L.zeta_address, L.zeta_pitch, L.width, h, frame);
++	}
 +}
 +
 +void VKGSRender::r2gx_bind(int phase)
@@ -27961,7 +27984,10 @@ index 0000000..394111b
 +
 +	if ((c.fx >= 2 || (fx_smap_all_on() && (c.fx || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
 +		(L.depth_format == rsx::surface_depth_format2::z16_uint || L.depth_format == rsx::surface_depth_format2::z16_float) &&
-+		L.width && L.height && L.width <= 2048 && L.height <= 2048)
++		L.width && L.height && L.width <= 2048 && L.height <= 2048 &&
++		// RSX_FX_SMAP_SURF: shadow maps are 1-sample; recording a colour-less multi-sample Z16 pass would make its own
++		// depth "overlap a shadow map" in smap_overlaps_bind and block its x2 scale
++		(!fx_smap_surf_on() || L.aa_mode == rsx::surface_antialiasing::center_1_sample))
 +		smap_note(L.zeta_address, L.zeta_pitch, L.width, L.height, st.frame);
 +
 +	const auto& cfg = RSX(m_ctx)->resolution_scaling_config;
@@ -28013,7 +28039,7 @@ index 0000000..394111b
 +		k = 2;
 +		aa_full = true;
 +		// the guest memory of a 4-sample target is its 2x2 sample grid: twice the rows
-+		if (fx_smap_all_on() && fx_smap_skip_on() && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, 2 * L.height, st.frame))
++		if (fx_smap_all_on() && fx_smap_skip_on() && smap_overlaps_bind(L, 2 * L.height, st.frame))
 +		{
 +			static u32 logged_aa = 0;
 +			if (logged_aa < 4)
@@ -28057,7 +28083,7 @@ index 0000000..394111b
 +			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) k = 2;
 +			else if (c.fx >= 2 && std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) k = 4;
 +		}
-+		if ((k == 4 || (k == 2 && fx_smap_all_on())) && fx_smap_skip_on() && smap_overlaps(L.color_addresses[0], L.color_pitch[0], L.width, L.height, st.frame))
++		if ((k == 4 || (k == 2 && fx_smap_all_on())) && fx_smap_skip_on() && smap_overlaps_bind(L, L.height, st.frame))
 +		{
 +			static u32 logged_skip = 0;
 +			if (logged_skip < 4)
