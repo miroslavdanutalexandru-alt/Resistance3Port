@@ -938,6 +938,13 @@ static void register_test_options()
                "Finished visibility checks are removed from the front of the list instead of moving the whole list "
                "each time. Same picture. Off: the old way.",
                "RSX_ZCULL_RETIRE_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXThread.cpp R2_ZCULL_EXACTFAST (deferred labels with relaxed ZCULL)
+    add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
+               "The renderer tells the game it has finished a batch of drawing only once the visibility results "
+               "from that batch are in, so the game never reads last frame's results and objects stop popping in and "
+               "out. It only waits for the graphics card when the game itself waits for such a batch, so it costs "
+               "almost no speed. Off: the old fast mode (objects can pop for a frame).",
+               "R2_ZCULL_EXACTFAST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // vkutils/device.cpp (patch): RSX_VK_PUSH_DESC, on since 0.3.0 (RPCS3 #19384 idea)
     add_option(SEC_PC, "t_pushdesc", "Cheaper texture binding per draw  (performance)",
                "The renderer hands each draw's textures to the GPU driver directly instead of first filling a "
