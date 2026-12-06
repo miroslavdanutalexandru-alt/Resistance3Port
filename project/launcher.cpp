@@ -958,6 +958,20 @@ static void register_test_options()
                "instead of to zero. On: a dip keeps the last bright value and fades it out over the hold time. Off: "
                "the flicker fix alone.",
                "R3_OCC_FLARE_SMOOTH", { {"On  (fix)", "1"}, {"Off  (old)", ""} }, 0);
+    // r3_hot.cpp occ_flare_hold, R3_OCC_FLARE_AVG (fa_sample; window from VKR2Upscaler.cpp r2aa_jitter_cycle)
+    add_option(SEC_PC, "t_flareavg", "Lens flare flicker fix (upscaler jitter)",
+               "With DLSS / FSR / XeSS the camera moves by a fraction of a pixel every frame. A small, far or half-hidden "
+               "light (or one at the edge of the screen) then covers a different number of pixels in each frame, so its "
+               "flare flickered or pulsed. On: each light's visibility is averaged over one full jitter cycle, so it stays "
+               "steady. A light that really goes behind a wall fades out over a fraction of a second. Replaces the two "
+               "flare fixes above while an upscaler is on. Off: the old behaviour.",
+               "R3_OCC_FLARE_AVG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKQueryPool.cpp allocate_query, R3_QUERY_FRESH (port of R2_QUERY_FRESH)
+    add_option(SEC_PC, "t_query_fresh", "Flicker fix: fresh visibility-check slots",
+               "The graphics code reused a visibility-check slot without clearing it, so a check could read the old "
+               "result of another object: lens flares and objects could flash or vanish for a frame. On: a slot is "
+               "only reused after it was cleared. Off: the old behaviour.",
+               "R3_QUERY_FRESH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // spu_channels.c semfix_wait_cap_us, R3_SEMFIX_CIRC_SEED
     add_option(SEC_PC, "t_semfixseed", "Aim blur freeze, first of the session",
                "When you aim down the sights, the graphics chip waits for the aim-blur job, and sometimes that job only "

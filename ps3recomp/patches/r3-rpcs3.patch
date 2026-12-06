@@ -650,10 +650,10 @@ index 3b3c9a0..2dfbe81 100644
 +endif()
 diff --git a/README.port.md b/README.port.md
 new file mode 100644
-index 0000000..9cf57cb
+index 0000000..1cc3e56
 --- /dev/null
 +++ b/README.port.md
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,111 @@
 +# Vendored RPCS3 RSX (Resistance 2 port)
 +
 +Origin: https://github.com/RPCS3/rpcs3 at commit `eee3f0f`, licensed GPLv2 (see `LICENSE`).
@@ -686,6 +686,8 @@ index 0000000..9cf57cb
 +| `rpcs3/Emu/RSX/VK/VKPipelineCompiler.cpp` | `r2port::g_pipe_compiler_threads` sizes the auto compiler pool (set by the bridge from the CPU profile); workers are named "RSX.W shader" so the port's placement keeper runs them below normal priority. |
 +| `rpcs3/Emu/RSX/VK/VKGSRender.cpp` (`on_framebuffer_bound`) | Round 2: the write-color-buffers copy is skipped when the surface being unbound is bound again by this bind (no readback can see it in between). `R2_FBB_KEEP_WCB=1` restores upstream. Sub-timers for the rebind (aa/dlss hooks, surface cache, WCB, locks, renderpass). |
 +| `rpcs3/Emu/RSX/VK/VKQueryPool.cpp/.h` | Round 2: ZCULL query results are read in one `vkGetQueryPoolResults` call over the contiguous run of ended queries (`poke_query_run`); fault flush requests are served while waiting (`g_r2_query_wait_hook`). |
++| `rpcs3/Emu/RSX/VK/VKQueryPool.cpp/.h`, `VK/vkutils/query_pool.hpp` | `R3_QUERY_FRESH` (default on, `0` = old; port of R2's `R2_QUERY_FRESH`): the free-slot FIFO could hand out a slot already used in the current pool before the pool was reset (`vkCmdResetQueryPool` runs only on a new pool), so the batched `poke_query_run` read could return that slot's earlier, still-"available" result for another draw's query (a lens flare's ZPASS count from some other object). Now a slot used in the current pool generation rolls over to a fresh pool first. |
++| `rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp` (`r2aa_jitter_cycle`) | Frames in one camera-jitter cycle (`RSX_AA_PHASES`, 0 when not jittered) for the game's `R3_OCC_FLARE_AVG` (`project/r3_hot.cpp`, via `r2rsx_aa_jitter_cycle` in the bridge): each light's occlusion value is averaged over one cycle, so lens flares no longer flicker with the sub-pixel jitter. |
 +| `rpcs3/Emu/RSX/RSXThread.cpp/.h`, `NV47/HW/nv47_sync.hpp`, `nv406e.cpp`, `rsx_methods.cpp`, `RSXZCULL.cpp/.h` | Round 3: deferred GCM labels (`R2_ZCULL_DEFER`, default on; `0` = upstream). A pipe-flushing label release that would block on the GPU for critical ZCULL reports is queued with the count of reports in front of it, and written from the main loop once `ZCULL_control::m_r2_retired` reaches it. Later labels queue behind it (order kept). `thread::sync()`, flip, NV406E acquire that would wait, renderer reset and exit drain the queue the upstream (blocking) way. Not used with relaxed ZCULL sync or host GPU labels. |
 +| `rpcs3/Emu/RSX/VK/VKGSRender.cpp` (`get_occlusion_query_result`), `VKGSRenderTypes.hpp` | Round 3: a blocking ZCULL read sleeps on the command buffer's fence (`vkWaitForFences`, 250 µs slices, fault flushes served between) instead of spinning on query results. |
 +| `rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp`, `Program/ProgramStateCache.cpp` | Round 3: the program cache hint is dropped only on a ucode change/rehash; state-only changes are rechecked by `invalidate_*_program()` (`compare_properties`). `R2_PROG_HINT=0` = upstream. `cache_fragment_program` now copies `texcoord_centroid_mask`, which `compare_properties` checks. |
@@ -20135,7 +20137,7 @@ index 4328522..bccb820 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKQueryPool.cpp b/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
-index 885e5ae..f79c899 100644
+index 885e5ae..ecdffe6 100644
 --- a/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKQueryPool.cpp
 @@ -1,4 +1,5 @@
@@ -20154,7 +20156,23 @@ index 885e5ae..f79c899 100644
  
  namespace vk
  {
-@@ -164,11 +168,86 @@ namespace vk
+@@ -68,6 +72,7 @@ namespace vk
+ 		{
+ 			m_available_slots.push_back(i);
+ 		}
++		m_r2_slot_gen.resize(num_entries, 0);
+ 	}
+ 
+ 	query_pool_manager::~query_pool_manager()
+@@ -101,6 +106,7 @@ namespace vk
+ 		// From spec: "After query pool creation, each query must be reset before it is used."
+ 		vkCmdResetQueryPool(cmd, *m_current_query_pool.get(), 0, m_current_query_pool->size());
+ 		m_pool_lifetime_counter = m_current_query_pool->size();
++		++m_r2_pool_gen; // R3PORT: R3_QUERY_FRESH
+ 	}
+ 
+ 	void query_pool_manager::reallocate_pool(vk::command_buffer& cmd)
+@@ -164,11 +170,86 @@ namespace vk
  	void query_pool_manager::end_query(vk::command_buffer& cmd, u32 index)
  	{
  		vkCmdEndQuery(cmd, *query_slot_status[index].pool, index);
@@ -20242,7 +20260,7 @@ index 885e5ae..f79c899 100644
  	}
  
  	u32 query_pool_manager::get_query_result(u32 index)
-@@ -176,13 +255,16 @@ namespace vk
+@@ -176,13 +257,16 @@ namespace vk
  		// Check for cached result
  		auto& query_info = query_slot_status[index];
  
@@ -20261,8 +20279,54 @@ index 885e5ae..f79c899 100644
  				poke_query(query_info, index, result_flags);
  			}
  		}
+@@ -217,7 +301,20 @@ namespace vk
+ 
+ 	u32 query_pool_manager::allocate_query(vk::command_buffer& cmd)
+ 	{
+-		if (!m_pool_lifetime_counter)
++		// R3PORT: R3_QUERY_FRESH (default 1, 0 = old; port of R2_QUERY_FRESH). The lifetime counter caps the allocations per
++		// pool, not the uses of one slot: a slot freed while other slots stay held comes back round the FIFO within the
++		// same pool and is begun again without a reset. Until the GPU executes its new vkCmdEndQuery, vkGetQueryPoolResults
++		// sees the previous use's availability bit and count; poke_query_run reads ended slots of the unsubmitted command
++		// buffer and cached that old count as this report's final result. A lens-flare probe then got another draw's
++		// pixel count (a flash, or 0 = no flare) for one frame. Start a fresh (reset) pool instead of handing out a slot
++		// already used in the current one.
++		static const bool r3_fresh = []
++		{
++			const char* e = std::getenv("R3_QUERY_FRESH");
++			return !(e && e[0] == '0');
++		}();
++		if (!m_pool_lifetime_counter ||
++			(r3_fresh && m_current_query_pool && !m_available_slots.empty() && m_r2_slot_gen[m_available_slots.front()] == m_r2_pool_gen))
+ 		{
+ 			// Pool is exhaused, create a new one
+ 			// This is basically a driver-level pool reset without synchronization
+@@ -227,6 +324,15 @@ namespace vk
+ 				vk::end_renderpass(cmd);
+ 			}
+ 
++			// R3PORT: R3_QUERY_FRESH early rollover. The pool took size() references and only free_query releases
++			// them, so release the ones of the never-allocated slots; the pool is then disposed once its last
++			// outstanding query is freed (or right away in reallocate_pool).
++			if (m_pool_lifetime_counter)
++			{
++				m_current_query_pool->r2_release_unused(m_pool_lifetime_counter);
++				m_pool_lifetime_counter = 0;
++			}
++
+ 			reallocate_pool(cmd);
+ 		}
+ 
+@@ -236,6 +342,7 @@ namespace vk
+ 
+ 			const auto result = m_available_slots.front();
+ 			m_available_slots.pop_front();
++			m_r2_slot_gen[result] = m_r2_pool_gen;
+ 			return result;
+ 		}
+ 
 diff --git a/rpcs3/Emu/RSX/VK/VKQueryPool.h b/rpcs3/Emu/RSX/VK/VKQueryPool.h
-index 3427f2c..43ae668 100644
+index 3427f2c..b9ddc73 100644
 --- a/rpcs3/Emu/RSX/VK/VKQueryPool.h
 +++ b/rpcs3/Emu/RSX/VK/VKQueryPool.h
 @@ -6,6 +6,10 @@
@@ -20284,9 +20348,12 @@ index 3427f2c..43ae668 100644
  			u32 data;
  		};
  
-@@ -50,7 +55,8 @@ namespace vk
+@@ -49,8 +54,11 @@ namespace vk
+ 
  		vk::render_device* owner = nullptr;
  		std::vector<query_slot_info> query_slot_status;
++		std::vector<u32> m_r2_slot_gen; // R3PORT: R3_QUERY_FRESH, pool generation each slot was last allocated in
++		u32 m_r2_pool_gen = 0;
  
 -		bool poke_query(query_slot_info& query, u32 index, VkQueryResultFlags flags);
 +		bool poke_query(query_slot_info& query, u32 index, VkQueryResultFlags flags);
@@ -34241,10 +34308,10 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..5c8694f
+index 0000000..f379257
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12612 @@
+@@ -0,0 +1,12618 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -41381,6 +41448,12 @@ index 0000000..5c8694f
 +	bool r2aa_active()
 +	{
 +		return r2cfg().mode && !g_r2.disabled;
++	}
++	int r2aa_jitter_cycle()
++	{
++		// R3_OCC_FLARE_AVG (r3_hot.cpp via r2rsx_aa_jitter_cycle): frames in one cycle of the Halton jitter, 0 = no jitter
++		if (!r2cfg().mode || g_r2.disabled || !r2cfg().jitter || r2cfg().jit_scale == 0.f) return 0;
++		return std::clamp(r2cfg().phases, 1, 64);
 +	}
 +	bool r2aa_light_tex_pending()
 +	{
@@ -59152,6 +59225,23 @@ index 834c777..b9e2682 100644
  
  	// Tracking for host memory objects. Allocated count is more important than actual memory amount.
  	void vmm_notify_object_allocated(vmm_allocation_pool pool);
+diff --git a/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp b/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
+index a600a46..fc19855 100644
+--- a/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
++++ b/rpcs3/Emu/RSX/VK/vkutils/query_pool.hpp
+@@ -37,6 +37,12 @@ namespace vk
+ 			ref_count.release(static_cast<s32>(m_size));
+ 		}
+ 
++		// R3PORT: R3_QUERY_FRESH. Drop the references of slots that will never be handed out of this pool
++		void r2_release_unused(u32 count)
++		{
++			ref_count -= static_cast<s32>(count);
++		}
++
+ 		operator VkQueryPool()
+ 		{
+ 			return m_query_pool;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp b/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp
 index 2fd2dc0..0def34b 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/swapchain.cpp

@@ -63,6 +63,7 @@ extern "C" uint32_t r2rsx_occ_spec_pending(void);
 extern "C" uint64_t r2rsx_occ_nw_arm(void);                   /* rpcs3_bridge: R3_OCC_NOWAIT catch-up fence */
 extern "C" int r2rsx_occ_nw_passed(uint64_t seq0);
 extern "C" void r2rsx_occ_nw_disarm(void);
+extern "C" int r2rsx_aa_jitter_cycle(void);                   /* rpcs3_bridge: R3_OCC_FLARE_AVG window, 0 = no jitter */
 
 namespace {
 
@@ -665,6 +666,54 @@ NwRec g_fh_ra[kNwEnt], g_fh_rb[kNwEnt];
 std::atomic<long long> g_fh_sets{0}, g_fh_held{0}, g_fh_vis{0}, g_fh_dips{0};
 unsigned long long g_fh_next = 0;
 
+/* ---- R3_OCC_FLARE_AVG (default 1; 0 = off) ------------------------------------------------------------------------
+   The root fix for the flicker above, replacing the hold / smooth while the scene is jittered. The probe already
+   gets the same sub-pixel shift as the jittered depth copy it tests against (RSX_AA_OCC_JITTER; RSX_AA_PROBE_DIAG
+   shows every probe SHIFTED), so the count is exact for that phase, but a box of a few pixels (far light, light
+   at the screen edge, light partly behind cover) still covers a different number of pixel centres in each of the
+   RSX_AA_PHASES jitter phases (and the occluder edges in the reduced-scale depth copy step by ~1.5 output pixels):
+   the count, and so the flare's brightness / visibility (flag = max(count - thr, 0)), cycles with the jitter. With
+   18 phases (DLSS/FSR Quality) a 12-frame hold / fading peak still saw-tooths. The jitter sequence walks all phases
+   once per cycle (Halton, jit_seq % phases), so each drawable's value averaged over the last cycle (N frames, N from
+   the renderer) is independent of the phase: the same steady value every frame. Per table entry like the hold.
+   A drawable with any visible sample in the window stays visible (>= 1); something that went fully behind a wall
+   fades out over N frames. Not jittered (no upscaler / RSX_AA_JITTER_SCALE=0): exact counts / the hold as before. */
+int g_fa_on = 0;
+constexpr int kFaMax = 64;
+struct FaRing { uint32_t gen; uint32_t f[kFaMax]; uint32_t v[kFaMax]; };
+FaRing g_fa_ra[kNwEnt], g_fa_rb[kNwEnt];
+uint32_t g_fa_gen = 1;
+int g_fa_n = 0;   /* window of the current generation */
+std::atomic<long long> g_fa_sets{0}, g_fa_changed{0};
+
+/* frames in one jitter cycle (2..64) when the average applies now, else 0 */
+int fa_window()
+{
+    if (!g_fa_on) return 0;
+    int n = r2rsx_aa_jitter_cycle();
+    if (n <= 1) return 0;
+    if (n > kFaMax) n = kFaMax;
+    if (n != g_fa_n) { g_fa_n = n; g_fa_gen++; }   /* new cycle length: start every window afresh */
+    return n;
+}
+
+/* records v for this frame and returns the average over the last n frames' samples */
+uint32_t fa_sample(FaRing& r, uint32_t frame, uint32_t v, int n)
+{
+    if (r.gen != g_fa_gen) { memset(&r, 0, sizeof r); r.gen = g_fa_gen; }
+    const uint32_t s = frame % kFaMax;
+    r.f[s] = frame ? frame : 1u; r.v[s] = v;   /* a later read of the same frame replaces it */
+    uint64_t sum = 0; uint32_t cnt = 0;
+    for (int k = 0; k < n; k++) {
+        const uint32_t fk = frame - (uint32_t)k, sk = fk % kFaMax;
+        if (r.f[sk] != (fk ? fk : 1u)) continue;   /* not sampled that frame (set not read, or a ring wrap) */
+        sum += r.v[sk]; cnt++;
+    }
+    if (!sum || !cnt) return 0;
+    const uint64_t a = (sum + cnt / 2) / cnt;
+    return a ? (uint32_t)a : 1u;
+}
+
 /* 1: set b evaluated and marked read (or the report wait timed out: nothing written, as the lifted timeout);
    0: layout unexpected, run the lifted body */
 int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint64_t* ts, uint32_t rep)
@@ -690,11 +739,19 @@ int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint6
         st_be32(flags + (idx << 2), v);
         if (idx < kNwCap) { g_nw_mval[idx] = v; g_nw_mgen[idx] = gen; }
     }
-    long long held = 0, vis = 0, dips = 0;
+    long long held = 0, vis = 0, dips = 0, avgd = 0;
+    const int fa_n = fa_window();
     nw_tables(b, cap, [&](int t, uint32_t i, uint32_t idx, uint32_t) {
         if (g_nw_mgen[idx] != gen) return;
-        NwRec& r = (t ? g_fh_rb : g_fh_ra)[i];
         const uint32_t v = g_nw_mval[idx];
+        if (fa_n) {   /* R3_OCC_FLARE_AVG: replaces the hold / smooth while jittered */
+            const uint32_t a = fa_sample((t ? g_fa_rb : g_fa_ra)[i], frame, v, fa_n);
+            if (a != v) { st_be32(flags + (idx << 2), a); avgd++; }
+            if (a) vis++;
+            return;
+        }
+        if (!g_fh_frames) return;
+        NwRec& r = (t ? g_fh_rb : g_fh_ra)[i];
         const uint32_t age = frame - r.frame;
         const bool recent = r.frame && age <= (uint32_t)g_fh_frames;
         if (g_fh_smooth && recent && v < r.val) {
@@ -719,13 +776,16 @@ int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint6
     g_fh_held.fetch_add(held, std::memory_order_relaxed);
     g_fh_vis.fetch_add(vis, std::memory_order_relaxed);
     g_fh_dips.fetch_add(dips, std::memory_order_relaxed);
-    {   /* every 10 s while the hold is on */
+    if (fa_n) { g_fa_sets.fetch_add(1, std::memory_order_relaxed); g_fa_changed.fetch_add(avgd, std::memory_order_relaxed); }
+    {   /* every 10 s while the hold is on (the average alone logs nothing) */
         const unsigned long long now = GetTickCount64();
-        if (now >= g_fh_next) {
+        if (g_fh_frames && now >= g_fh_next) {
             g_fh_next = now + 10000;
             fprintf(stderr, "[occ] flare hold: sets %lld, drawables visible %lld, kept visible by the hold %lld "
-                            "(R3_OCC_FLARE_HOLD=%d frames, 0 = off), dips raised %lld (R3_OCC_FLARE_SMOOTH=%d)\n",
-                    g_fh_sets.load(), g_fh_vis.load(), g_fh_held.load(), g_fh_frames, g_fh_dips.load(), g_fh_smooth);
+                            "(R3_OCC_FLARE_HOLD=%d frames, 0 = off), dips raised %lld (R3_OCC_FLARE_SMOOTH=%d), "
+                            "jitter-averaged sets %lld / values changed %lld (R3_OCC_FLARE_AVG=%d, window %d)\n",
+                    g_fh_sets.load(), g_fh_vis.load(), g_fh_held.load(), g_fh_frames, g_fh_dips.load(), g_fh_smooth,
+                    g_fa_sets.load(), g_fa_changed.load(), g_fa_on, g_fa_n);
         }
     }
     return 1;
@@ -801,10 +861,13 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
         if (g_fh_frames < 0) g_fh_frames = 0;
         if (g_fh_frames > 60) g_fh_frames = 60;
         g_fh_smooth = env_int("R3_OCC_FLARE_SMOOTH", 0) != 0;
-        if (g_fh_frames && (g_occ_block != 1 || g_sp_on || g_nw_on || g_occ_partial)) {
-            fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD: off (needs R3_OCC_BLOCKING=1, R3_OCC_NOWAIT=0, RSX_OCC_SPEC_VISIBLE=0 "
-                            "and R3_OCC_TIMEOUT_PARTIAL=0)\n");
+        g_fa_on = env_int("R3_OCC_FLARE_AVG", 1) != 0;
+        if (g_occ_block != 1 || g_sp_on || g_nw_on || g_occ_partial) {
+            if (g_fh_frames)
+                fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD: off (needs R3_OCC_BLOCKING=1, R3_OCC_NOWAIT=0, RSX_OCC_SPEC_VISIBLE=0 "
+                                "and R3_OCC_TIMEOUT_PARTIAL=0)\n");
             g_fh_frames = 0;
+            g_fa_on = 0;
         }
         if (g_fh_frames)
             fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD=%d: a light / object whose occlusion count drops to hidden stays at its "
@@ -824,7 +887,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
                 g_occ_markon ? "on" : "off", g_occ_fence);
         g_occ_next.store(GetTickCount64() + 10000);
     }
-    if (g_occ_us < 0 && !g_occ_skip && !g_occ_latelog && !g_occ_gw && !g_sp_on && !g_nw_on && !g_nw_pend && !g_nw_tail && !g_fh_frames) return 0;
+    if (g_occ_us < 0 && !g_occ_skip && !g_occ_latelog && !g_occ_gw && !g_sp_on && !g_nw_on && !g_nw_pend && !g_nw_tail && !g_fh_frames && !g_fa_on) return 0;
     const bool lifted_only = g_occ_us < 0 && !g_occ_skip;   /* R3_OCC_BLOCKING=1: count only, then the lifted body */
 
     /* same address arithmetic as the lifted entry; anything unexpected runs the lifted body */
@@ -868,7 +931,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
             const int r = occ_nw_step((uint32_t)ctx->lr, obj, b, frame, ts, rep);
             if (r >= 0) return r;
         }
-        if (g_fh_frames && !h && !g_nw_on && !g_nw_pend && !g_nw_tail && occ_flare_hold(obj, b, frame, ts, rep)) return 1;
+        if ((g_fh_frames || fa_window()) && !h && !g_nw_on && !g_nw_pend && !g_nw_tail && occ_flare_hold(obj, b, frame, ts, rep)) return 1;
         /* R3_OCC_LATE_LOG: is the last report of the set already written when the game asks (ready), or does the
            game's own wait have to block on the RSX (late)? For ready sets, how many reports cull (count <= thr). */
         if (*ts) {
