@@ -42,6 +42,8 @@ uint64_t r2rsx_flips_executed(void);   /* UINT64_MAX when the RPCS3 renderer is 
 uint64_t r2rsx_occ_nw_arm(void);
 int r2rsx_occ_nw_passed(uint64_t seq0);
 void r2rsx_occ_nw_disarm(void);
+/* R3_OCC_FLARE_AVG: frames in one cycle of the upscaler's camera jitter, 0 = the scene is not jittered / no renderer */
+int r2rsx_aa_jitter_cycle(void);
 /* RSX_STALL_DIAG: 1 once per stall when may_report (GET unchanged for stall_ms, PUT elsewhere) with a one-line report in out; 0 otherwise / no renderer. */
 int r2rsx_stall_poll(unsigned stall_ms, int may_report, char* out, unsigned cap);
 uint64_t r2rsx_vblank_count(void);

@@ -76,6 +76,7 @@ namespace r2port
 namespace rsx::FIFO { bool inline_active(); } // RSXFIFO.cpp (RSX_FIFO_INLINE)
 namespace rsx { bool r2_zcull_idle_flush_enabled(); } // RSXThread.cpp (RSX_ZCULL_IDLE_FLUSH)
 namespace vk { bool r2_sampler_cache_active(); bool r2_vtx_reuse_active(); bool r2_ibind_skip_active(); bool r2_vprun_fast_active(); } // VKDraw.cpp / VKVertexBuffers.cpp (RSX_SAMPLER_CACHE, RSX_VTX_REUSE, RSX_IBIND_SKIP, RSX_VPRUN_FAST)
+namespace vk { int r2aa_jitter_cycle(); } // VKR2Upscaler.cpp (R3_OCC_FLARE_AVG)
 
 namespace rsx
 {
@@ -1574,6 +1575,13 @@ extern "C" int r2rsx_occ_nw_passed(uint64_t seq0)
 extern "C" void r2rsx_occ_nw_disarm(void)
 {
 	if (s_up) rsx::reports::g_guest_wait.nw_want.store(0, std::memory_order_relaxed);
+}
+
+// PORT: R3_OCC_FLARE_AVG. Frames in one cycle of the DLSS/FSR/XeSS camera jitter (RSX_AA_PHASES), 0 when the scene is
+// not jittered (no upscaler, RSX_AA_JITTER=0 / RSX_AA_JITTER_SCALE=0) or the renderer is not up.
+extern "C" int r2rsx_aa_jitter_cycle(void)
+{
+	return s_up ? vk::r2aa_jitter_cycle() : 0;
 }
 
 extern "C" uint32_t r2rsx_current_display_buffer(void)
