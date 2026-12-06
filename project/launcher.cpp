@@ -1028,6 +1028,13 @@ static void register_test_options()
                "from the graphics thread and the game. On: it only waits busily right after real work, and only "
                "30 microseconds on CPUs with fewer than 8 threads. Off: old behaviour.",
                "R3_OFFLOAD_SPINFIX", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp: om_classify per-candidate work cached once per frame (R2_OBJMV_CACHE), identical results
+    add_option(SEC_PC, "t_objmv_cache", "Faster DLSS motion analysis  (frame rate)",
+               "With DLSS / FSR the renderer works out which objects moved by comparing each draw with last frame's "
+               "copies of the same object. It recomputed every copy's screen position and looked it up again for every "
+               "comparison. On: each copy's screen position and the list of copies are worked out once per frame. "
+               "Exactly the same results, less renderer-helper time in busy scenes. Off: old behaviour.",
+               "R2_OBJMV_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
