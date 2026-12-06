@@ -11079,10 +11079,10 @@ index d0611bc..39cecd9 100644
  	}
  }
 diff --git a/rpcs3/Emu/RSX/RSXOffload.cpp b/rpcs3/Emu/RSX/RSXOffload.cpp
-index 493fc8c..9cc6c8c 100644
+index 493fc8c..5a9a247 100644
 --- a/rpcs3/Emu/RSX/RSXOffload.cpp
 +++ b/rpcs3/Emu/RSX/RSXOffload.cpp
-@@ -1,12 +1,16 @@
+@@ -1,18 +1,33 @@
  #include "stdafx.h"
 +#include "port_backoff.h"
  
@@ -11099,7 +11099,35 @@ index 493fc8c..9cc6c8c 100644
  
  #include <thread>
  #include "util/asm.hpp"
-@@ -68,6 +72,11 @@ namespace rsx
+ 
+ namespace rsx
+ {
++	// R3_OFFLOAD_SPINFIX=0: the old Offloader idle poll (200 us on every CPU, also after an empty timed-out wait)
++	static bool spinfix_on()
++	{
++		static const bool on = []
++		{
++			const char* e = std::getenv("R3_OFFLOAD_SPINFIX");
++			return !(e && (e[0] == '0' || e[0] == 'n' || e[0] == 'N' || e[0] == 'f' || e[0] == 'F' || ((e[0] == 'o' || e[0] == 'O') && (e[1] == 'f' || e[1] == 'F'))));
++		}();
++		return on;
++	}
++
+ 	struct dma_manager::offload_thread
+ 	{
+ 		lf_queue<transport_packet> m_work_queue;
+@@ -40,8 +55,10 @@ namespace rsx
+ 
+ 			while (thread_ctrl::state() != thread_state::aborting)
+ 			{
++				bool had_work = false;
+ 				for (auto&& job : m_work_queue.pop_all())
+ 				{
++					had_work = true;
+ 					m_current_job = &job;
+ 
+ 					switch (job.type)
+@@ -68,6 +85,11 @@ namespace rsx
  						rsx::get_current_renderer()->renderctl(job.aux_param0, job.src);
  						break;
  					}
@@ -11111,7 +11139,7 @@ index 493fc8c..9cc6c8c 100644
  					default: fmt::throw_exception("Unreachable");
  					}
  
-@@ -79,7 +88,36 @@ namespace rsx
+@@ -79,7 +101,41 @@ namespace rsx
  				if (m_enqueued_count.load() == m_processed_count.load())
  				{
  					m_processed_count.notify_all();
@@ -11129,9 +11157,14 @@ index 493fc8c..9cc6c8c 100644
 +						// R3_RSX_MT keeps this thread busier; on < 8 logical CPUs an idle poll steals a core
 +						// from the PPU / SPU threads, so give the core away sooner (blocking wait below).
 +						if (rsx::port_mt::enabled() && !ps3_host_prio_boost()) return 50;
++						// R3PORT R3_OFFLOAD_SPINFIX (default 1): 30 us below 8 logical CPUs. On the #33 i5-7300HQ (4 threads) the
++						// Offloader took 44-57% of a core in play while rsx::thread, busy 96-99%, got only 66-78% CPU.
++						if (spinfix_on() && !ps3_host_prio_boost()) return 30;
 +						return 200;
 +					}();
-+					if (spin_us && !m_work_queue)
++					// R3_OFFLOAD_SPINFIX: poll only after real jobs. A wait that timed out (1 ms, below) with an empty queue
++					// re-armed the poll: 200 us every 1.2 ms = 14-18% of a core with no draws at all (#33 logs).
++					if (spin_us && !m_work_queue && (had_work || !spinfix_on()))
 +					{
 +						const u64 t0 = get_system_time();
 +						while (!m_work_queue && get_system_time() - t0 < spin_us && thread_ctrl::state() != thread_state::aborting)
@@ -11149,7 +11182,7 @@ index 493fc8c..9cc6c8c 100644
  				}
  			}
  
-@@ -96,10 +134,18 @@ namespace rsx
+@@ -96,10 +152,18 @@ namespace rsx
  		m_thread = std::make_shared<named_thread<offload_thread>>();
  	}
  
@@ -11169,7 +11202,7 @@ index 493fc8c..9cc6c8c 100644
  		{
  			std::memcpy(dst, src.data(), length);
  		}
-@@ -112,7 +158,7 @@ namespace rsx
+@@ -112,7 +176,7 @@ namespace rsx
  
  	void dma_manager::copy(void *dst, void *src, u32 length) const
  	{
@@ -11178,7 +11211,7 @@ index 493fc8c..9cc6c8c 100644
  		{
  			const u32 vm_addr = vm::try_get_addr(src).first;
  			rsx::reservation_lock<true, 1> rsx_lock(vm_addr, length, g_cfg.video.strict_rendering_mode && vm_addr);
-@@ -149,6 +195,15 @@ namespace rsx
+@@ -149,6 +213,15 @@ namespace rsx
  		m_thread->m_work_queue.push(request_code, args);
  	}
  
@@ -11194,7 +11227,7 @@ index 493fc8c..9cc6c8c 100644
  	// Synchronization
  	bool dma_manager::is_current_thread() const
  	{
-@@ -178,16 +233,18 @@ namespace rsx
+@@ -178,16 +251,18 @@ namespace rsx
  				return false;
  			}
  
@@ -11215,7 +11248,7 @@ index 493fc8c..9cc6c8c 100644
  		}
  
  		return true;
-@@ -233,6 +290,9 @@ namespace rsx
+@@ -233,6 +308,9 @@ namespace rsx
  			address = m_current_job->dst;
  			range = get_index_count(static_cast<rsx::primitive_type>(m_current_job->aux_param0), m_current_job->length) * sizeof(u32);
  			break;
@@ -11225,7 +11258,7 @@ index 493fc8c..9cc6c8c 100644
  		default:
  			fmt::throw_exception("Unreachable");
  		}
-@@ -240,3 +300,169 @@ namespace rsx
+@@ -240,3 +318,169 @@ namespace rsx
  		return utils::address_range32::start_length(vm::get_addr(address), range);
  	}
  }

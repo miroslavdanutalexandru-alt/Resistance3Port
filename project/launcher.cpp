@@ -1014,6 +1014,13 @@ static void register_test_options()
                "those copies had read the texture, so the game could reuse that memory and the copy took wrong "
                "pixels (squares or hard-edged sprites up close). On: those paths wait for the copies first. Off: old.",
                "RSX_MT_DRAIN_IDLE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXOffload.cpp: Offloader idle poll only after real jobs; 30 us below 8 logical CPUs (#33)
+    add_option(SEC_PC, "t_offloadspin", "Less idle spinning on 4-core CPUs  (frame rate)",
+               "A renderer helper thread kept a CPU core busy while it waited for work: 200 microseconds after each "
+               "job, and again every millisecond with no work at all. On a 4-core CPU that took up to half a core "
+               "from the graphics thread and the game. On: it only waits busily right after real work, and only "
+               "30 microseconds on CPUs with fewer than 8 threads. Off: old behaviour.",
+               "R3_OFFLOAD_SPINFIX", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
