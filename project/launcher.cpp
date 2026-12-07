@@ -973,6 +973,13 @@ static void register_test_options()
                "steady. A light that really goes behind a wall fades out over a fraction of a second. Replaces the two "
                "flare fixes above while an upscaler is on. Off: the old behaviour.",
                "R3_OCC_FLARE_AVG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r3_hot.cpp occ_flare_hold -> fr_average, R3_OCC_FLARE_RATIO (light record vis/ref probes, func_0075F370)
+    add_option(SEC_PC, "t_flareratio", "Lens flare brightness flicker fix (upscaler jitter)",
+               "Goes with the Lens flare flicker fix (needs it On). A flare's brightness comes from two more visibility checks "
+               "per light (how much of the light is visible compared with its full size). Those were not averaged, so with "
+               "DLSS / FSR / XeSS the flare could still pulse brighter and dimmer while staying on. On: both checks are "
+               "averaged over the same jitter cycle, so the brightness stays steady. Off: the old behaviour.",
+               "R3_OCC_FLARE_RATIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKQueryPool.cpp allocate_query, R3_QUERY_FRESH (port of R2_QUERY_FRESH)
     add_option(SEC_PC, "t_query_fresh", "Flicker fix: fresh visibility-check slots",
                "The graphics code reused a visibility-check slot without clearing it, so a check could read the old "

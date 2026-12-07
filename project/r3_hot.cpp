@@ -686,6 +686,19 @@ uint32_t g_fa_gen = 1;
 int g_fa_n = 0;   /* window of the current generation */
 std::atomic<long long> g_fa_sets{0}, g_fa_changed{0};
 
+/* ---- R3_OCC_FLARE_RATIO (default 1; 0 = off; works with R3_OCC_FLARE_AVG) -------------------------------------------
+   The average above only covers the flags of tables A / B (each drawable's on/off value). A light's flare
+   brightness comes from two more probes per light record (func_0075F370 loc_0075F630..0075F6CC; queued by
+   func_0074DE78 mode 0 / 1): L = *(table A +0xC) + slot * 0x1C0 (slot = table A entry byte +1), vis index
+   u16 L+0x180+2*set, reference index u16 L+0x188+2*set, brightness = clamp(flags[vis] / (flags[ref] + 1) - 0.15,
+   0, 0.85) * 1.17647. Those pairs were left raw, so the ratio still swung with the jitter phase (the vis box moves
+   with the jitter; a few-pixel box covers a different number of pixel centres per phase) and the flare's
+   brightness pulsed even though its on/off flag was steady. Both probes are averaged over the same jitter
+   cycle here (per table A entry), so the ratio is the phase-independent coverage ratio. */
+int g_fr_on = 0;
+FaRing g_fr_vis[kNwEnt], g_fr_ref[kNwEnt];
+std::atomic<long long> g_fr_pairs{0};
+
 /* frames in one jitter cycle (2..64) when the average applies now, else 0 */
 int fa_window()
 {
@@ -712,6 +725,31 @@ uint32_t fa_sample(FaRing& r, uint32_t frame, uint32_t v, int n)
     if (!sum || !cnt) return 0;
     const uint64_t a = (sum + cnt / 2) / cnt;
     return a ? (uint32_t)a : 1u;
+}
+
+/* R3_OCC_FLARE_RATIO: averages the light records' vis / reference probe flags of set b (this evaluation only) */
+long long fr_average(int32_t b, uint32_t cap, uint32_t gen, uint32_t frame, uint32_t flags, int n)
+{
+    if (b >= 4 || !span_ok(kNwTabA, 0x48)) return 0;   /* 4 u16 per field (+0x180 / +0x188) */
+    const uint32_t na = ld_be32(kNwTabA + 0x34), ba = ld_be32(kNwTabA + 0x0), lb = ld_be32(kNwTabA + 0xC);
+    if ((int32_t)na <= 0 || na > kNwEnt || !span_ok(kNwTabA + 0x48, 8 * (uint64_t)((na + 63) / 64)) ||
+        !span_ok(ba, 0x80 * (uint64_t)na))
+        return 0;
+    long long pairs = 0;
+    for (uint32_t i = 0; i < na; i++) {
+        if (!(ld_be64(kNwTabA + 0x48 + 8 * (i >> 6)) & (1ull << (i & 63)))) continue;
+        const uint32_t e = ba + 0x80 * i, slot = vm_base[e + 1];
+        if (!(ld_be16(e + 4) & 0xC0) || slot == 0xFF) continue;
+        const uint32_t L = lb + slot * 0x1C0;
+        if (!span_ok(L + 0x180, 0x10)) continue;
+        const uint32_t iv = ld_be16(L + 0x180 + 2 * b), ir = ld_be16(L + 0x188 + 2 * b);
+        if (iv >= cap || ir >= cap || g_nw_mgen[iv] != gen || g_nw_mgen[ir] != gen) continue;
+        /* raw values of this evaluation (two entries sharing a slot see the same input) */
+        st_be32(flags + (iv << 2), fa_sample(g_fr_vis[i], frame, g_nw_mval[iv], n));
+        st_be32(flags + (ir << 2), fa_sample(g_fr_ref[i], frame, g_nw_mval[ir], n));
+        pairs++;
+    }
+    return pairs;
 }
 
 /* 1: set b evaluated and marked read (or the report wait timed out: nothing written, as the lifted timeout);
@@ -772,6 +810,7 @@ int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint6
         else if (recent) { st_be32(flags + (idx << 2), r.val); held++; }
     });
     st_be16(obj + 0x6, (uint16_t)(ld_be16(obj + 0x6) | (1u << b)));   /* marked read: func_0074EAB0 loc_0074EB24 */
+    if (fa_n && g_fr_on) g_fr_pairs.fetch_add(fr_average(b, cap, gen, frame, flags, fa_n), std::memory_order_relaxed);
     g_fh_sets.fetch_add(1, std::memory_order_relaxed);
     g_fh_held.fetch_add(held, std::memory_order_relaxed);
     g_fh_vis.fetch_add(vis, std::memory_order_relaxed);
@@ -783,9 +822,10 @@ int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint6
             g_fh_next = now + 10000;
             fprintf(stderr, "[occ] flare hold: sets %lld, drawables visible %lld, kept visible by the hold %lld "
                             "(R3_OCC_FLARE_HOLD=%d frames, 0 = off), dips raised %lld (R3_OCC_FLARE_SMOOTH=%d), "
-                            "jitter-averaged sets %lld / values changed %lld (R3_OCC_FLARE_AVG=%d, window %d)\n",
+                            "jitter-averaged sets %lld / values changed %lld (R3_OCC_FLARE_AVG=%d, window %d), "
+                            "flare ratio pairs averaged %lld (R3_OCC_FLARE_RATIO=%d)\n",
                     g_fh_sets.load(), g_fh_vis.load(), g_fh_held.load(), g_fh_frames, g_fh_dips.load(), g_fh_smooth,
-                    g_fa_sets.load(), g_fa_changed.load(), g_fa_on, g_fa_n);
+                    g_fa_sets.load(), g_fa_changed.load(), g_fa_on, g_fa_n, g_fr_pairs.load(), g_fr_on);
         }
     }
     return 1;
@@ -862,6 +902,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
         if (g_fh_frames > 60) g_fh_frames = 60;
         g_fh_smooth = env_int("R3_OCC_FLARE_SMOOTH", 0) != 0;
         g_fa_on = env_int("R3_OCC_FLARE_AVG", 1) != 0;
+        g_fr_on = env_int("R3_OCC_FLARE_RATIO", 1) != 0;
         if (g_occ_block != 1 || g_sp_on || g_nw_on || g_occ_partial) {
             if (g_fh_frames)
                 fprintf(stderr, "[occ] R3_OCC_FLARE_HOLD: off (needs R3_OCC_BLOCKING=1, R3_OCC_NOWAIT=0, RSX_OCC_SPEC_VISIBLE=0 "
