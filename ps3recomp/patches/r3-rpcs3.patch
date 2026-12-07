@@ -23781,10 +23781,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..2ee7405
+index 0000000..eed40d7
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,2846 @@
+@@ -0,0 +1,2877 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -23901,7 +23901,10 @@ index 0000000..2ee7405
 +		bool menu_off = true;  // off while the game's look code is idle (menus, movies, loading)
 +		bool cap = true;       // Reflex frame cap so rendered x N stays under the refresh rate
 +		bool yflip = true;     // clip-space y up for the Streamline matrices
-+		int cut_reset = 1;     // R2_DLSS_FG_CUT_RESET: reset on cuts the upscaler holds (pfg_cut_reset)
++		// R3_DLSS_FG_CUT_RESET: reset frame generation on cuts the upscaler holds (pfg_cut_reset). 2 (default, as R2): every held
++		// cut, at once: the upscaler keeps its history (RSX_AA_CUT_PARALLAX_GAP) and only resets a real cut after its depth check,
++		// frames later; frame generation interpolating across a cut is worse than one reset frame on a false one. 1: untrusted only.
++		int cut_reset = 2;
 +		int cam_reset = 1;     // R3_DLSS_FG_CAM_RESET: reset on moving frames with an untrusted camera motion (pfg_cam_reset)
 +		bool cam_ident = false; // R2_DLSS_FG_CAM_IDENT=1: identity clipToPrevClip (R1's constants; the vectors carry all motion)
 +		float depth_sep = 40.f; // R2_DLSS_FG_DEPTH_SEP: minRelativeLinearDepthObjectSeparation (Streamline default 40)
@@ -23910,6 +23913,7 @@ index 0000000..2ee7405
 +		// On by default (as R2 / R1); R3_DLSS_FG_REAL_CAMERA=0 = the old fixed camera
 +		bool real_cam = true;
 +		unsigned gap = 2; // R?_DLSS_FG_GAP: scene-less frames mid-play that resume without the warm-up (pfg_streak_gap; 0 = old)
++		unsigned scene_hold = PFG_SCENE_HOLD; // R3_DLSS_FG_SCENE_HOLD: scene-less frames DLSS-G stays on through as reset frames (pfg_scene_hold_step; 0 = off)
 +		int pace = PFG_PACE_VRR; // FSR 3 present pacer (PORT_FG_PACE)
 +		// R?_DLSS_FG_REFLEX_IDS: Reflex / PCL frame id of a present. 1: the game frame it shows (finished game frames are
 +		// queued at SIMULATION_END, as VKR2PcExtras.cpp's own Reflex markers do); 0: the newest game frame (old). The RSX
@@ -23948,9 +23952,10 @@ index 0000000..2ee7405
 +			r.menu_off = penv_int("DLSS_FG_MENU_OFF", 1) != 0;
 +			r.cap = penv_int("DLSS_FG_CAP", 1) != 0;
 +			r.yflip = penv_int("DLSS_FG_YFLIP", 1) != 0;
-+			r.cut_reset = penv_int("DLSS_FG_CUT_RESET", 1);
++			r.cut_reset = penv_int("DLSS_FG_CUT_RESET", 2);
 +			r.cam_reset = std::clamp(penv_int("DLSS_FG_CAM_RESET", 1), 0, 2);
 +			r.gap = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_GAP", 2), 0, 8));
++			r.scene_hold = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_SCENE_HOLD", static_cast<int>(PFG_SCENE_HOLD)), 0, 600));
 +			r.cam_ident = penv_int("DLSS_FG_CAM_IDENT", 0) != 0;
 +			r.real_cam = penv_int("DLSS_FG_REAL_CAMERA", 1) != 0;
 +		r.limit_fps = std::clamp(penv_int("DLSS_FG_LIMIT_FPS", 0), 0, 1000);
@@ -25082,6 +25087,11 @@ index 0000000..2ee7405
 +
 +		// state across frames
 +		bool prev_on = false;
++		// R3_DLSS_FG_SCENE_HOLD: scene-less frames still allowed on (pfg_scene_hold_step); this frame is such a held
++		// reset frame / the last one was (its successor resets too: its vectors are against an older frame)
++		unsigned scene_hold = 0;
++		bool held = false, held_prev = false;
++		u32 held_total = 0;
 +		u32 bad_status_frames = 0;
 +		std::string reason;
 +		unsigned long long reason_ms = 0;
@@ -25153,6 +25163,8 @@ index 0000000..2ee7405
 +		f.depth.reset(); f.mv.reset(); f.hud.reset();
 +		f.b0.reset(); f.b1.reset(); f.hudless.reset(); f.ui.reset(); f.count.reset(); f.hold.reset();
 +		f.scene = f.hud_started = f.have_b0 = f.ready = false;
++		f.scene_hold = 0; // the last depth / vectors are gone
++		f.held = false;
 +	}
 +
 +	bool storage_ok(VkFormat fmt)
@@ -25334,8 +25346,18 @@ index 0000000..2ee7405
 +	{
 +		auto& f = g_fg;
 +		f.want_on = false;
++		f.held = false;
 +		const unsigned gap_was = f.gap;
-+		f.streak = pfg_streak_gap(f.streak, f.scene, &f.gap, fgcfg().gap);
++		// R3_DLSS_FG_SCENE_HOLD (DLSS-G only; FSR 3 has its own hold, PFG_FX_HOLD): a scene-less frame soon after one that
++		// generated stays on as a reset frame; its streak is kept, so the next scene frame needs no warm-up either
++		const unsigned hold_max = fx_usable() ? 0u : fgcfg().scene_hold;
++		bool hold = false;
++		if (!f.scene)
++		{
++			hold = fg_usable() && f.depth && f.mv && f.have_b0 && pfg_scene_hold_step(&f.scene_hold, 0, 0, hold_max);
++			if (!hold) f.scene_hold = 0;
++		}
++		if (!hold) f.streak = pfg_streak_gap(f.streak, f.scene, &f.gap, fgcfg().gap);
 +		if (f.scene && gap_was && f.streak == PFG_WARMUP_FRAMES && fg_usable())
 +		{
 +			static u32 bridged = 0;
@@ -25359,7 +25381,7 @@ index 0000000..2ee7405
 +		const unsigned long long look_ms = g_r2_look_ms, play_ms = g_port_play_ms;
 +		const unsigned long long look = std::max(std::max(look_ms, play_ms), std::max(f.cam_ms, f.input_ms));
 +		pfg_gate_in g{};
-+		g.scene = f.scene;
++		g.scene = f.scene || hold;
 +		g.paused = g_r2pc_paused != 0;
 +		g.local_players = (g.scene && !g.paused) ? port_local_players() : 1; // only queried when it decides, as before
 +		g.scrgb = g_pc_hdr_active == 2;
@@ -25391,6 +25413,11 @@ index 0000000..2ee7405
 +		}
 +		set_reason(why);
 +		f.want_on = why.empty();
++		if (f.scene) pfg_scene_hold_step(&f.scene_hold, 1, f.want_on, hold_max);
++		else if (hold && !f.want_on) f.scene_hold = 0; // paused / menu / error: no holding on
++		f.held = hold && f.want_on;
++		if (f.held && ++f.held_total && fgcfg().debug && (f.held_total <= 4 || (f.held_total % 1000) == 0))
++			fglog("frame generation held through a scene-less frame as a reset frame (%u so far; R3_DLSS_FG_SCENE_HOLD=0 pauses instead)", f.held_total);
 +	}
 +}
 +
@@ -25405,7 +25432,9 @@ index 0000000..2ee7405
 +		{
 +			f.have_b0 = false;
 +			const u32 W = f.sc_extent.width, H = f.sc_extent.height;
-+			if (!f.scene || !src || !target || !f.sc_transfer || !W || !H || f.sc_format == VK_FORMAT_UNDEFINED) return;
++			// R3_DLSS_FG_SCENE_HOLD: a scene-less frame that may be held (fg_decide) needs its game image as HUD-less colour
++			const bool may_hold = f.scene_hold && f.prev_on && !fx_usable();
++			if (!(f.scene || may_hold) || !src || !target || !f.sc_transfer || !W || !H || f.sc_format == VK_FORMAT_UNDEFINED) return;
 +			if (vk::is_renderpass_open(cmd)) vk::end_renderpass(cmd);
 +			fg_ensure(f.b0, f.sc_format, W, H, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
 +			copy_from_target(cmd, target, layout, f.b0.get());
@@ -25448,7 +25477,7 @@ index 0000000..2ee7405
 +			logged = true;
 +		}
 +
-+		const bool split = fgcfg().hud && f.hud && f.hud_rt == src && !f.unsure && f.hud_draws &&
++		const bool split = fgcfg().hud && !f.held && f.hud && f.hud_rt == src && !f.unsure && f.hud_draws &&
 +			f.hud->info.format == src->info.format && f.hud->width() == src->width() && f.hud->height() == src->height();
 +
 +		// R3_DLSS_FG_HUD_HOLD (ported from R2): the HUD area of the last split frame the GPU accepted (under 2 s old)
@@ -25522,7 +25551,7 @@ index 0000000..2ee7405
 +		else compose(vk::get_compute_task<vk::r2fg_compose_pass<false>>());
 +		src->pop_layout(cmd);
 +		f.ui->change_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-+		if (hold_use && f.mv && f.rw && f.rh)
++		if (hold_use && !f.held && f.mv && f.rw && f.rh) // a held frame's vectors had their pass already
 +		{
 +			vk::insert_global_memory_barrier(cmd);
 +			f.mv->change_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
@@ -25874,7 +25903,7 @@ index 0000000..2ee7405
 +			fg_set_reflex_cap(on);
 +			if (on)
 +			{
-+				const bool reset = !f.prev_on || f.sc_new || f.reset;
++				const bool reset = !f.prev_on || f.sc_new || f.reset || f.held || f.held_prev;
 +				diag_reset = reset;
 +				sl::Resource depth = sl_res(f.depth.get()), mv = sl_res(f.mv.get());
 +				const sl::Extent scene_ext{ 0, 0, f.rw, f.rh };
@@ -26006,6 +26035,8 @@ index 0000000..2ee7405
 +		}
 +		g_r2fg_active = on ? static_cast<int>(n) : 0;
 +		f.prev_on = on;
++		f.held_prev = on && f.held;
++		f.held = false;
 +		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
 +		return res;
 +	}
@@ -26406,9 +26437,9 @@ index 0000000..2ee7405
 +				fglog("frame generation (FSR 3): %u frames on, HUD split on %u", f.frames_on, f.hud_frames);
 +		}
 +		g_r2fg_active = gen && x.on ? 2 : 0;
++		f.prev_on = gen && x.on; // before x.on is cleared (it read false after, always)
 +		x.prev_gen = gen;
 +		x.gen = x.on = x.frame_reset = false;
-+		f.prev_on = gen && x.on;
 +		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
 +		return res;
 +	}
@@ -26633,7 +26664,7 @@ index 0000000..2ee7405
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.h b/rpcs3/Emu/RSX/VK/VKR2FrameGen.h
 new file mode 100644
-index 0000000..a42eb75
+index 0000000..d708df7
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.h
 @@ -0,0 +1,78 @@
@@ -26682,7 +26713,7 @@ index 0000000..a42eb75
 +	void r2fg_tag_scene(vk::command_buffer& cmd, vk::viewable_image* depth, vk::viewable_image* mv, u32 rw, u32 rh,
 +		float jx, float jy, float mv_w, float mv_h, bool inverted, bool reset, const double* T, float zA, float zB);
 +	// VKR2Upscaler.cpp: a camera cut the upscaler keeps its history through (PFG_CUT_UNTRUSTED / PFG_CUT_HELD):
-+	// true when frame generation should reset on it anyway (R2_DLSS_FG_CUT_RESET, default 1 = untrusted ones)
++	// true when frame generation should reset on it anyway (R3_DLSS_FG_CUT_RESET, default 2 = all of them)
 +	bool r2fg_cut_reset(int kind);
 +	// VKR2Upscaler.cpp: this frame's camera motion is not a measurement (PFG_CAM_HELD / _GUESSED / _ZEROED) and the camera
 +	// moved moving_px render pixels: true when frame generation should reset (R3_DLSS_FG_CAM_RESET, default 1)
@@ -26717,10 +26748,10 @@ index 0000000..a42eb75
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
 new file mode 100644
-index 0000000..4df809b
+index 0000000..4648bc0
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,286 @@
 +/* R2PORT: Resistance 1/2/3 port addition (not upstream RPCS3).
 + * Frame generation decisions without any graphics API: the PORT_FG / PORT_FG_HUDLESS / PORT_FG_PACE selectors,
 + * the FSR 3 present pacer, the Reflex frame cap, the FSR 3 enable hold and the per-frame on/off gate.
@@ -26919,6 +26950,25 @@ index 0000000..4df809b
 +    const int bridge = *gap && *gap <= max_gap;
 +    *gap = 0u;
 +    return bridge ? PFG_WARMUP_FRAMES : streak + 1u;
++}
++
++/* R?_DLSS_FG_SCENE_HOLD (default PFG_SCENE_HOLD): a scene-less frame (the upscaler skipped it: R2 cutscenes lose
++   the scene on roughly every other frame) within max_hold frames of the last frame that generated with a scene keeps
++   generation on as a reset frame (the last depth / motion vectors, the whole game image as HUD-less colour) instead of
++   switching Streamline's mode off and on again, which drops presents and stutters. Menus, movies and loading screens
++   stay scene-less for longer than max_hold and still switch off. *hold: scene-less frames still allowed.
++   Returns 1 when this scene-less frame is held. max_hold 0 = off. */
++#define PFG_SCENE_HOLD 30u
++static inline int pfg_scene_hold_step(unsigned* hold, int scene, int gen_with_scene, unsigned max_hold)
++{
++    if (scene)
++    {
++        if (gen_with_scene) *hold = max_hold;
++        return 0;
++    }
++    if (!*hold) return 0;
++    (*hold)--;
++    return 1;
 +}
 +
 +/* R?_DLSS_FG_REAL_CAMERA: Streamline's camera constants (cameraPos / Right / Up / Fwd, FOV, aspect) from a
