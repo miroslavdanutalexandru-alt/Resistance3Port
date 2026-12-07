@@ -525,6 +525,13 @@ static void register_test_options()
                "game reads the real depth image back. Costs frame rate (more copies between graphics card and memory). "
                "Off: the old faster settings.",
                "RSX_ACC_BUFFERS", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp prepare_rtts depth_rebound_unchanged: R3_LAZY_READBACK
+    add_option(SEC_PC, "t_lazyrb", "Fewer depth readbacks  (accurate render-target memory)",
+               "With accurate render-target memory the depth image is written back to memory for the game. When the game "
+               "binds the same depth image again, the renderer started an early copy of it that was always thrown away "
+               "right after, and that copy forced extra work on the graphics card. On: no early copy then; the game still "
+               "gets the real depth image whenever it reads it. Off: the old behaviour.",
+               "R3_LAZY_READBACK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // Emu/RSX/port_strict.h: RSX_STRICT
     add_option(SEC_PC, "t_acc_strict", "Strict rendering  (RPCS3 accuracy)",
                "The accuracy parts of RPCS3's Strict Rendering Mode: exact texture reads of render targets, no "

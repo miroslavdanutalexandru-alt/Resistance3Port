@@ -15650,7 +15650,7 @@ index ea9144b..9005db1 100644
  	} binding_table;
  
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..f7d3713 100644
+index b101a27..4ce1d2c 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -21,10 +21,34 @@
@@ -17776,7 +17776,35 @@ index b101a27..f7d3713 100644
  		}
  
  		m_ctx->fb.surface_info[i].address = m_ctx->fb.surface_info[i].pitch = 0;
-@@ -2573,6 +4064,8 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2566,13 +4057,35 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+ 		m_ctx->fb.surface_info[i].samples = samples;
+ 	}
+ 
++	// R3PORT R3_LAZY_READBACK: same as rebound_unchanged for the depth surface (Write Depth Buffer on). A depth surface
++	// bound again over the same memory range is re-locked below as the active surface, and section create() drops the
++	// speculative copy / early ADS copy made here, so they only cost a queue flush. A CPU/SPU read still faults and
++	// reads the surface back then, as upstream. R3_LAZY_READBACK=0 restores the upstream behaviour.
++	static const bool r3_lazy_readback = [] { const char* e = std::getenv("R3_LAZY_READBACK"); return !(e && *e == '0'); }();
++	const auto depth_rebound_unchanged = [&](const rsx::gcm_framebuffer_info& old) -> bool
++	{
++		if (!r3_lazy_readback || r2_keep_wcb) return false;
++		return std::get<0>(res()->surface_cache.m_bound_depth_stencil) != 0 &&
++			std::get<1>(res()->surface_cache.m_bound_depth_stencil) &&
++			m_ctx->fb.layout.zeta_address == old.address && m_ctx->fb.layout.actual_zeta_pitch == old.pitch &&
++			m_ctx->fb.layout.width == old.width && m_ctx->fb.layout.height == old.height &&
++			m_ctx->fb.layout.depth_format == old.depth_format && samples == old.samples;
++	};
++
+ 	// Process depth surface as well
+ 	{
+-		if (m_ctx->fb.depth_surface_info.pitch && g_cfg.video.write_depth_buffer)
++		if (m_ctx->fb.depth_surface_info.pitch && g_cfg.video.write_depth_buffer &&
++			depth_rebound_unchanged(m_ctx->fb.depth_surface_info))
++		{
++			r2prof::addx(r2prof::fbb_wcb_skipped);
++		}
++		else if (m_ctx->fb.depth_surface_info.pitch && g_cfg.video.write_depth_buffer)
+ 		{
  			const utils::address_range32 surface_range = m_ctx->fb.depth_surface_info.get_memory_range();
  			res()->texture_cache.set_memory_read_flags(surface_range, rsx::memory_read_flags::flush_once);
  			res()->texture_cache.flush_if_cache_miss_likely(*m_current_command_buffer, surface_range);
@@ -17785,7 +17813,7 @@ index b101a27..f7d3713 100644
  		}
  
  		m_ctx->fb.depth_surface_info.address = m_ctx->fb.depth_surface_info.pitch = 0;
-@@ -2583,6 +4076,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2583,6 +4096,11 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		m_ctx->fb.depth_surface_info.samples = samples;
  	}
  
@@ -17797,7 +17825,7 @@ index b101a27..f7d3713 100644
  	// Bind created rtts as current fbo...
  	const auto draw_buffers = rsx::utility::get_rtt_indexes(m_ctx->fb.layout.target);
  	m_draw_buffers.clear();
-@@ -2618,11 +4116,28 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2618,11 +4136,28 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	// Before messing with memory properties, flush command queue if there are dma transfers queued up
  	if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  	{
@@ -17826,7 +17854,7 @@ index b101a27..f7d3713 100644
  		for (auto& surface : res()->surface_cache.superseded_surfaces)
  		{
  			res()->texture_cache.discard_framebuffer_memory_region(*m_current_command_buffer, surface->get_memory_range());
-@@ -2630,13 +4145,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2630,13 +4165,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.superseded_surfaces.clear();
  	}
@@ -17842,7 +17870,7 @@ index b101a27..f7d3713 100644
  
  			if (lock &&
  #ifdef TEXTURE_CACHE_DEBUG
-@@ -2666,13 +4182,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2666,13 +4202,14 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  
  		res()->surface_cache.orphaned_surfaces.clear();
  	}
@@ -17858,7 +17886,7 @@ index b101a27..f7d3713 100644
  		{
  			res()->texture_cache.lock_memory_region(
  				*m_current_command_buffer, res()->surface_cache.m_bound_render_targets[index].second, surface_range, true,
-@@ -2684,6 +4201,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2684,6 +4221,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  			res()->texture_cache.commit_framebuffer_memory_region(*m_current_command_buffer, surface_range);
  		}
  	}
@@ -17866,7 +17894,7 @@ index b101a27..f7d3713 100644
  
  	if (m_ctx->fb.depth_surface_info.address && m_ctx->fb.depth_surface_info.pitch)
  	{
-@@ -2701,6 +4219,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2701,6 +4239,16 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  		}
  	}
  
@@ -17883,7 +17911,7 @@ index b101a27..f7d3713 100644
  	std::vector<u8> input_attachments{};
  	if ((m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) &&
  		!m_ctx->draw_state.dirty.test(rsx::draw_state_t::group::fragment_program))
-@@ -2737,6 +4265,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
+@@ -2737,6 +4285,7 @@ bool VKGSRender::on_framebuffer_bound(const rsx::framebuffer_layout& layout)
  	m_draw_fbo->add_ref();
  
  	set_viewport();
@@ -17891,7 +17919,7 @@ index b101a27..f7d3713 100644
  	return true;
  }
  
-@@ -2758,11 +4287,28 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
+@@ -2758,11 +4307,28 @@ bool VKGSRender::on_renderctl(u32 request_code, void* args)
  
  bool VKGSRender::scaled_image_from_memory(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate)
  {
@@ -17920,7 +17948,7 @@ index b101a27..f7d3713 100644
  		if (m_current_command_buffer->flags & vk::command_buffer::cb_has_dma_transfer)
  		{
  			// A dma transfer has been queued onto this cb
-@@ -2826,20 +4372,65 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
+@@ -2826,20 +4392,65 @@ bool VKGSRender::check_occlusion_query_status(rsx::reports::occlusion_query_info
  	if (data.is_current(m_current_command_buffer))
  		return false;
  
@@ -17986,7 +18014,7 @@ index b101a27..f7d3713 100644
  			std::lock_guard lock(m_flush_queue_mutex);
  			flush_command_queue();
  
-@@ -2852,7 +4443,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
+@@ -2852,7 +4463,35 @@ void VKGSRender::get_occlusion_query_result(rsx::reports::occlusion_query_info*
  			busy_wait();
  		}
  
