@@ -1042,6 +1042,37 @@ static void register_test_options()
                "comparison. On: each copy's screen position and the list of copies are worked out once per frame. "
                "Exactly the same results, less renderer-helper time in busy scenes. Off: old behaviour.",
                "R2_OBJMV_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_decide: R3_DLSS_FG_SCENE_HOLD (pfg_scene_hold_step, ported from R2)
+    add_option(SEC_PC, "t_fgscenehold", "Frame Generation: no stutter when a frame loses its 3D scene",
+               "When the upscaler has to skip a frame (the game replaced its scene images first, which happens in in-engine "
+               "cutscenes and level transitions), DLSS Frame Generation was switched off and on again, which drops "
+               "presents and shows as a hitch with repeated frames. On: up to 30 such frames right after generated ones keep "
+               "Frame Generation on as reset frames (the whole game image, no generated motion across the gap); menus, movies "
+               "and loading screens still pause it. DLSS-G only (FSR 3 already has its own hold). Off: old behaviour.",
+               "R3_DLSS_FG_SCENE_HOLD", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp r2fg_cut_reset: R3_DLSS_FG_CUT_RESET default 2 (as R2)
+    add_option(SEC_PC, "t_fgcutreset", "Frame Generation: reset on every held camera cut",
+               "When the camera cuts but the upscaler keeps its history for a few frames (it only resets after checking "
+               "depth), Frame Generation could still blend the frames before and after the cut into a double image. "
+               "On: Frame Generation resets at once on every such cut (as in Resistance 2). Off: only on cuts whose "
+               "camera motion could not be measured (old).",
+               "R3_DLSS_FG_CUT_RESET", { {"On  (fix)", ""}, {"Off  (old)", "1"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp: R2 0.3.1.1 door / foliage motion-vector fixes ported (RSX_DLSS_OBJMV_COND, _DEFER_HOLD_HIST,
+    // _DEFORM_WARM, 3072 slots)
+    add_option(SEC_PC, "t_fgdoorcond", "Frame Generation: own motion for doors (occlusion-tested objects)",
+               "Moving objects the game draws only if they pass its visibility check (doors, props) got the camera's motion "
+               "instead of their own, so Frame Generation and DLSS ghosted them (Resistance 2 fix). Needs Object motion "
+               "vectors on. Off: old behaviour.",
+               "RSX_DLSS_OBJMV_COND", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_fgholdhist", "Frame Generation: own motion for objects moving every other frame",
+               "Objects the game animates at 30 Hz (doors, machinery) lost their motion history on their still frames, so "
+               "each move got the camera's motion and ghosted (Resistance 2 fix). Needs Object motion vectors on. "
+               "Off: old behaviour.",
+               "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_fgdeformwarm", "Frame Generation: own motion for swaying foliage",
+               "Foliage whose shape the game rewrites only now and then had no previous copy when it started to sway, so it "
+               "got the camera's motion and smeared (Resistance 2 fix). Needs Object motion vectors on. Off: old behaviour.",
+               "RSX_DLSS_OBJMV_DEFORM_WARM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "

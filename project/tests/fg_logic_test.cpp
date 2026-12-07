@@ -266,6 +266,30 @@ static void test_gap()
 	for (int i = 0; i < 30; ++i) { const int sc = (i % 7) != 3; a = pfg_streak(a, sc); b = pfg_streak_gap(b, sc, &gap, 0); CHECK(a == b); }
 }
 
+// R?_DLSS_FG_SCENE_HOLD: scene-less frames soon after a generated scene frame are held, the hold refills on every
+// generated scene frame (alternating cutscene frames stay on), a long scene-less run (menu / movie) still ends it
+static void test_scene_hold()
+{
+	unsigned h = 0;
+	CHECK(!pfg_scene_hold_step(&h, 0, 0, 30)); // nothing generated yet
+	CHECK(!pfg_scene_hold_step(&h, 1, 0, 30) && h == 0); // scene frame that did not generate: no hold
+	pfg_scene_hold_step(&h, 1, 1, 30);
+	CHECK(h == 30);
+	for (int i = 0; i < 200; ++i)
+	{
+		const int scene = (i % 3) != 1;
+		const int held = pfg_scene_hold_step(&h, scene, scene, 30);
+		CHECK(held == !scene);
+	}
+	pfg_scene_hold_step(&h, 1, 1, 30);
+	int held = 0;
+	for (int i = 0; i < 100; ++i) held += pfg_scene_hold_step(&h, 0, 0, 30);
+	CHECK(held == 30 && h == 0);
+	h = 0;
+	pfg_scene_hold_step(&h, 1, 1, 0); // max_hold 0 = off
+	CHECK(!pfg_scene_hold_step(&h, 0, 0, 0));
+}
+
 // R?_DLSS_FG_REAL_CAMERA: camera from a view-projection P * W (W: world -> view with a known pose)
 static void test_camera_from_vp()
 {
@@ -341,6 +365,20 @@ static void test_deform()
 	CHECK(!r2om_deform_want(false, false, 255, 12, 4, 0, 8, 128, true).want); // reserve = max / 2
 	CHECK(r2om_deform_want(false, false, 255, 12, 3, 0, 8, 128, true).want);
 	CHECK(!r2om_deform_want(false, false, 255, 12, 0, 0, 0, 128, true).want);
+	// RSX_DLSS_OBJMV_DEFORM_WARM: paired unchanged draws past the carry / never changed, deforming program only, not from
+	// the last quarter of the budget; carry and changing draws unaffected
+	for (uint8_t age : { uint8_t{13}, uint8_t{255} })
+	{
+		r2om_dwant w = r2om_deform_want(true, false, age, 12, 0, 0, 768, 128, true, true);
+		CHECK(w.want && w.warm && !w.carry && !w.fresh);
+		CHECK(!r2om_deform_want(true, false, age, 12, 0, 0, 768, 128, false, true).want);
+		CHECK(!r2om_deform_want(true, false, age, 12, 0, 0, 768, 128, true, false).want);
+		CHECK(r2om_deform_want(true, false, age, 12, 575, 0, 768, 128, true, true).want);
+		CHECK(!r2om_deform_want(true, false, age, 12, 576, 0, 768, 128, true, true).want);
+	}
+	CHECK(!r2om_deform_want(true, false, 5, 12, 0, 0, 768, 128, true, true).warm);
+	CHECK(!r2om_deform_want(true, true, 255, 12, 0, 0, 768, 128, true, true).warm);
+	CHECK(!r2om_deform_want(false, false, 255, 12, 0, 0, 768, 0, true, true).want);
 	// bytes: first half of the buffer only, 1 MB per copy, rounded to the 256-byte copy alignment
 	const uint64_t half = 32u << 20;
 	CHECK(r2om_fresh_fits(0, 4096, half));
@@ -491,6 +529,7 @@ int main()
 #ifndef PFG_R1
 	test_gap();
 	test_camera_from_vp();
+	test_scene_hold();
 	test_deform();
 	test_vp_pick();
 	test_pair_nearest();
