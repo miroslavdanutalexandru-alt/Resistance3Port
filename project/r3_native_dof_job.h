@@ -53,6 +53,12 @@ uint32_t r3dofj_m9g_bulk(uint8_t* ls, uint32_t in, uint32_t out, uint32_t cnt, u
 extern volatile long long g_r3dofj_stat[16];
 /* R3_NATIVE_DOF_JOB level: 1 = modes 4 / 6 only (default), 2 = also modes 8 / 9 */
 extern volatile int g_r3dofj_level;
+/* R3_DOF_EXACT_MT: how many threads one large bulk call is split across (the
+ * caller plus g_r3dofj_mt - 1 host workers, started on first use); 1 = serial.
+ * Same bits either way (r3_native_dof_job.c). Set before the first call. */
+extern volatile int g_r3dofj_mt;
+/* [0] parallel calls, [1] workers busy -> serial, [2] mode 9 gather hit its output -> serial */
+extern volatile long long g_r3dofj_mt_stat[4];
 /* 1 when the AVX2 bulk loops are compiled in (R3DOFJ_NATIVE), else 0 */
 extern const int g_r3dofj_native;
 #endif

@@ -28,3 +28,14 @@ target_link_options(verify_dof PRIVATE /STACK:8388608)
 file(TO_NATIVE_PATH "${DOF_CAPTURE_DIR}" _capdir)
 add_test(NAME native_dof_exact COMMAND verify_dof "${_capdir}")
 set_tests_properties(native_dof_exact PROPERTIES SKIP_RETURN_CODE 77)
+
+# R3_DOF_EXACT_MT: the kernel-623 bulk loops split across host workers must match the
+# serial loops bit for bit (synthetic LS, no captures needed).
+add_executable(test_dof_mt test_dof_mt.c "${PORT_PROJECT_DIR}/r3_native_dof_job.c")
+target_include_directories(test_dof_mt PRIVATE "${PORT_PROJECT_DIR}"
+    "${PORT_ROOT}/ps3recomp/runtime/spu" "${PORT_ROOT}/ps3recomp/include")
+target_compile_definitions(test_dof_mt PRIVATE _CRT_SECURE_NO_WARNINGS
+    SPU_INLINE_CH SPU_LS_NO_DBG SPU_USE_DISPATCH_MT SPU_XF_NO_EXACT)
+target_compile_options(test_dof_mt PRIVATE -O2 /arch:AVX2 /GS- -fno-strict-aliasing -fwrapv -w)
+add_test(NAME native_dof_mt_exact COMMAND test_dof_mt 3)
+set_tests_properties(native_dof_mt_exact PROPERTIES SKIP_RETURN_CODE 77)

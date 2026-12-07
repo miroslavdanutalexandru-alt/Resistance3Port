@@ -11,6 +11,11 @@
 #define R3_NATIVE_DOF_JOB_DEFAULT 4
 #endif
 /* R3_DOF_GPU_APPROX unset: 1 = "Aim blur: PC fast" */
+/* R3_DOF_EXACT_MT unset: 1 = the bit-exact kernel 623 bulk loops of one large call
+ * run on several cores (r3_native_dof_job.c); 0 = one core (old) */
+#ifndef R3_DOF_EXACT_MT_DEFAULT
+#define R3_DOF_EXACT_MT_DEFAULT 1
+#endif
 #ifndef R3_DOF_GPU_APPROX_DEFAULT
 #define R3_DOF_GPU_APPROX_DEFAULT 1
 #endif

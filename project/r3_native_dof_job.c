@@ -20,6 +20,8 @@
 
 volatile long long g_r3dofj_stat[16];
 volatile int g_r3dofj_level = 1;
+volatile int g_r3dofj_mt = 1;
+volatile long long g_r3dofj_mt_stat[4];
 
 #if R3DOFJ_NATIVE
 #include <immintrin.h>
@@ -114,9 +116,153 @@ static inline __m128i m6_conv(__m128i y)
 /* [a, a+an) and [b, b+bn) in LS, no wrap */
 static inline int disjoint(uint32_t a, uint32_t an, uint32_t b, uint32_t bn) { return a + an <= b || b + bn <= a; }
 
+/* ---- R3_DOF_EXACT_MT: the bulk loops of one call split across host workers ----
+ * Every lane of these loops is independent of the others (modes 4 / 6 / 8 are
+ * element-wise; mode 9 reads only its input, the table and whatever else of LS
+ * its gather lands on), so cutting the iteration range into pieces and running
+ * them on other cores gives the same bits: the workers run under the caller's
+ * MXCSR (the SPU thread's FTZ|DAZ|RZ), copied on every dispatch. The one order
+ * dependence -- a mode 9 gather reading a group's output written earlier in the
+ * same call -- is caught: the parallel mode 9 writes to a private buffer and
+ * records any gather that lands in the call's output range; then the private
+ * result is dropped and the call runs serially as before. One call at a time
+ * uses the workers; a call that finds them busy runs serially. */
+typedef void (*mt_fn)(void* ctx, uint32_t part, uint32_t nparts);
+#define MT_MAXW 7
+#define MT_MIN_BYTES  (16u * 1024u)   /* modes 4 / 6 / 8: bytes of output per call */
+#define MT_MIN_GROUPS 64u             /* mode 9: 4-pixel groups per call */
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+static struct {
+    volatile long gen, done, sleepers, busy;
+    mt_fn fn; void* ctx; uint32_t np; unsigned csr;
+    int nw;
+    SRWLOCK lk; CONDITION_VARIABLE cv;
+} M = { 0, 0, 0, 0, 0, 0, 0, 0, 0, SRWLOCK_INIT, CONDITION_VARIABLE_INIT };
+static INIT_ONCE s_mt_once = INIT_ONCE_STATIC_INIT;
+
+static DWORD WINAPI mt_worker(LPVOID arg)
+{
+    const uint32_t idx = (uint32_t)(uintptr_t)arg;
+    LARGE_INTEGER f; QueryPerformanceFrequency(&f);
+    const LONGLONG spin = f.QuadPart / 4000;   /* 250 us of spinning before sleeping */
+    long seen = 0;
+    for (;;) {
+        long g = M.gen;
+        if (g == seen) {
+            LARGE_INTEGER t0, t; QueryPerformanceCounter(&t0);
+            for (;;) {
+                for (int i = 0; i < 64 && (g = M.gen) == seen; i++) _mm_pause();
+                if (g != seen) break;
+                QueryPerformanceCounter(&t);
+                if (t.QuadPart - t0.QuadPart > spin) break;
+            }
+            if (g == seen) {
+                AcquireSRWLockExclusive(&M.lk);
+                _InterlockedIncrement(&M.sleepers);
+                while ((g = M.gen) == seen) SleepConditionVariableSRW(&M.cv, &M.lk, INFINITE, 0);
+                _InterlockedDecrement(&M.sleepers);
+                ReleaseSRWLockExclusive(&M.lk);
+            }
+        }
+        seen = g;
+        _ReadWriteBarrier();
+        _mm_setcsr(M.csr);
+        M.fn(M.ctx, idx, M.np);
+        _InterlockedIncrement(&M.done);
+    }
+}
+
+static BOOL CALLBACK mt_init(PINIT_ONCE o, PVOID p, PVOID* c)
+{
+    (void)o; (void)p; (void)c;
+    int nw = g_r3dofj_mt - 1;
+    if (nw > MT_MAXW) nw = MT_MAXW;
+    const int prio = GetThreadPriority(GetCurrentThread());
+    int i = 0;
+    for (; i < nw; i++) {
+        HANDLE h = CreateThread(NULL, 64 * 1024, mt_worker, (LPVOID)(uintptr_t)(i + 1), 0, NULL);
+        if (!h) break;
+        if (prio != THREAD_PRIORITY_ERROR_RETURN) SetThreadPriority(h, prio);
+        CloseHandle(h);
+    }
+    M.nw = i;
+    return TRUE;
+}
+
+/* runs fn(ctx, 0..n-1, n) with part 0 on the calling thread, then fin(ctx) (if
+ * any) while the workers are still held; 0 = not run */
+static int mt_run(mt_fn fn, void* ctx, void (*fin)(void*))
+{
+    if (g_r3dofj_mt < 2) return 0;
+    InitOnceExecuteOnce(&s_mt_once, mt_init, NULL, NULL);
+    if (M.nw < 1) return 0;
+    if (_InterlockedCompareExchange(&M.busy, 1, 0) != 0) {
+        _InterlockedIncrement64(&g_r3dofj_mt_stat[1]);
+        return 0;
+    }
+    M.fn = fn; M.ctx = ctx; M.np = (uint32_t)M.nw + 1; M.csr = _mm_getcsr(); M.done = 0;
+    _InterlockedIncrement(&M.gen);
+    if (M.sleepers) {
+        AcquireSRWLockExclusive(&M.lk);
+        WakeAllConditionVariable(&M.cv);
+        ReleaseSRWLockExclusive(&M.lk);
+    }
+    fn(ctx, 0, M.np);
+    while (M.done < M.nw) _mm_pause();
+    if (fin) fin(ctx);
+    _InterlockedExchange(&M.busy, 0);
+    _InterlockedIncrement64(&g_r3dofj_mt_stat[0]);
+    return 1;
+}
+#else
+static int mt_run(mt_fn fn, void* ctx, void (*fin)(void*)) { (void)fn; (void)ctx; (void)fin; return 0; }
+#endif
+
+/* element-wise loops: [base, base + bytes) cut into 32-byte-aligned pieces */
+typedef void (*ew_range)(const void* c, uint32_t o0, uint32_t o1);
+typedef struct { ew_range range; const void* c; uint32_t base, n; } ew_job;
+static void ew_part(void* j, uint32_t p, uint32_t np)
+{
+    const ew_job* e = (const ew_job*)j;
+    const uint32_t a = (uint32_t)((uint64_t)e->n * p / np), b = (uint32_t)((uint64_t)e->n * (p + 1) / np);
+    if (a < b) e->range(e->c, e->base + 32 * a, e->base + 32 * b);
+}
+static void ew_run(ew_range range, const void* c, uint32_t base, uint32_t bytes)
+{
+    ew_job j = { range, c, base, bytes / 32 };
+    if (bytes >= MT_MIN_BYTES && mt_run(ew_part, &j, NULL)) return;
+    range(c, base, base + bytes);
+}
+
 /* Mode 4: for each word w of src, d = cuflt(w >> 8, 155);
  * s = fcgt(d, p10) ? fma(d, p6, p7) : fma(d, p8, p9);
  * e = fi(s, frest(s)); out = fma(fnms(e, s, 1), e, e). */
+typedef struct { __m256 F6, F7, F8, F9; __m256i K10; const uint8_t* sp; uint8_t* dp; } m4c;
+static void m4_range(const void* cv, uint32_t o0, uint32_t o1)
+{
+    const m4c* c = (const m4c*)cv;
+    const __m256 F6 = c->F6, F7 = c->F7, F8 = c->F8, F9 = c->F9;
+    const __m256i K10 = c->K10;
+    const __m256 one = _mm256_set1_ps(1.0f);
+    const uint8_t* sp = c->sp;
+    uint8_t* dp = c->dp;
+    for (uint32_t o = o0; o < o1; o += 32) {
+        const __m256i w = bswap32x8(_mm256_loadu_si256((const __m256i*)(sp + o)));
+        const __m256 x = _mm256_cvtepi32_ps(_mm256_srli_epi32(w, 8));
+        const __m256i a = xf_out(_mm256_fmadd_ps(x, F6, F7)), b = xf_out(_mm256_fmadd_ps(x, F8, F9));
+        const __m256i sel = _mm256_blendv_epi8(b, a, _mm256_cmpgt_epi32(_mm256_castps_si256(x), K10));
+        const __m256 e = xf_in(x_fi(sel, x_frest(sel)));
+        const __m256 n = _mm256_castsi256_ps(xf_out(_mm256_fnmadd_ps(e, _mm256_castsi256_ps(sel), one)));
+        const __m256i r = xf_out(_mm256_fmadd_ps(n, e, e));
+        _mm256_storeu_si256((__m256i*)(dp + o), bswap32x8(r));
+    }
+}
 int r3dofj_m4_bulk(uint8_t* ls, uint32_t src, uint32_t dst, uint32_t top,
                    u128 p6, u128 p7, u128 p8, u128 p9, u128 p10)
 {
@@ -132,21 +278,12 @@ int r3dofj_m4_bulk(uint8_t* ls, uint32_t src, uint32_t dst, uint32_t top,
      * xf_in(x) = x and its fcgt key is its own bits; sel and the fnms result
      * come out of xf_out (finite), so xf_in leaves them alone. e = fi(...) can
      * carry exponent 255 and keeps its xf_in. */
-    const __m256 F6 = xf_in(dup128(p6)), F7 = xf_in(dup128(p7)), F8 = xf_in(dup128(p8)), F9 = xf_in(dup128(p9));
-    const __m256i K10 = x_key(dup128(p10));
-    const __m256 one = _mm256_set1_ps(1.0f);
-    const uint8_t* sp = ls + s + 64;
-    uint8_t* dp = ls + d + 64;
-    for (uint32_t o = 0; o < top; o += 32) {
-        const __m256i w = bswap32x8(_mm256_loadu_si256((const __m256i*)(sp + o)));
-        const __m256 x = _mm256_cvtepi32_ps(_mm256_srli_epi32(w, 8));
-        const __m256i a = xf_out(_mm256_fmadd_ps(x, F6, F7)), b = xf_out(_mm256_fmadd_ps(x, F8, F9));
-        const __m256i sel = _mm256_blendv_epi8(b, a, _mm256_cmpgt_epi32(_mm256_castps_si256(x), K10));
-        const __m256 e = xf_in(x_fi(sel, x_frest(sel)));
-        const __m256 n = _mm256_castsi256_ps(xf_out(_mm256_fnmadd_ps(e, _mm256_castsi256_ps(sel), one)));
-        const __m256i r = xf_out(_mm256_fmadd_ps(n, e, e));
-        _mm256_storeu_si256((__m256i*)(dp + o), bswap32x8(r));
-    }
+    m4c c;
+    c.F6 = xf_in(dup128(p6)); c.F7 = xf_in(dup128(p7)); c.F8 = xf_in(dup128(p8)); c.F9 = xf_in(dup128(p9));
+    c.K10 = x_key(dup128(p10));
+    c.sp = ls + s + 64;
+    c.dp = ls + d + 64;
+    ew_run(m4_range, &c, 0, top);
     _InterlockedIncrement64(&g_r3dofj_stat[0]);
     _InterlockedExchangeAdd64(&g_r3dofj_stat[2], top / 64);
     return 1;
@@ -154,6 +291,21 @@ int r3dofj_m4_bulk(uint8_t* ls, uint32_t src, uint32_t dst, uint32_t top,
 
 /* Mode 6: for each word x of src: out = cuflt(cfltu(fma(x, p6, p7), 141), 123) & fcgt(x, p8).
  * cfltu / cuflt: see m6_conv. */
+typedef struct { __m256 F6, F7; __m256i K8; const uint8_t* sp; uint8_t* dp; } m6c;
+static void m6_range(const void* cv, uint32_t o0, uint32_t o1)
+{
+    const m6c* c = (const m6c*)cv;
+    const __m256 F6 = c->F6, F7 = c->F7;
+    const __m256i K8 = c->K8;
+    const uint8_t* sp = c->sp;
+    uint8_t* dp = c->dp;
+    for (uint32_t o = o0; o < o1; o += 32) {
+        const __m256i x = bswap32x8(_mm256_loadu_si256((const __m256i*)(sp + o)));
+        const __m256i y = xf_out(_mm256_fmadd_ps(xf_in(x), F6, F7));
+        const __m256i r = _mm256_setr_m128i(m6_conv(_mm256_castsi256_si128(y)), m6_conv(_mm256_extracti128_si256(y, 1)));
+        _mm256_storeu_si256((__m256i*)(dp + o), bswap32x8(_mm256_and_si256(r, _mm256_cmpgt_epi32(x_key(x), K8))));
+    }
+}
 int r3dofj_m6_bulk(uint8_t* ls, uint32_t src, uint32_t dst, uint32_t top,
                    u128 p6, u128 p7, u128 p8)
 {
@@ -164,16 +316,12 @@ int r3dofj_m6_bulk(uint8_t* ls, uint32_t src, uint32_t dst, uint32_t top,
         _InterlockedIncrement64(&g_r3dofj_stat[4]);
         return 0;
     }
-    const __m256 F6 = xf_in(dup128(p6)), F7 = xf_in(dup128(p7));
-    const __m256i K8 = x_key(dup128(p8));
-    const uint8_t* sp = ls + s + 128;
-    uint8_t* dp = ls + d + 128;
-    for (uint32_t o = 0; o < top; o += 32) {
-        const __m256i x = bswap32x8(_mm256_loadu_si256((const __m256i*)(sp + o)));
-        const __m256i y = xf_out(_mm256_fmadd_ps(xf_in(x), F6, F7));
-        const __m256i r = _mm256_setr_m128i(m6_conv(_mm256_castsi256_si128(y)), m6_conv(_mm256_extracti128_si256(y, 1)));
-        _mm256_storeu_si256((__m256i*)(dp + o), bswap32x8(_mm256_and_si256(r, _mm256_cmpgt_epi32(x_key(x), K8))));
-    }
+    m6c c;
+    c.F6 = xf_in(dup128(p6)); c.F7 = xf_in(dup128(p7));
+    c.K8 = x_key(dup128(p8));
+    c.sp = ls + s + 128;
+    c.dp = ls + d + 128;
+    ew_run(m6_range, &c, 0, top);
     _InterlockedIncrement64(&g_r3dofj_stat[3]);
     _InterlockedExchangeAdd64(&g_r3dofj_stat[5], top / 128);
     return 1;
@@ -219,6 +367,32 @@ static inline __m256i x_c141_123(__m256i v)
  * out = top byte of cfltu(fm(x, p16), 141) << 24 | top byte of cfltu(fcgt(w, 0) ? 1 : p17, 141) << 16
  *     | top 16 bits of cfltu(fcgt(r, p14) ? p14 : r, 145).
  * Groups top..64 (64 bytes each) of src / msk -> dst. */
+typedef struct {
+    __m256 F7, F8, F9, F10, F11, F13, F12, F16;
+    __m256i K14, K15, P14, b17;
+    const uint8_t *sp, *mp; uint8_t* dp;
+} m8c;
+static void m8_range(const void* cv, uint32_t o0, uint32_t o1)
+{
+    const m8c* c = (const m8c*)cv;
+    const __m256 F7 = c->F7, F8 = c->F8, F9 = c->F9, F10 = c->F10, F11 = c->F11, F13 = c->F13, F12 = c->F12, F16 = c->F16;
+    const __m256i K14 = c->K14, K15 = c->K15, P14 = c->P14, b17 = c->b17, b1 = _mm256_set1_epi32(255);
+    for (uint32_t o = o0; o < o1; o += 32) {
+        const __m256i x = bswap32x8(_mm256_loadu_si256((const __m256i*)(c->sp + o)));
+        const __m256i mm = bswap32x8(_mm256_loadu_si256((const __m256i*)(c->mp + o)));
+        const __m256 X = xf_in(x);
+        const __m256i g = _mm256_cmpgt_epi32(x_key(x), K15);
+        const __m256i a = xf_out(_mm256_fmadd_ps(X, F7, F8)), b = xf_out(_mm256_fmadd_ps(X, F9, F10));
+        const __m256 cf = _mm256_castsi256_ps(x_c141_123(_mm256_blendv_epi8(b, a, g)));
+        const __m256i w = xf_out(_mm256_mul_ps(xf_in(_mm256_and_si256(mm, g)), F12));
+        const __m256i r = xf_out(_mm256_fmadd_ps(cf, _mm256_blendv_ps(F11, F13, _mm256_castsi256_ps(g)), _mm256_castsi256_ps(w)));
+        const __m256i rc = _mm256_blendv_epi8(r, P14, _mm256_cmpgt_epi32(x_key(r), K14));
+        const __m256i sb = _mm256_blendv_epi8(b17, b1, _mm256_cmpgt_epi32(x_key(w), _mm256_setzero_si256()));
+        const __m256i db = x_b141(xf_out(_mm256_mul_ps(X, F16)));
+        const __m256i out = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi32(db, 24), _mm256_slli_epi32(sb, 16)), x_b145(rc));
+        _mm256_storeu_si256((__m256i*)(c->dp + o), bswap32x8(out));
+    }
+}
 int r3dofj_m8_bulk(uint8_t* ls, uint32_t src, uint32_t msk, uint32_t dst, uint32_t top,
                    const u128* p, u128 s22, u128 s23)
 {
@@ -232,26 +406,15 @@ int r3dofj_m8_bulk(uint8_t* ls, uint32_t src, uint32_t msk, uint32_t dst, uint32
         _InterlockedIncrement64(&g_r3dofj_stat[10]);
         return 0;
     }
-    const __m256 F7 = xf_in(dup128(p[0])), F8 = xf_in(dup128(p[1])), F9 = xf_in(dup128(p[2])), F10 = xf_in(dup128(p[3]));
-    const __m256i P11 = dup128(p[4]), P13 = dup128(p[6]), P14 = dup128(p[7]), P17 = dup128(p[10]);
-    const __m256 F11 = xf_in(P11), F13 = xf_in(P13), F12 = xf_in(dup128(p[5])), F16 = xf_in(dup128(p[9]));
-    const __m256i K14 = x_key(P14), K15 = x_key(dup128(p[8]));
-    const __m256i b17 = x_b141(P17), b1 = _mm256_set1_epi32(255);
-    for (uint32_t o = 64; o < top + 64; o += 32) {
-        const __m256i x = bswap32x8(_mm256_loadu_si256((const __m256i*)(ls + s + o)));
-        const __m256i mm = bswap32x8(_mm256_loadu_si256((const __m256i*)(ls + m + o)));
-        const __m256 X = xf_in(x);
-        const __m256i g = _mm256_cmpgt_epi32(x_key(x), K15);
-        const __m256i a = xf_out(_mm256_fmadd_ps(X, F7, F8)), b = xf_out(_mm256_fmadd_ps(X, F9, F10));
-        const __m256 cf = _mm256_castsi256_ps(x_c141_123(_mm256_blendv_epi8(b, a, g)));
-        const __m256i w = xf_out(_mm256_mul_ps(xf_in(_mm256_and_si256(mm, g)), F12));
-        const __m256i r = xf_out(_mm256_fmadd_ps(cf, _mm256_blendv_ps(F11, F13, _mm256_castsi256_ps(g)), _mm256_castsi256_ps(w)));
-        const __m256i rc = _mm256_blendv_epi8(r, P14, _mm256_cmpgt_epi32(x_key(r), K14));
-        const __m256i sb = _mm256_blendv_epi8(b17, b1, _mm256_cmpgt_epi32(x_key(w), _mm256_setzero_si256()));
-        const __m256i db = x_b141(xf_out(_mm256_mul_ps(X, F16)));
-        const __m256i out = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi32(db, 24), _mm256_slli_epi32(sb, 16)), x_b145(rc));
-        _mm256_storeu_si256((__m256i*)(ls + d + o), bswap32x8(out));
-    }
+    m8c c;
+    c.F7 = xf_in(dup128(p[0])); c.F8 = xf_in(dup128(p[1])); c.F9 = xf_in(dup128(p[2])); c.F10 = xf_in(dup128(p[3]));
+    const __m256i P11 = dup128(p[4]), P13 = dup128(p[6]), P17 = dup128(p[10]);
+    c.P14 = dup128(p[7]);
+    c.F11 = xf_in(P11); c.F13 = xf_in(P13); c.F12 = xf_in(dup128(p[5])); c.F16 = xf_in(dup128(p[9]));
+    c.K14 = x_key(c.P14); c.K15 = x_key(dup128(p[8]));
+    c.b17 = x_b141(P17);
+    c.sp = ls + s; c.mp = ls + m; c.dp = ls + d;
+    ew_run(m8_range, &c, 64, top);
     _InterlockedIncrement64(&g_r3dofj_stat[9]);
     _InterlockedExchangeAdd64(&g_r3dofj_stat[11], top / 64);
     return 1;
@@ -284,6 +447,96 @@ static inline __m256i x_mpya(__m256i a, __m256i b, __m256i c)
     const __m256i lo = _mm256_set1_epi32(0xFFFF);
     return _mm256_add_epi32(_mm256_madd_epi16(_mm256_and_si256(a, lo), _mm256_and_si256(b, lo)), c);
 }
+
+typedef struct {
+    __m256 TX[16], TY[16];
+    __m256i ST, LN;
+    uint8_t* ls; uint8_t* priv;
+    uint32_t in, out, os, L;
+    volatile long hit;
+} m9c;
+/* groups g and g + 1 (lanes 0..3 / 4..7) -> their 2 output quads, SPU byte order.
+ * hz: lanes whose gather read group g's output quad (serial pairing rule);
+ * par: also flags in *hit every gather landing anywhere in the call's output. */
+static __attribute__((always_inline)) inline __m256i m9_pair(const m9c* c, uint32_t g, __m256i* hz, __m256i* hit, const int par)
+{
+    const uint8_t* ls = c->ls;
+    const __m256i FF = _mm256_set1_epi32(0xFFFF);
+    const __m256 half = _mm256_set1_ps(0.5f), s12 = _mm256_set1_ps(1.0f / 4096.0f), s8 = _mm256_set1_ps(1.0f / 256.0f);
+    __attribute__((aligned(32))) uint32_t ad[8];
+    const uint32_t ib = c->in + 64 * g;
+    for (int l = 0; l < 8; l++) ad[l] = ib + 16u * (uint32_t)l;
+    __m256i R, G, B, C;
+    quads8(ls, ad, &R, &G, &B, &C);
+    const __m256i cl = _mm256_and_si256(C, FF);
+    const __m256 coc = _mm256_mul_ps(_mm256_cvtepi32_ps(cl), s12);
+    const __m256 k = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(C, 16), _mm256_set1_epi32(255))), s8);
+    const __m256i dep = _mm256_srli_epi32(C, 24);
+    __m256 aR = xf_in(R), aG = xf_in(G), aB = xf_in(B), ws = _mm256_set1_ps(1.0f);
+    const __m256i base = _mm256_add_epi32(_mm256_set1_epi32((int)ib), c->LN);
+    const __m256i oq = _mm256_set1_epi32((int)((c->out + 16 * g) & LSM & ~15u));
+    const __m256i ovs = _mm256_set1_epi32((int)c->os), ovn = _mm256_set1_epi32((int)(16 * c->L));
+    __m256i z0 = _mm256_setzero_si256();
+    for (int j = 0; j < 16; j++) {
+        const __m256i ix = x_cflts0(_mm256_fmadd_ps(c->TX[j], coc, half));
+        const __m256i iy = x_cflts0(_mm256_fmadd_ps(c->TY[j], coc, half));
+        const __m256i a = _mm256_add_epi32(x_mpya(iy, c->ST, _mm256_madd_epi16(_mm256_and_si256(ix, FF), _mm256_set1_epi32(16))), base);
+        const __m256i aq = _mm256_and_si256(a, _mm256_set1_epi32((int)(LSM & ~15u)));
+        if (par) {
+            const __m256i dd = _mm256_sub_epi32(aq, ovs);
+            *hit = _mm256_or_si256(*hit, _mm256_and_si256(_mm256_cmpgt_epi32(dd, _mm256_set1_epi32(-1)), _mm256_cmpgt_epi32(ovn, dd)));
+        } else
+            z0 = _mm256_or_si256(z0, _mm256_cmpeq_epi32(aq, oq));
+        _mm256_store_si256((__m256i*)ad, a);
+        __m256i gR, gG, gB, gC;
+        quads8(ls, ad, &gR, &gG, &gB, &gC);
+        const __m256 rw = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(gC, FF)), s12);
+        const __m256 w = _mm256_blendv_ps(rw, _mm256_mul_ps(rw, k), _mm256_castsi256_ps(_mm256_cmpgt_epi32(dep, _mm256_srli_epi32(gC, 24))));
+        ws = _mm256_add_ps(ws, w);
+        aR = _mm256_castsi256_ps(xf_out(_mm256_fmadd_ps(xf_in(gR), w, aR)));
+        aG = _mm256_castsi256_ps(xf_out(_mm256_fmadd_ps(xf_in(gG), w, aG)));
+        aB = _mm256_castsi256_ps(xf_out(_mm256_fmadd_ps(xf_in(gB), w, aB)));
+    }
+    *hz = z0;
+    const __m256i wsi = _mm256_castps_si256(ws);
+    const __m256 e = xf_in(x_fi(wsi, x_frest(wsi)));
+    const __m256i px = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi32(x_b141(_mm256_castps_si256(coc)), 24),
+                                                       _mm256_slli_epi32(x_b141(xf_out(_mm256_mul_ps(aR, e))), 16)),
+                                       _mm256_or_si256(_mm256_slli_epi32(x_b141(xf_out(_mm256_mul_ps(aG, e))), 8),
+                                                       x_b141(xf_out(_mm256_mul_ps(aB, e)))));
+    const __m256i sk = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi32(x_b141(R), 16), _mm256_slli_epi32(x_b141(G), 8)), x_b141(B));
+    /* per group: skipped when its 4 (c & 0xFFFF) are 0 */
+    const __m256i z = _mm256_cmpeq_epi32(cl, _mm256_setzero_si256());
+    const int zm = _mm256_movemask_ps(_mm256_castsi256_ps(z));
+    const __m256i skm = _mm256_setr_epi32(-((zm & 15) == 15), -((zm & 15) == 15), -((zm & 15) == 15), -((zm & 15) == 15),
+                                          -((zm >> 4) == 15), -((zm >> 4) == 15), -((zm >> 4) == 15), -((zm >> 4) == 15));
+    return bswap32x8(_mm256_blendv_epi8(px, sk, skm));
+}
+/* R3_DOF_EXACT_MT part: groups [L p / n, L (p + 1) / n) into the private buffer */
+static void m9_part(void* cv, uint32_t p, uint32_t np)
+{
+    m9c* c = (m9c*)cv;
+    const uint32_t a = (uint32_t)((uint64_t)c->L * p / np), b = (uint32_t)((uint64_t)c->L * (p + 1) / np);
+    __m256i hit = _mm256_setzero_si256(), hz;
+    uint32_t g = a;
+    while (g < b) {
+        const __m256i res = m9_pair(c, g, &hz, &hit, 1);
+        _mm_storeu_si128((__m128i*)(c->priv + 16 * g), _mm256_castsi256_si128(res));
+        if (g + 1 < b) {
+            _mm_storeu_si128((__m128i*)(c->priv + 16 * (g + 1)), _mm256_extracti128_si256(res, 1));
+            g += 2;
+        } else
+            g += 1;
+    }
+    if (!_mm256_testz_si256(hit, hit)) c->hit = 1;
+}
+/* no gather read the output: it equals the serial result; publish it */
+static void m9_fin(void* cv)
+{
+    m9c* c = (m9c*)cv;
+    if (!c->hit) memcpy(c->ls + c->os, c->priv, 16 * (size_t)c->L);
+}
+static __attribute__((aligned(64))) uint8_t s_m9_priv[16 * (SPU_LS_SIZE / 64)];
 
 /* Mode 9 gather blur (F_017C0, outer loop 0x1810): out[n] (4 packed pixels) from the
  * 4 float pixels at in + 64 n and 16 neighbours each. Per pixel P (words r, g, b, c):
@@ -330,59 +583,33 @@ uint32_t r3dofj_m9g_bulk(uint8_t* ls, uint32_t in, uint32_t out, uint32_t cnt, u
         return 0;
     }
     static const uint8_t order[16] = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };
-    __m256 TX[16], TY[16];
+    m9c c;
     for (int j = 0; j < 16; j++) {
         const uint8_t* t = ls + ((ts + 16u * order[j]) & LSM);
-        TX[j] = xf_in(_mm256_set1_epi32((int)((uint32_t)t[0] << 24 | (uint32_t)t[1] << 16 | (uint32_t)t[2] << 8 | t[3])));
-        TY[j] = xf_in(_mm256_set1_epi32((int)((uint32_t)t[4] << 24 | (uint32_t)t[5] << 16 | (uint32_t)t[6] << 8 | t[7])));
+        c.TX[j] = xf_in(_mm256_set1_epi32((int)((uint32_t)t[0] << 24 | (uint32_t)t[1] << 16 | (uint32_t)t[2] << 8 | t[3])));
+        c.TY[j] = xf_in(_mm256_set1_epi32((int)((uint32_t)t[4] << 24 | (uint32_t)t[5] << 16 | (uint32_t)t[6] << 8 | t[7])));
     }
-    const __m256i ST = dup128(stride), LN = _mm256_add_epi32(dup128(lane16), _mm256_setr_epi32(0, 0, 0, 0, 64, 64, 64, 64));
-    const __m256i FF = _mm256_set1_epi32(0xFFFF);
-    const __m256 half = _mm256_set1_ps(0.5f), s12 = _mm256_set1_ps(1.0f / 4096.0f), s8 = _mm256_set1_ps(1.0f / 256.0f);
-    __attribute__((aligned(32))) uint32_t ad[8];
-    uint32_t g = 0;
-    while (g < L) {
-        const uint32_t ib = in + 64 * g;
-        for (int l = 0; l < 8; l++) ad[l] = ib + 16u * (uint32_t)l;
-        __m256i R, G, B, C;
-        quads8(ls, ad, &R, &G, &B, &C);
-        const __m256i cl = _mm256_and_si256(C, FF);
-        const __m256 coc = _mm256_mul_ps(_mm256_cvtepi32_ps(cl), s12);
-        const __m256 k = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(C, 16), _mm256_set1_epi32(255))), s8);
-        const __m256i dep = _mm256_srli_epi32(C, 24);
-        __m256 aR = xf_in(R), aG = xf_in(G), aB = xf_in(B), ws = _mm256_set1_ps(1.0f);
-        const __m256i base = _mm256_add_epi32(_mm256_set1_epi32((int)ib), LN);
-        const __m256i oq = _mm256_set1_epi32((int)((out + 16 * g) & LSM & ~15u));
-        __m256i hz = _mm256_setzero_si256();
-        for (int j = 0; j < 16; j++) {
-            const __m256i ix = x_cflts0(_mm256_fmadd_ps(TX[j], coc, half));
-            const __m256i iy = x_cflts0(_mm256_fmadd_ps(TY[j], coc, half));
-            const __m256i a = _mm256_add_epi32(x_mpya(iy, ST, _mm256_madd_epi16(_mm256_and_si256(ix, FF), _mm256_set1_epi32(16))), base);
-            const __m256i aq = _mm256_and_si256(a, _mm256_set1_epi32((int)(LSM & ~15u)));
-            hz = _mm256_or_si256(hz, _mm256_cmpeq_epi32(aq, oq));
-            _mm256_store_si256((__m256i*)ad, a);
-            __m256i gR, gG, gB, gC;
-            quads8(ls, ad, &gR, &gG, &gB, &gC);
-            const __m256 rw = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(gC, FF)), s12);
-            const __m256 w = _mm256_blendv_ps(rw, _mm256_mul_ps(rw, k), _mm256_castsi256_ps(_mm256_cmpgt_epi32(dep, _mm256_srli_epi32(gC, 24))));
-            ws = _mm256_add_ps(ws, w);
-            aR = _mm256_castsi256_ps(xf_out(_mm256_fmadd_ps(xf_in(gR), w, aR)));
-            aG = _mm256_castsi256_ps(xf_out(_mm256_fmadd_ps(xf_in(gG), w, aG)));
-            aB = _mm256_castsi256_ps(xf_out(_mm256_fmadd_ps(xf_in(gB), w, aB)));
+    c.ST = dup128(stride);
+    c.LN = _mm256_add_epi32(dup128(lane16), _mm256_setr_epi32(0, 0, 0, 0, 64, 64, 64, 64));
+    c.ls = ls; c.priv = s_m9_priv; c.in = in; c.out = out; c.os = os; c.L = L; c.hit = 0;
+    /* after a call whose gathers read its own output, the next calls of the run
+     * likely do too: they go serial straight away for a while */
+    static volatile long s_m9_serial;
+    int done = 0;
+    if (L >= MT_MIN_GROUPS && g_r3dofj_mt >= 2) {
+        if (s_m9_serial > 0) _InterlockedDecrement(&s_m9_serial);
+        else if (mt_run(m9_part, &c, m9_fin)) {
+            if (!c.hit) done = 1;
+            else {
+                _InterlockedIncrement64(&g_r3dofj_mt_stat[2]);
+                s_m9_serial = 64;
+            }
         }
-        const __m256i wsi = _mm256_castps_si256(ws);
-        const __m256 e = xf_in(x_fi(wsi, x_frest(wsi)));
-        const __m256i px = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi32(x_b141(_mm256_castps_si256(coc)), 24),
-                                                           _mm256_slli_epi32(x_b141(xf_out(_mm256_mul_ps(aR, e))), 16)),
-                                           _mm256_or_si256(_mm256_slli_epi32(x_b141(xf_out(_mm256_mul_ps(aG, e))), 8),
-                                                           x_b141(xf_out(_mm256_mul_ps(aB, e)))));
-        const __m256i sk = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi32(x_b141(R), 16), _mm256_slli_epi32(x_b141(G), 8)), x_b141(B));
-        /* per group: skipped when its 4 (c & 0xFFFF) are 0 */
-        const __m256i z = _mm256_cmpeq_epi32(cl, _mm256_setzero_si256());
-        const int zm = _mm256_movemask_ps(_mm256_castsi256_ps(z));
-        const __m256i skm = _mm256_setr_epi32(-((zm & 15) == 15), -((zm & 15) == 15), -((zm & 15) == 15), -((zm & 15) == 15),
-                                              -((zm >> 4) == 15), -((zm >> 4) == 15), -((zm >> 4) == 15), -((zm >> 4) == 15));
-        const __m256i res = bswap32x8(_mm256_blendv_epi8(px, sk, skm));
+    }
+    uint32_t g = 0;
+    while (!done && g < L) {
+        __m256i hz, nohit;
+        const __m256i res = m9_pair(&c, g, &hz, &nohit, 0);
         _mm_storeu_si128((__m128i*)(ls + ((out + 16 * g) & LSM & ~15u)), _mm256_castsi256_si128(res));
         /* the second group too, unless it is past L or read the first group's output */
         if (g + 1 < L && !(_mm256_movemask_ps(_mm256_castsi256_ps(hz)) & 0xF0)) {

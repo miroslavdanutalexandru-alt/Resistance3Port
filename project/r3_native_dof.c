@@ -188,6 +188,9 @@ static void dof_print_stats(void)
         fprintf(stderr, "[ndof] job623: m8 bulk=%ld fallback=%ld groups=%ld | m9 gather bulk=%ld fallback=%ld groups=%ld%c",
                 (long)g_r3dofj_stat[9], (long)g_r3dofj_stat[10], (long)g_r3dofj_stat[11],
                 (long)g_r3dofj_stat[6], (long)g_r3dofj_stat[7], (long)g_r3dofj_stat[8], 10);
+    if (s_native_job && g_r3dofj_mt > 1)
+        fprintf(stderr, "[ndof] job623 exact-mt (%d threads): parallel=%ld busy=%ld m9 output-read fallback=%ld%c",
+                g_r3dofj_mt, (long)g_r3dofj_mt_stat[0], (long)g_r3dofj_mt_stat[1], (long)g_r3dofj_mt_stat[2], 10);
 #endif
     fflush(stderr);
 }
@@ -2771,6 +2774,21 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
     g_r3dofj_level = s_native_job >= 2 ? 2 : 1;
     if (s_native_job && !g_r3dofj_native)
         fprintf(stderr, "[ndof] R3_NATIVE_DOF_JOB=%d: AVX2/FMA bulk loops compiled out, kernel 623 runs transpiled%c", s_native_job, 10);
+    /* R3_DOF_EXACT_MT: 0 = one core (old); unset / 1 = auto (a quarter of the
+     * logical processors, 2..4; under 8 stays on one core); 2..8 = that many */
+    {
+        const char* e = getenv("R3_DOF_EXACT_MT");
+        int n = (e && *e) ? atoi(e) : R3_DOF_EXACT_MT_DEFAULT;
+        if (e && *e && (*e == 'o' || *e == 'O')) n = (e[1] == 'n' || e[1] == 'N') ? 1 : 0;
+        if (n == 1) {
+            const int lp = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+            n = lp / 4 > 4 ? 4 : lp / 4;
+        }
+        if (n > 8) n = 8;
+        g_r3dofj_mt = n < 2 ? 1 : n;
+        if (g_r3dofj_native && s_native_job >= 1)
+            fprintf(stderr, "[ndof] R3_DOF_EXACT_MT: kernel 623 bulk loops on %d thread(s)%c", g_r3dofj_mt, 10);
+    }
 #endif
     /* ADS60: =3 also arms the lean DMA path for job 419's own transfers
      * (spu_dma.h mfc_do_transfer_lean). Only when no per-transfer DMA
