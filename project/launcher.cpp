@@ -615,6 +615,12 @@ static void register_test_options()
                "match allows. On: the match also allows that sub-pixel distance. Has no effect while DLSS, FSR or XeSS is on. "
                "Off: the old match.",
                "RSX_EQ_MSAA_SLOPE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // GLSLCommon.h r3_skin_id_msaa (VKGSRender::r3_sid_surface), issue #43
+    add_option(SEC_PC, "t_skinidmsaa", "Rainbow neck fix also with Anti-aliasing Off",
+               "Issue #43: the fix for rainbow or purple necks and faces (each skin triangle only draws where it is the "
+               "front one) was switched off while the scene is multisampled, which is the case with Anti-aliasing Off "
+               "(no DLSS, FSR or XeSS). On: the fix also works then. Off: the old behaviour (fix only with an upscaler).",
+               "RSX_EQ_SKIN_ID_MSAA", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // main.cpp R3_FLICKER_AB (replaces the Test J file)
     add_option(SEC_PC, "t_flickerab", "Distant flicker test  (one setting per run)",
                "If distant textures or tree shadows still flicker: play the same spot once per choice and note which "
