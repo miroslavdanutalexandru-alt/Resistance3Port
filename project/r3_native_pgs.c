@@ -110,7 +110,42 @@ static inline __attribute__((always_inline)) u128 r3nj_pgs_out(__m128 r)
 
 #include "r3_native_pgs.inc"
 
+#if defined(SPU_X86V) && defined(SPU_XF_NO_EXACT) && defined(SPU_XF_RZ_TRUST)
+/* PS3_SPU_ACCURATE_XFLOAT (default on): the fast ops above assume clamped
+ * (finite) operands, so in accurate mode the loop is a second copy built on
+ * the helpers themselves (which carry the rare-lane guard) -- bit-exact to the
+ * lifted code in either mode. */
+#undef R3NJ_PGS_FA
+#undef R3NJ_PGS_FS
+#undef R3NJ_PGS_FM
+#undef R3NJ_PGS_FMA
+#undef R3NJ_PGS_FMS
+#undef R3NJ_PGS_FNMS
+#define R3NJ_PGS_FIN(a) (a)
+#define R3NJ_PGS_CHK(a) (a)
+#define R3NJ_PGS_FA(a, b)      spu_fa(a, b)
+#define R3NJ_PGS_FS(a, b)      spu_fs(a, b)
+#define R3NJ_PGS_FM(a, b)      spu_fm(a, b)
+#define R3NJ_PGS_FMA(a, b, c)  spu_fma(a, b, c)
+#define R3NJ_PGS_FMS(a, b, c)  spu_fms(a, b, c)
+#define R3NJ_PGS_FNMS(a, b, c) spu_fnms(a, b, c)
+#define r3nj_pgs_written r3nj_pgs_written_acc
+#define r3nj_pgs_ref     r3nj_pgs_ref_acc
+#define r3nj_pgs_core    r3nj_pgs_core_acc
+#include "r3_native_pgs.inc"
+#undef r3nj_pgs_written
+#undef r3nj_pgs_ref
+#undef r3nj_pgs_core
+static int r3nj_pgs_acc(void)
+{
+    return g_spu_xf_accurate > 0 || (g_spu_xf_accurate < 0 && spu__xf_acc_init());
+}
+#else
+static int r3nj_pgs_acc(void) { return 0; }
+#define r3nj_pgs_core_acc r3nj_pgs_core
+#endif
+
 /* the kernel: 1 = left to 0x1DF0, 2 = left to 0x1E98 (never declines) */
-int r3nj_pgs_rows(uint8_t* ls, u128* gpr) { return r3nj_pgs_core(ls, gpr); }
+int r3nj_pgs_rows(uint8_t* ls, u128* gpr) { return r3nj_pgs_acc() ? r3nj_pgs_core_acc(ls, gpr) : r3nj_pgs_core(ls, gpr); }
 /* the self-check's reference: the lifted code on the live context */
 int r3nj_pgs_lifted(spu_context* ctx) { return r3nj_pgs_ref(ctx); }

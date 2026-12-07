@@ -615,6 +615,38 @@ static void register_test_options()
                "match allows. On: the match also allows that sub-pixel distance. Has no effect while DLSS, FSR or XeSS is on. "
                "Off: the old match.",
                "RSX_EQ_MSAA_SLOPE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_fmadds_fused", "CPU maths: PS3-exact fused rounding (fmadds)",
+               "How one PS3 multiply-add instruction (fmadds) rounds. On: fused, the exact result rounded "
+               "once, as on a PS3 (with \"multiply-adds round once\" on). Off: the product is rounded first, "
+               "then added, as RPCS3's slower interpreter does. The results differ only in rare last-bit "
+               "cases.",
+               "PS3_PPU_FMADDS_INTERP", { {"On  (like a PS3)", ""}, {"Off  (RPCS3 interpreter rounding)", "1"} }, 0);
+    // ppu_lifter.py preamble ppu_fmas / ppu_loader.cpp ppu_fp_fmas_exact (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_fmas_exact", "CPU maths: multiply-adds round once (as on a PS3)",
+               "Accuracy fix. The PS3's single-precision multiply-adds (fmadds, fmsubs, fnmadds, fnmsubs) round "
+               "the exact result once. The PC version rounded twice (to double, then to single), which is one "
+               "step off in rare halfway cases; RPCS3 does the same. On: rounds once, like a PS3. Off: twice, "
+               "as before.",
+               "PS3_PPU_FMAS_EXACT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // ppu_context.h ppu_vscr_reset_value / ppu_loader.cpp ppu_vmx_nj
+    add_option(SEC_PC, "t_vmx_nj", "CPU maths: tiny vector values become zero (as on a PS3)",
+               "Accuracy fix. A PS3 starts every thread with its vector unit turning extremely small numbers into zero, "
+               "and the game's code expects that. The PC version kept them, so some physics, animation and AI maths "
+               "could come out slightly different. On: like a PS3 (and RPCS3). Off: keep them, as before.",
+               "PS3_PPU_VMX_NJ", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_helpers.h spu__xf_rare / spu__xf_fix2/3
+    add_option(SEC_PC, "t_spu_xfloat", "CPU maths: SPU extended-range floats (as on a PS3)",
+               "Accuracy fix. The PS3's SPU co-processors have no infinity or NaN: numbers above the PC's largest float are "
+               "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
+               "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
+               "PS3_SPU_ACCURATE_XFLOAT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
+    add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
+               "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
+               "returns fixed values that RPCS3 reproduces bit for bit. The PC version computed the exact result "
+               "instead. On: the PS3's values. Off: exact, as before.",
+               "PS3_PPU_ACCURATE_VEXPLOG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // main.cpp R3_FLICKER_AB (replaces the Test J file)
     add_option(SEC_PC, "t_flickerab", "Distant flicker test  (one setting per run)",
                "If distant textures or tree shadows still flicker: play the same spot once per choice and note which "
