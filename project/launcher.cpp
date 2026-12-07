@@ -991,6 +991,14 @@ static void register_test_options()
                "Finished visibility checks are removed from the front of the list instead of moving the whole list "
                "each time. Same picture. Off: the old way.",
                "RSX_ZCULL_RETIRE_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp release_GCM_label RSX_HOSTLABEL_SYNC (drain the offloader before the host-label submit)
+    add_option(SEC_PC, "t_waitflush", "Freeze fix: GPU helper-thread deadlock",
+               "With Multithreaded RSX and Host GPU Labels on, the game could freeze for good (sound may go on). "
+               "A host-label update was handed to the GPU helper thread behind a memory copy that hit renderer-"
+               "watched memory; the renderer then waited for the label while the helper thread waited for the "
+               "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
+               "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
+               "RSX_HOSTLABEL_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // RSXThread.cpp R2_ZCULL_EXACTFAST (deferred labels with relaxed ZCULL)
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "The renderer tells the game it has finished a batch of drawing only once the visibility results "
