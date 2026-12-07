@@ -918,7 +918,7 @@ static void register_test_options()
                "softer than the screen. On: the scene is drawn wide enough to fill the chosen resolution (2560 x 1440: "
                "2640 x 1936, scaled down to the screen); about 1.8x the GPU work and more video memory. "
                               "Off: 3D scene at 3/4 of the width (old).",
-               "R3_RES_SCENE_FIT", { {"Off  (old)", ""}, {"On  (fix)", "1"} }, 0, {}, "rpcs3");
+               "R3_RES_SCENE_FIT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKRenderTargets.cpp (RPCS3 #17416 / #16548)
     add_option(SEC_PC, "t_surftrim", "Video memory growth fix",
                "Video memory kept growing at high render resolutions. On: old render targets that nothing used for "
@@ -2055,7 +2055,7 @@ static void res_labels_sync()
                                          "3200 x 1800  (3D 3360 x 2464)", "3840 x 2160  (3D 3840 x 2816)" };
     bool fit = false;
     for (int i = S_COUNT; i < (int)g_set.size(); i++)
-        if (!strcmp(g_set[i].key, "t_scenefit")) { fit = !strcmp(val(i), "1"); break; }
+        if (!strcmp(g_set[i].key, "t_scenefit")) { fit = strcmp(val(i), "0") != 0; break; }
     auto& c = g_set[S_RES].choices;
     for (size_t i = 1; i <= 4 && i < c.size(); i++) c[i].label = (fit ? fit_l : old_l)[i - 1];
 }

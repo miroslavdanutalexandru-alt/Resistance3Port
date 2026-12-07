@@ -184,12 +184,12 @@ namespace
 			const double s = std::atof(e);
 			if (s >= 0.25 && s <= 8.0) g_cfg.video.resolution_scale_percent.set(static_cast<u32>(s * 100.0 + 0.5));
 		}
-		// R3PORT R3_RES_SCENE_FIT=1 (default off): the launcher's Render resolution is the output size (1280 x 720 x
+		// R3PORT R3_RES_SCENE_FIT (default on, 0 = off): the launcher's Render resolution is the output size (1280 x 720 x
 		// RSX_RES_SCALE), but Resistance 3 draws its 3D scene at 960 x 704 and stretches it to 16:9 itself. RPCS3 has one
 		// scale for both axes, so at 200% (2560 x 1440) the scene and the DLSS/FSR output were only 1920 px wide and
 		// stretched again. On: the scale is raised by 1280/960 so the scene reaches the output width, rounded up to a
 		// 25% step (RPCS3's own step: 960 and 704 then scale to whole pixels); the taller result is scaled down at present.
-		if (const char* e = env("R3_RES_SCENE_FIT"); e && *e == '1')
+		if (const char* e = env("R3_RES_SCENE_FIT"); !e || *e != '0')
 		{
 			const u32 out = g_cfg.video.resolution_scale_percent.get();
 			if (out > 100)
