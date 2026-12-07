@@ -606,6 +606,15 @@ static void register_test_options()
                "the two passes can land a little apart, so those pixels came and went from frame to frame. On: far "
                "away (from about 5 m, fully from 20 m) the match is looser; close up it stays strict. Off: the old match.",
                "RSX_DEPTH_EQ_FAR", { {"On  (fix)", ""}, {"Stronger  (try)", "128"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // GLSLCommon.h r3_eq_msaa_slope_permille (RSXROPPrologue.glsl / RSXROPEpilogue.glsl), issue #48
+    add_option(SEC_PC, "t_eqmsaa", "Green surfaces fix  (Anti-aliasing Off, sloped surfaces)",
+               "Issue #48: with Anti-aliasing Off (multisampling), roofs, decks, poles and angled walls showed green or "
+               "rainbow colours while walls facing the camera looked right. The second drawing pass compares its depth "
+               "with the first pass's depth of each sample, but the graphics card can measure the new depth at the pixel "
+               "centre, a quarter pixel away, which on a sloped surface at a high resolution is far more than the strict "
+               "match allows. On: the match also allows that sub-pixel distance. Has no effect while DLSS, FSR or XeSS is on. "
+               "Off: the old match.",
+               "RSX_EQ_MSAA_SLOPE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // main.cpp R3_FLICKER_AB (replaces the Test J file)
     add_option(SEC_PC, "t_flickerab", "Distant flicker test  (one setting per run)",
                "If distant textures or tree shadows still flicker: play the same spot once per choice and note which "
