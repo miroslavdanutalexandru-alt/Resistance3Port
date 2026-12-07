@@ -317,7 +317,7 @@ static inline int mfc_do_transfer_lean(spu_context* spu, uint32_t lsa, uint64_t 
     uint8_t* ls_ptr = &spu->ls[lsa];
     uint8_t* ea_ptr = vm_base + (uint32_t)ea;
     if (mfc_is_get(cmd)) {
-        memcpy(ls_ptr, ea_ptr, size);
+        if (!spu_avnb_copy((uint32_t)ea, ls_ptr, size, 0)) memcpy(ls_ptr, ea_ptr, size);   /* RSX_AV_NEIGHBOUR_LAZY */
         { extern volatile uint32_t g_semlog_rd_ea;
           extern void semlog_note_read(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
           if (g_semlog_rd_ea) semlog_note_read((uint32_t)ea, size, 1, (uint32_t)spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK); }
@@ -452,7 +452,7 @@ static inline uint32_t mfc_list_bulk(spu_context* spu, uint32_t el0, uint32_t nu
     uint8_t* ls_ptr = &spu->ls[base];
     uint8_t* ea_ptr = vm_base + (uint32_t)ea;
     if (get) {
-        memcpy(ls_ptr, ea_ptr, total);
+        if (!spu_avnb_copy((uint32_t)ea, ls_ptr, total, 0)) memcpy(ls_ptr, ea_ptr, total);   /* RSX_AV_NEIGHBOUR_LAZY */
     } else {
         extern SPU_THREAD_LOCAL void* g_spu_putrec;
         extern void spu_putrec_note(uint32_t ea, const uint8_t* src, uint32_t size);
@@ -982,7 +982,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
               }
           } }
         /* GET: main memory -> local store */
-        memcpy(ls_ptr, ea_ptr, size);
+        if (!spu_avnb_copy((uint32_t)ea, ls_ptr, size, 0)) memcpy(ls_ptr, ea_ptr, size);   /* RSX_AV_NEIGHBOUR_LAZY */
         { extern volatile uint32_t g_semlog_rd_ea;   /* R3_SEMLOG: long label wait */
           extern void semlog_note_read(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
           if (g_semlog_rd_ea) semlog_note_read((uint32_t)ea, size, 1, (uint32_t)spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK); }
