@@ -14,6 +14,7 @@
  * (fuzz + mutation). Off by default until checked on captured game inputs
  * (R3_NATIVE_JOBS_GEOM=1 / R3_NATIVE_JOBS_MASK bit 4; see r3_native_jobs.h). */
 #include "r3_native_jobs.h"
+#include "spu_helpers.h"   /* PS3_SPU_ACCURATE_XFLOAT guard (spu__xf8_*) */
 #include <immintrin.h>
 #include <string.h>
 
@@ -57,13 +58,12 @@ static inline __m256i g_shf_ap(const g_shf* s, __m256i a, __m256i b)
     return _mm256_or_si256(_mm256_blendv_epi8(_mm256_shuffle_epi8(a, s->idx),
                                               _mm256_shuffle_epi8(b, s->idx), s->sel), s->spec);
 }
-/* float ops: spu_helpers.h fast path (clamped; identical with or without SPU_XF_RZ_TRUST under RZ) */
-static inline __m256 g_xf_in(__m256i x)
-{
-    const __m256i sm = _mm256_set1_epi32((int)0x80000000u);
-    const __m256i mag = _mm256_min_epu32(_mm256_andnot_si256(sm, x), _mm256_set1_epi32(0x7F7FFFFF));
-    return _mm256_castsi256_ps(_mm256_or_si256(_mm256_and_si256(x, sm), mag));
-}
+/* float ops: spu_helpers.h fast path (clamped; identical with or without SPU_XF_RZ_TRUST under RZ).
+ * PS3_SPU_ACCURATE_XFLOAT (default on): exponent-255 operands stay as they are
+ * and each op is followed by the helpers' rare-lane guard (exact lane redo when
+ * an operand or the result has |x| >= FLT_MAX), as the lifted spu_fa/fm/fma..;
+ * off: g_xf_in clamps them (old behaviour). */
+static inline __m256 g_xf_in(__m256i x) { return spu__xf8_in(x); }
 static inline __m256 g_xf_out(__m256 r)
 {
     const __m256 mx = _mm256_set1_ps(3.40282347e+38f);
@@ -73,12 +73,14 @@ static inline __m256 g_xf_out(__m256 r)
 static inline __m256 g_fma(__m256 a, __m256 b, __m256 c)
 {
 #if defined(__FMA__)
-    return g_xf_out(_mm256_fmadd_ps(a, b, c));
+    __m256 r = g_xf_out(_mm256_fmadd_ps(a, b, c));
 #else
-    return g_xf_out(_mm256_add_ps(_mm256_mul_ps(a, b), c));
+    __m256 r = g_xf_out(_mm256_add_ps(_mm256_mul_ps(a, b), c));
 #endif
+    SPU__XF8_3(r, a, b, c, 0, 0);
+    return r;
 }
-static inline __m256 g_fa(__m256 a, __m256 b) { return g_xf_out(_mm256_add_ps(a, b)); }
+static inline __m256 g_fa(__m256 a, __m256 b) { __m256 r = g_xf_out(_mm256_add_ps(a, b)); SPU__XF8_2(r, a, b, 0); return r; }
 static inline __m256i g_key(__m256i x)
 {
     const __m256i m = _mm256_and_si256(x, _mm256_set1_epi32(0x7FFFFFFF));
@@ -219,14 +221,16 @@ static inline __m128i g_shufb_raw(__m128i a, __m128i b, __m128i c)   /* shufb, r
     return _mm_or_si128(r, spec);
 }
 static inline __m128i g_selb(__m128i a, __m128i b, __m128i m) { return _mm_or_si128(_mm_andnot_si128(m, a), _mm_and_si128(b, m)); }
-static inline __m256 g_fm(__m256 a, __m256 b) { return g_xf_out(_mm256_mul_ps(a, b)); }
+static inline __m256 g_fm(__m256 a, __m256 b) { __m256 r = g_xf_out(_mm256_mul_ps(a, b)); SPU__XF8_2(r, a, b, 2); return r; }
 static inline __m256 g_fms(__m256 a, __m256 b, __m256 c)
 {
 #if defined(__FMA__)
-    return g_xf_out(_mm256_fmsub_ps(a, b, c));
+    __m256 r = g_xf_out(_mm256_fmsub_ps(a, b, c));
 #else
-    return g_xf_out(_mm256_sub_ps(_mm256_mul_ps(a, b), c));
+    __m256 r = g_xf_out(_mm256_sub_ps(_mm256_mul_ps(a, b), c));
 #endif
+    SPU__XF8_3(r, a, b, c, 0, 0x80000000u);
+    return r;
 }
 typedef struct { __m128i I[3], q3; __m128i V[24]; } g_cull_grp;
 static inline void g_cull_ld(const uint8_t* ls, uint32_t ib, uint32_t r5, __m128i q0, g_cull_grp* g)

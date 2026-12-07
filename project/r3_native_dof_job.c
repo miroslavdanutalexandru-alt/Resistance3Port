@@ -40,16 +40,29 @@ static inline __m256i dup128(u128 v)
     __m128i x; memcpy(&x, &v, 16);
     return _mm256_broadcastsi128_si256(x);
 }
-static inline __m256 xf_in(__m256i x)
-{
-    const __m256i sm = _mm256_set1_epi32((int)0x80000000u);
-    const __m256i mag = _mm256_min_epu32(_mm256_andnot_si256(sm, x), _mm256_set1_epi32(0x7F7FFFFF));
-    return _mm256_castsi256_ps(_mm256_or_si256(_mm256_and_si256(x, sm), mag));
-}
+/* PS3_SPU_ACCURATE_XFLOAT (default on): xf_in keeps exponent-255 operands and
+ * the mode 4 / 6 ops go through xa_fma / xa_fnms, which add the helpers'
+ * rare-lane guard (exact lane redo when an operand or the result has
+ * |x| >= FLT_MAX), as the lifted spu_fma / spu_fnms do. Modes 8 / 9 (level 2,
+ * off by default) still assume clamped operands and decline in accurate mode.
+ * Off: xf_in clamps (old behaviour) and the guard's cold path is a no-op. */
+static inline __m256 xf_in(__m256i x) { return spu__xf8_in(x); }
 static inline __m256i xf_out(__m256 r)
 {
     const __m256 mx = _mm256_set1_ps(3.40282347e+38f);
     r = _mm256_min_ps(_mm256_max_ps(_mm256_add_ps(r, _mm256_setzero_ps()), _mm256_sub_ps(_mm256_setzero_ps(), mx)), mx);
+    return _mm256_castps_si256(r);
+}
+static inline __m256i xa_fma(__m256 a, __m256 b, __m256 c)
+{
+    __m256 r = _mm256_castsi256_ps(xf_out(_mm256_fmadd_ps(a, b, c)));
+    SPU__XF8_3(r, a, b, c, 0, 0);
+    return _mm256_castps_si256(r);
+}
+static inline __m256i xa_fnms(__m256 a, __m256 b, __m256 c)    /* c - a*b */
+{
+    __m256 r = _mm256_castsi256_ps(xf_out(_mm256_fnmadd_ps(a, b, c)));
+    SPU__XF8_3(r, a, b, c, 0x80000000u, 0);
     return _mm256_castps_si256(r);
 }
 static inline __m256i x_key(__m256i x)
@@ -140,11 +153,11 @@ int r3dofj_m4_bulk(uint8_t* ls, uint32_t src, uint32_t dst, uint32_t top,
     for (uint32_t o = 0; o < top; o += 32) {
         const __m256i w = bswap32x8(_mm256_loadu_si256((const __m256i*)(sp + o)));
         const __m256 x = _mm256_cvtepi32_ps(_mm256_srli_epi32(w, 8));
-        const __m256i a = xf_out(_mm256_fmadd_ps(x, F6, F7)), b = xf_out(_mm256_fmadd_ps(x, F8, F9));
+        const __m256i a = xa_fma(x, F6, F7), b = xa_fma(x, F8, F9);
         const __m256i sel = _mm256_blendv_epi8(b, a, _mm256_cmpgt_epi32(_mm256_castps_si256(x), K10));
         const __m256 e = xf_in(x_fi(sel, x_frest(sel)));
-        const __m256 n = _mm256_castsi256_ps(xf_out(_mm256_fnmadd_ps(e, _mm256_castsi256_ps(sel), one)));
-        const __m256i r = xf_out(_mm256_fmadd_ps(n, e, e));
+        const __m256 n = _mm256_castsi256_ps(xa_fnms(e, _mm256_castsi256_ps(sel), one));
+        const __m256i r = xa_fma(n, e, e);
         _mm256_storeu_si256((__m256i*)(dp + o), bswap32x8(r));
     }
     _InterlockedIncrement64(&g_r3dofj_stat[0]);
@@ -170,7 +183,7 @@ int r3dofj_m6_bulk(uint8_t* ls, uint32_t src, uint32_t dst, uint32_t top,
     uint8_t* dp = ls + d + 128;
     for (uint32_t o = 0; o < top; o += 32) {
         const __m256i x = bswap32x8(_mm256_loadu_si256((const __m256i*)(sp + o)));
-        const __m256i y = xf_out(_mm256_fmadd_ps(xf_in(x), F6, F7));
+        const __m256i y = xa_fma(xf_in(x), F6, F7);
         const __m256i r = _mm256_setr_m128i(m6_conv(_mm256_castsi256_si128(y)), m6_conv(_mm256_extracti128_si256(y, 1)));
         _mm256_storeu_si256((__m256i*)(dp + o), bswap32x8(_mm256_and_si256(r, _mm256_cmpgt_epi32(x_key(x), K8))));
     }
@@ -222,7 +235,7 @@ static inline __m256i x_c141_123(__m256i v)
 int r3dofj_m8_bulk(uint8_t* ls, uint32_t src, uint32_t msk, uint32_t dst, uint32_t top,
                    const u128* p, u128 s22, u128 s23)
 {
-    if (g_r3dofj_level < 2) return 0;
+    if (g_r3dofj_level < 2 || spu_xf_accurate()) return 0;
     const uint32_t s = src & LSM & ~15u, m = msk & LSM & ~15u, d = dst & LSM & ~15u;
     if (top < 64 || (top & 63) || top > SPU_LS_SIZE - 64 ||
         s + top + 64 > SPU_LS_SIZE || m + top + 64 > SPU_LS_SIZE || d + top + 64 > SPU_LS_SIZE ||
@@ -302,7 +315,7 @@ static inline __m256i x_mpya(__m256i a, __m256i b, __m256i c)
 uint32_t r3dofj_m9g_bulk(uint8_t* ls, uint32_t in, uint32_t out, uint32_t cnt, uint32_t tab,
                          u128 stride, u128 lane16, const u128* m)
 {
-    if (g_r3dofj_level < 2) return 0;
+    if (g_r3dofj_level < 2 || spu_xf_accurate()) return 0;
     const uint32_t N = cnt / 4, is = in & LSM & ~15u, os = out & LSM & ~15u, ts = tab & LSM & ~15u;
     if (!N || (cnt & 3) || N > SPU_LS_SIZE / 64 || is + 64 * N > SPU_LS_SIZE || os + 16 * N > SPU_LS_SIZE ||
         ts + 256 > SPU_LS_SIZE || !disjoint(os, 16 * N, is, 64 * N) || !disjoint(os, 16 * N, ts, 256) ||
