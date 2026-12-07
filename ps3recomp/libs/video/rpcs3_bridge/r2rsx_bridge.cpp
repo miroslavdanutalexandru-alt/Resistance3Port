@@ -3,7 +3,7 @@
 // RPCS3 headers and compile flags; the game only links the C API. GPLv2, like RPCS3.
 #include "stdafx.h"
 #ifndef PORT_ZCULL_RELAXED_DEFAULT
-#define PORT_ZCULL_RELAXED_DEFAULT 1 // R3: relaxed ZCULL sync unless R2_ZCULL=sync (third_party/rpcs3/CMakeLists.txt)
+#define PORT_ZCULL_RELAXED_DEFAULT 0 // strict ZCULL sync unless R2_ZCULL=relaxed (third_party/rpcs3/CMakeLists.txt PORT_ZCULL_RELAXED_SYNC)
 #endif
 #ifndef PORT_ZCULL_COUNT_APPROX_DEFAULT
 #define PORT_ZCULL_COUNT_APPROX_DEFAULT 0 // R3: exact Z-pass counts unless RSX_ZCULL_COUNT=approx (lens flares fade by count)
@@ -20,6 +20,7 @@
 #include "Emu/RSX/Core/RSXContext.h"
 #include "Emu/RSX/Core/RSXRendererFactory.h"
 #include "Emu/RSX/port_prof.h"
+#include "Emu/RSX/port_strict.h" // PORT: RSX_STRICT
 #include "Emu/RSX/port_texdiag.h" // R2PORT: [texcache]
 #include "Emu/RSX/port_rsx_stall.h" // R3PORT: RSX_STALL_DIAG
 #include "Emu/RSX/gcm_printing.h"
@@ -446,6 +447,46 @@ namespace
 			static_cast<int>(g_cfg.video.frame_limit.get()), static_cast<double>(g_cfg.video.second_frame_limit.get()));
 	}
 
+	// PORT accuracy first (2026-12, D:\Games\tmp\audit\ACCURACY_GFX.md): RPCS3's most accurate graphics settings are
+	// the default, forced here because tools/update.ps1 keeps a user-edited rpcs3_config.yml.
+	//  RSX_ACC_BUFFERS (default on; 0 = all three off, old): Write Depth Buffer, Read Color Buffers, Read Depth Buffer.
+	//    New render targets start from guest memory instead of a clear (and are reloaded when the CPU changed that
+	//    memory), CPU reads of depth memory get the GPU's depth. "Accurate RSX reservation access" is not forced: it
+	//    only takes rsx::iomap_table locks, which the recompiled PPU/SPU never take, so it orders nothing here.
+	//  RSX_STRICT (default on; 0 = off, old): the accuracy parts of Strict Rendering Mode (Emu/RSX/port_strict.h), not
+	//    the bundle itself, so the Launcher's Anisotropic filtering (RSX_ANISO) stays in effect.
+	//  RSX_SHADER_PRECISION=ultra|high|low|auto (default ultra; high = old): full-precision DP3 (DP3_PRECISE).
+	void apply_accuracy_defaults()
+	{
+		const int buf = penv_bool("RSX_ACC_BUFFERS");
+		g_cfg.video.write_depth_buffer.set(buf != 0);
+		g_cfg.video.read_color_buffers.set(buf != 0);
+		g_cfg.video.read_depth_buffer.set(buf != 0);
+		const int strict = penv_bool("RSX_STRICT");
+		rsx::g_port_strict = strict != 0;
+
+		gpu_preset_level prec = gpu_preset_level::ultra;
+		if (const char* e = penv("RSX_SHADER_PRECISION"))
+		{
+			char w[16];
+			if (!port_native_word(e, w, sizeof w) || !std::strcmp(w, "ultra")) prec = gpu_preset_level::ultra;
+			else if (!std::strcmp(w, "high")) prec = gpu_preset_level::high;
+			else if (!std::strcmp(w, "low")) prec = gpu_preset_level::low;
+			else if (!std::strcmp(w, "auto")) prec = gpu_preset_level::_auto;
+			else std::printf("[r2rsx] RSX_SHADER_PRECISION=\"%s\" not recognised (ultra|high|low|auto); using ultra\n", e);
+		}
+		g_cfg.video.shader_precision.set(prec);
+
+		static const char* const pnames[] = { "ultra", "high", "low", "auto" };
+		std::printf("[r2rsx] accuracy: write depth %d, read color %d, read depth %d (%s), strict parts %d (%s; yml Strict "
+			"Rendering Mode %d), shader precision %s (%s)\n",
+			g_cfg.video.write_depth_buffer.get() ? 1 : 0, g_cfg.video.read_color_buffers.get() ? 1 : 0,
+			g_cfg.video.read_depth_buffer.get() ? 1 : 0, buf < 0 ? "default, RSX_ACC_BUFFERS=0 turns them off" : "RSX_ACC_BUFFERS",
+			rsx::port_strict() ? 1 : 0, strict < 0 ? "default, RSX_STRICT=0 turns them off" : "RSX_STRICT",
+			g_cfg.video.strict_rendering_mode.get() ? 1 : 0,
+			pnames[static_cast<int>(prec) & 3], penv("RSX_SHADER_PRECISION") ? "RSX_SHADER_PRECISION" : "default, RSX_SHADER_PRECISION=high = old");
+	}
+
 	// Speed and quality switches over rpcs3_config.yml. Unset = yml value (no visual change by default).
 	void apply_port_perf()
 	{
@@ -485,6 +526,7 @@ namespace
 			std::printf("[r2rsx] tiling: Handle RSX Memory Tiling %s (%s; yml %s)\n", b != 0 ? "on" : "off",
 				b < 0 ? "default, RSX_TILING=0 turns it off" : "RSX_TILING", yml ? "on" : "off");
 		}
+		apply_accuracy_defaults();
 		// RSX_NO_BLIT_UPSCALE=1: RPCS3's Debug option "Disable Blit Engine Upscaling" (yml default false). A blit target
 		// that is in no cache becomes a surface-cache render target since RPCS3 PR #19013; normally it is created at the
 		// resolution scale, with this at 100%. Workaround listed in RPCS3 issue #19391 (Insomniac blit regression).
@@ -525,17 +567,18 @@ namespace
 			std::printf("[r2rsx] ZCULL counts: %s (%s; RSX_ZCULL_COUNT=approx|precise)\n",
 				approx ? "approximate (any visible pixel reports visible)" : "precise (exact pixel counts)", why);
 		}
-		// R3PORT: PORT_ZCULL_RELAXED_DEFAULT (CMake, per port; R3 = 1 since the 2026-11-12 play test, paired with
-		// the blocking occlusion wait R3_OCC_BLOCKING=1 (default) so late reports cannot pop objects; R2 = 1) picks the default.
-		// Relaxed (the RPCS3 wiki's Resistance 3 setting) was the old default here: Occlusion results are written
-		// once the GPU has them instead of stalling rsx::thread at every report sync point (bench r3a: 3 syncs and
-		// 8.5 ms per frame); a report the game reads may be up to a frame old. The Z-pass counts themselves stay as
-		// precise as R2_ZCULL_ACCURATE / the yml say. R2_ZCULL=sync restores the yml (strict) behaviour.
+		// R3PORT accuracy first (2026-12): strict ZCULL sync by default (RPCS3's accurate setting), together with the
+		// blocking occlusion wait R3_OCC_BLOCKING=1. Relaxed (the RPCS3 wiki's Resistance 3 setting, the default here
+		// from the 2026-11-12 play test until 2026-12) writes occlusion results once the GPU has them instead of
+		// stalling rsx::thread at every report sync point (bench r3a: 3 syncs and 8.5 ms per frame); a report the game
+		// reads may then be up to a frame old. The Z-pass counts themselves stay as precise as RSX_ZCULL_COUNT says.
+		// R2_ZCULL=relaxed (or fast) = the old default; PORT_ZCULL_RELAXED_DEFAULT=1 (CMake PORT_ZCULL_RELAXED_SYNC)
+		// builds with the old default.
 		if (const char* e = penv("R2_ZCULL"))
 		{
-			// relaxed: report reads do not wait on the GPU (results may lag a frame);
+			// relaxed/fast: report reads do not wait on the GPU (results may lag a frame);
 			// off: no occlusion queries at all (every query reports visible); sync/anything else: strict
-			g_cfg.video.relaxed_zcull_sync.set(!_stricmp(e, "relaxed"));
+			g_cfg.video.relaxed_zcull_sync.set(!_stricmp(e, "relaxed") || !_stricmp(e, "fast"));
 			g_cfg.video.disable_zcull_queries.set(!_stricmp(e, "off"));
 		}
 		else
@@ -887,7 +930,7 @@ namespace
 			// Round-5: texture-cache readbacks inside invalidations, program env "rest" split
 			const double tfc = std::max(dx(r2prof::tc_flush_calls), 1.0), tfcc = std::max(dx(r2prof::tc_flush_commit_calls), 1.0);
 			bp("[r2rsx-prof]   texture cache readbacks (flush_set): %.1f/f, %.2f ms/f (%.0f us each, %.1f sections each), of which render-target commits %.1f/f, "
-				"%.2f ms/f (%.0f us each) | commit flushes skipped (R2_FBO_COMMIT_FLUSH=0 default) %.1f sections/f\n",
+				"%.2f ms/f (%.0f us each) | commit flushes skipped (R2_FBO_COMMIT_FLUSH=0) %.1f sections/f\n",
 				dx(r2prof::tc_flush_calls) / fr, dx(r2prof::tc_flush_ns) / ms, dx(r2prof::tc_flush_ns) / 1000.0 / tfc, dx(r2prof::tc_flush_sections) / tfc,
 				dx(r2prof::tc_flush_commit_calls) / fr, dx(r2prof::tc_flush_commit_ns) / ms, dx(r2prof::tc_flush_commit_ns) / 1000.0 / tfcc,
 				dx(r2prof::tc_commit_skip) / fr);

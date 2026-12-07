@@ -195,8 +195,8 @@ static void register_extra_options()
     add_option(SEC_X_FX, "fx_ads_approx", "Aim blur",
                "How the aim-down-sights blur is made. PC fast replaces the PS3 blur job with a quicker PC approximation "
                "(close, not pixel-identical; it checks itself against the PS3 blur first and switches back if they differ). "
-               "Also in game: F10 > PC Options (next start).",
-               LX_ENV("DOF_GPU_APPROX"), { {"Default  (PC fast)", ""}, {"PS3 exact", "0"}, {"PC fast", "1"} }, 0);
+               "Default: PS3 exact (the game's own blur; slower while aiming). Also in game: F10 > PC Options (next start).",
+               LX_ENV("DOF_GPU_APPROX"), { {"Default  (PS3 exact)", ""}, {"PS3 exact", "0"}, {"PC fast  (old default)", "1"} }, 0);
     add_option(SEC_X_FX, "fx_motionblur", "Motion blur",
                "Camera motion blur and the blur on fast-moving objects.",
                LX_ENV("FX_MOTIONBLUR"), { {"On  (PS3 original)", ""}, {"Off", "0"} }, 0);

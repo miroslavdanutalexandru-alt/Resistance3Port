@@ -10,9 +10,9 @@
 #ifndef R3_NATIVE_DOF_JOB_DEFAULT
 #define R3_NATIVE_DOF_JOB_DEFAULT 4
 #endif
-/* R3_DOF_GPU_APPROX unset: 1 = "Aim blur: PC fast" */
+/* R3_DOF_GPU_APPROX unset: 0 = "Aim blur: PS3 exact" (accuracy first, 2026-12; 1 = PC fast, the old default) */
 #ifndef R3_DOF_GPU_APPROX_DEFAULT
-#define R3_DOF_GPU_APPROX_DEFAULT 1
+#define R3_DOF_GPU_APPROX_DEFAULT 0
 #endif
 
 #ifdef __cplusplus
