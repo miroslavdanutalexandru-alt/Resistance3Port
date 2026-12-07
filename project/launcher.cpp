@@ -551,12 +551,13 @@ static void register_test_options()
     add_option(SEC_PC, "t_acc_avneighbour", "Write back render targets next to game data  (RPCS3 accuracy)",
                "On: when the game touches memory on the same page as a render target, the render target is written "
                "back first, as in RPCS3. Off: the old shortcut that skips it (faster, can show an older image).",
-               "RSX_AV_NEIGHBOUR_SKIP", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "1"} }, 0, {}, "rpcs3");    // r2rsx_bridge.cpp: R2_ZCULL (unset = strict since 2026-12, accuracy first)
-    add_option(SEC_PC, "t_zcull_mode", "Background object visibility checks  (RPCS3 accuracy)",
-               "The game asks the graphics card which objects are hidden behind others and skips drawing those. Exact: "
-               "the game waits for the current answer, as in RPCS3 (costs frame rate in busy scenes). Fast: the old "
-               "default; the answer can be up to a frame old.",
-               "R2_ZCULL", { {"Exact  (accurate, default)", ""}, {"Fast  (old)", "relaxed"} }, 0, {}, "rpcs3");
+               "RSX_AV_NEIGHBOUR_SKIP", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "1"} }, 0, {}, "rpcs3");    // r2rsx_bridge.cpp: R2_ZCULL (unset = relaxed; strict-equivalent with R2_ZCULL_EXACTFAST)
+    add_option(SEC_PC, "t_zcull_mode", "Background object visibility checks",
+               "The game asks the graphics card which objects are hidden behind others and skips drawing those. Fast "
+               "(default): with \"Visibility checks: exact without the slowdown\" on, the game sees the same answers in "
+               "the same order as RPCS3's strict mode, without its waits. Exact: RPCS3's strict mode, the renderer waits "
+               "for the graphics card at every frame (up to 6.4 ms a frame in Haven).",
+               "R2_ZCULL", { {"Fast, exact order  (default)", ""}, {"Exact  (RPCS3 strict, slower)", "sync"} }, 0, {}, "rpcs3");
     // ps3recomp\third_party\rpcs3 GLSLCommon.h r3_skin_id (issue #43)
     add_option(SEC_PC, "t_skinid", "Rainbow neck fix  (owner buffer)",
                "Issue #43: the rainbow / orange / green patches on characters' necks and faces. On: each skinned "

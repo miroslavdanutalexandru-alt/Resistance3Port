@@ -3,7 +3,7 @@
 // RPCS3 headers and compile flags; the game only links the C API. GPLv2, like RPCS3.
 #include "stdafx.h"
 #ifndef PORT_ZCULL_RELAXED_DEFAULT
-#define PORT_ZCULL_RELAXED_DEFAULT 0 // strict ZCULL sync unless R2_ZCULL=relaxed (third_party/rpcs3/CMakeLists.txt PORT_ZCULL_RELAXED_SYNC)
+#define PORT_ZCULL_RELAXED_DEFAULT 1 // R3: relaxed ZCULL sync unless R2_ZCULL=sync (third_party/rpcs3/CMakeLists.txt)
 #endif
 #ifndef PORT_ZCULL_COUNT_APPROX_DEFAULT
 #define PORT_ZCULL_COUNT_APPROX_DEFAULT 0 // R3: exact Z-pass counts unless RSX_ZCULL_COUNT=approx (lens flares fade by count)
@@ -567,13 +567,12 @@ namespace
 			std::printf("[r2rsx] ZCULL counts: %s (%s; RSX_ZCULL_COUNT=approx|precise)\n",
 				approx ? "approximate (any visible pixel reports visible)" : "precise (exact pixel counts)", why);
 		}
-		// R3PORT accuracy first (2026-12): strict ZCULL sync by default (RPCS3's accurate setting), together with the
-		// blocking occlusion wait R3_OCC_BLOCKING=1. Relaxed (the RPCS3 wiki's Resistance 3 setting, the default here
-		// from the 2026-11-12 play test until 2026-12) writes occlusion results once the GPU has them instead of
-		// stalling rsx::thread at every report sync point (bench r3a: 3 syncs and 8.5 ms per frame); a report the game
-		// reads may then be up to a frame old. The Z-pass counts themselves stay as precise as RSX_ZCULL_COUNT says.
-		// R2_ZCULL=relaxed (or fast) = the old default; PORT_ZCULL_RELAXED_DEFAULT=1 (CMake PORT_ZCULL_RELAXED_SYNC)
-		// builds with the old default.
+		// R3PORT: PORT_ZCULL_RELAXED_DEFAULT (CMake, R3 = 1 since the 2026-11-12 play test): relaxed ZCULL sync, the
+		// RPCS3 wiki's Resistance 3 setting (strict stalled rsx::thread at every report sync point, bench r3a: 3 syncs
+		// and 8.5 ms per frame). Accuracy first (2026-12, ACCURACY_GFX.md) keeps it: with R2_ZCULL_EXACTFAST and
+		// R2_ZCULL_DEFER (default on) labels are queued behind their reports, so the guest sees the same values in the
+		// same order as under strict sync; the 308A colour sync is done under RSX_STRICT when reports are pending.
+		// R2_ZCULL=sync = strict, relaxed/fast = relaxed.
 		if (const char* e = penv("R2_ZCULL"))
 		{
 			// relaxed/fast: report reads do not wait on the GPU (results may lag a frame);

@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 3b3c9a0..74b9355 100644
+index 3b3c9a0..2dfbe81 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -1,140 +1,533 @@
+@@ -1,140 +1,532 @@
 -cmake_minimum_required(VERSION 3.28)
 +# RPCS3 RSX (front end + Vulkan backend), vendored from RPCS3 commit eee3f0f.
 +# GPLv2 -- see LICENSE and README.port.md in this directory.
@@ -472,16 +472,15 @@ index 3b3c9a0..74b9355 100644
 +get_filename_component(R2RSX_BRIDGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../libs/video/rpcs3_bridge" ABSOLUTE)
 +if(EXISTS "${R2RSX_BRIDGE_DIR}/r2rsx_bridge.cpp")
 +    list(APPEND SHIM_SOURCES "${R2RSX_BRIDGE_DIR}/r2rsx_bridge.cpp")
-+    # Per-port default for RPCS3's Relaxed ZCULL Sync when R2_ZCULL is unset. Accuracy first (2026-12): 0 = strict,
-+    # RPCS3's accurate setting (R3 relaxed 2026-11-12..2026-12: zcull sync 6.4 -> 0 ms/frame, 52.5 -> 55.1 fps).
-+    # R2_ZCULL=relaxed (or fast) forces relaxed at run time, R2_ZCULL=sync strict. Cache name PORT_ZCULL_RELAXED_SYNC
-+    # (configure with -DPORT_ZCULL_RELAXED_SYNC=1 for the old relaxed default); the older cache entries
-+    # PORT_ZCULL_RELAXED / PORT_ZCULL_RELAXED_DEFAULT are dropped so existing build_rpcs3 caches cannot pin them.
++    # Per-port default for RPCS3's Relaxed ZCULL Sync when R2_ZCULL is unset (R2: 1, visually verified;
++    # R3: 1 since the 2026-11-12 play test with R3_OCC_BLOCKING=1: no popping, zcull sync 6.4 -> 0 ms/frame,
++    # 52.5 -> 55.1 fps). R2_ZCULL=sync restores strict sync at run time, R2_ZCULL=relaxed forces relaxed.
++    # Cache name PORT_ZCULL_RELAXED (configure with -DPORT_ZCULL_RELAXED=0 for the old strict default); the old
++    # cache entry PORT_ZCULL_RELAXED_DEFAULT (=0 in existing build_rpcs3 caches) is dropped so it cannot pin 0.
 +    unset(PORT_ZCULL_RELAXED_DEFAULT CACHE)
-+    unset(PORT_ZCULL_RELAXED CACHE)
-+    set(PORT_ZCULL_RELAXED_SYNC 0 CACHE STRING "Relaxed ZCULL sync when R2_ZCULL is unset (0/1)")
++    set(PORT_ZCULL_RELAXED 1 CACHE STRING "Relaxed ZCULL sync when R2_ZCULL is unset (0/1)")
 +    set_source_files_properties("${R2RSX_BRIDGE_DIR}/r2rsx_bridge.cpp" PROPERTIES
-+        COMPILE_DEFINITIONS "PORT_ZCULL_RELAXED_DEFAULT=${PORT_ZCULL_RELAXED_SYNC}")
++        COMPILE_DEFINITIONS "PORT_ZCULL_RELAXED_DEFAULT=${PORT_ZCULL_RELAXED}")
 +endif()
 +if(EXISTS "${R2RSX_BRIDGE_DIR}/r2rsx_osd.cpp")
 +    list(APPEND SHIM_SOURCES "${R2RSX_BRIDGE_DIR}/r2rsx_osd.cpp")
@@ -6756,7 +6755,7 @@ index 311a8ec..1752344 100644
  				tile_func(
  					real_dst,
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp b/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp
-index 8452579..45f639f 100644
+index 8452579..624e16a 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv308a.cpp
 @@ -1,4 +1,5 @@
@@ -6765,16 +6764,18 @@ index 8452579..45f639f 100644
  #include "nv308a.h"
  
  #include "Emu/RSX/RSXThread.h"
-@@ -61,7 +62,7 @@ namespace rsx
+@@ -61,7 +62,9 @@ namespace rsx
  
  			// 308A::COLOR can be used to create custom sync primitives.
  			// Hide this behind strict mode due to the potential performance implications.
 -			if (count == 1 && g_cfg.video.strict_rendering_mode && !g_cfg.video.relaxed_zcull_sync)
-+			if (count == 1 && ::rsx::port_strict() && !g_cfg.video.relaxed_zcull_sync)
++			// PORT accuracy first: with relaxed ZCULL (the port default, made strict-equivalent by R2_ZCULL_EXACTFAST) the
++			// sync matters only for occlusion reports still pending: strict mode would land them before this write.
++			if (count == 1 && ::rsx::port_strict() && (!g_cfg.video.relaxed_zcull_sync || RSX(ctx)->zcull().has_pending()))
  			{
  				RSX(ctx)->sync();
  			}
-@@ -86,6 +87,7 @@ namespace rsx
+@@ -86,6 +89,7 @@ namespace rsx
  				const auto dst = vm::_ptr<u8>(dst_address);
  				const auto src = reinterpret_cast<const u8*>(fifo_span.data());
  
@@ -6782,7 +6783,7 @@ index 8452579..45f639f 100644
  				rsx::reservation_lock<true> rsx_lock(dst_address, data_length);
  
  				if (RSX(ctx)->fifo_ctrl->last_cmd() & RSX_METHOD_NON_INCREMENT_CMD_MASK) [[unlikely]]
-@@ -124,6 +126,7 @@ namespace rsx
+@@ -124,6 +128,7 @@ namespace rsx
  					return;
  				}
  
