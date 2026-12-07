@@ -953,6 +953,14 @@ static void register_test_options()
                "Finished visibility checks are removed from the front of the list instead of moving the whole list "
                "each time. Same picture. Off: the old way.",
                "RSX_ZCULL_RETIRE_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp on_wait_flush RSX_WAITFLUSH_SERVE (offloader page-fault deadlock cleared during vk::fence::wait_flush)
+    add_option(SEC_PC, "t_waitflush", "Freeze fix: GPU helper-thread deadlock",
+               "With Multithreaded RSX and Host GPU Labels or Asynchronous Texture Streaming on, the game could freeze "
+               "for good (sound may go on). The renderer waited for its GPU helper thread to send work, while that "
+               "helper thread waited for the renderer to handle a memory access it had hit; neither went on. On: the "
+               "renderer handles that memory access while it waits, as it already does in its other waits (the log "
+               "then says \"[waitflush] ... freeze avoided\" once). Off: the old behaviour (as RPCS3).",
+               "RSX_WAITFLUSH_SERVE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // RSXThread.cpp R2_ZCULL_EXACTFAST (deferred labels with relaxed ZCULL)
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "The renderer tells the game it has finished a batch of drawing only once the visibility results "
