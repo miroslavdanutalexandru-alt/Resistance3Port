@@ -34549,7 +34549,7 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..5dc579f
+index 0000000..3045f94
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 @@ -0,0 +1,12860 @@
@@ -42993,11 +42993,11 @@ index 0000000..5dc579f
 +				o.dg_nohash = o.dg_same = o.dg_noprev = o.dg_stream = o.dg_budget = 0;
 +				o.dg_carry = o.dm_noprev = o.dm_key = o.dm_hist = o.dm_nocap = 0;
 +				o.dm_np_unp = o.dm_np_first = o.dm_np_aged = o.dm_at = o.dg_new = o.dg_new_bytes = o.dm_id = 0;
-+				r2log("objmv2 fallbacks: velocity redraw skipped: other depth target %u, multi-range %u, instanced %u, instanced constants %u, conditional render %u, programmable blending %u, other %u; 				multi-range / instanced draws given velocity %u (RSX_DLSS_OBJMV_MULTI=%d); conditional-render draws given velocity %u (RSX_DLSS_OBJMV_COND=%d); warm deform copies %u (RSX_DLSS_OBJMV_DEFORM_WARM=%d); deform layout fallback: attribute layout %u, vertex count / size %u, range only %u; range-moved copies used %u (RSX_DLSS_OBJMV_DEFORM_REBASE=%d)",
++				r2log("objmv2 fallbacks: velocity redraw skipped: other depth target %u, multi-range %u, instanced %u, instanced constants %u, conditional render %u, programmable blending %u, other %u; multi-range / instanced draws given velocity %u (RSX_DLSS_OBJMV_MULTI=%d); conditional-render draws given velocity %u (RSX_DLSS_OBJMV_COND=%d); warm deform copies %u (RSX_DLSS_OBJMV_DEFORM_WARM=%d); deform layout fallback: attribute layout %u, vertex count / size %u, range only %u; range-moved copies used %u (RSX_DLSS_OBJMV_DEFORM_REBASE=%d)",
 +					o.sk_ds, o.sk_multi, o.sk_inst, o.sk_iconst, o.sk_cond, o.sk_blend, o.sk_misc, o.op_multi, r2cfg().om_multi ? 1 : 0,
-+									o.op_cond, r2cfg().om_cond && om1_on() ? 1 : 0, o.dg_warm, r2cfg().om_deform_warm ? 1 : 0,
++					o.op_cond, r2cfg().om_cond && om1_on() ? 1 : 0, o.dg_warm, r2cfg().om_deform_warm ? 1 : 0,
 +					o.dm_key_lay, o.dm_key_cnt, o.dm_key_base, o.dm_rebase, r2cfg().om_rebase ? 1 : 0);
-+								o.sk_ds = o.sk_multi = o.sk_inst = o.sk_iconst = o.sk_cond = o.sk_blend = o.sk_misc = o.op_multi = o.op_cond = o.dg_warm = 0;
++				o.sk_ds = o.sk_multi = o.sk_inst = o.sk_iconst = o.sk_cond = o.sk_blend = o.sk_misc = o.op_multi = o.op_cond = o.dg_warm = 0;
 +				o.dm_key_lay = o.dm_key_cnt = o.dm_key_base = o.dm_rebase = 0;
 +				st.om_loose = st.om_loose_bad = st.om_nonaffine = 0;
 +				if ((r2cfg().om_sway || r2cfg().om_locked) && (st.om_sway_n || st.om_locked_n || st.om_sway_chk))
@@ -43030,7 +43030,7 @@ index 0000000..5dc579f
 +			st.om_fast = st.om_fast_chk = 0;
 +			if (r2cfg().om_defer || st.fast_draws)
 +			{
-+				r2log("objmv defer (RSX_AA_OBJMV_DEFER=%d): %u frames, %u draws predicted static and classified after the scene (%.0f us/frame%s); late-start %u (moving while predicted static: camera motion this frame; %u given a history copy, RSX_AA_OBJMV_DEFER_HIST; moved 2 frames before %u, 3-8 frames before %u, longer ago / never %u); 				%u not predicted: moved in the last %u frames (RSX_AA_OBJMV_DEFER_HOLD); held static draws given a history copy %u, refused (slots) %u (RSX_AA_OBJMV_DEFER_HOLD_HIST=%d); no-history (moving, camera motion only) %u: previous draw had no copy %u, copy not valid %u, other program %u; fast exit (RSX_AA_FAST_EXIT) %u of %u draws",
++				r2log("objmv defer (RSX_AA_OBJMV_DEFER=%d): %u frames, %u draws predicted static and classified after the scene (%.0f us/frame%s); late-start %u (moving while predicted static: camera motion this frame; %u given a history copy, RSX_AA_OBJMV_DEFER_HIST; moved 2 frames before %u, 3-8 frames before %u, longer ago / never %u); %u not predicted: moved in the last %u frames (RSX_AA_OBJMV_DEFER_HOLD); held static draws given a history copy %u, refused (slots) %u (RSX_AA_OBJMV_DEFER_HOLD_HIST=%d); no-history (moving, camera motion only) %u: previous draw had no copy %u, copy not valid %u, other program %u; fast exit (RSX_AA_FAST_EXIT) %u of %u draws",
 +					r2cfg().om_defer, st.om_def_frames, st.om_def_draws, st.om_def_frames ? static_cast<double>(st.om_def_ns) / 1000.0 / st.om_def_frames : 0.0,
 +									r2cfg().om_defer == 1 ? " on the worker thread" : " on the render thread at the flip", st.om_late_start, g_om2.t_late_hist, st.om_ls_age[0], st.om_ls_age[1], st.om_ls_age[2], st.om_def_held, r2cfg().om_defer_hold,
 +									g_om2.t_hold_hist, g_om2.t_hold_full, r2cfg().om_defer_hold_hist ? 1 : 0, g_om2.nh_noslot + g_om2.nh_inval + g_om2.nh_prog, g_om2.nh_noslot, g_om2.nh_inval, g_om2.nh_prog,
