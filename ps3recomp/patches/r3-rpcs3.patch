@@ -7683,7 +7683,7 @@ index 8044044..dd1ab5d 100644
  		std::vector<u32> constant_offsets;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
-index 37bbff0..fa0eca2 100644
+index 37bbff0..4cddb3d 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 @@ -163,8 +163,53 @@ namespace glsl
@@ -7749,7 +7749,7 @@ index 37bbff0..fa0eca2 100644
  				{ "MRT_CHANNEL_REMAP_OFFSET    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET },
  				{ "MRT_CHANNEL_REMAP_LENGTH    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_NUM_BITS },
  				{ "MRT_BLEND_TARGETS_OFFSET    ", rsx::ROP_control_bits::MRT_BLEND_TARGETS_OFFSET },
-@@ -223,6 +269,31 @@ namespace glsl
+@@ -223,6 +269,36 @@ namespace glsl
  				{ "ROP_CMD_MASK                ", rsx::ROP_control_bits::ROP_CMD_MASK }
  			});
  
@@ -7766,6 +7766,11 @@ index 37bbff0..fa0eca2 100644
 +				OS << "#define R3_DEPTH_EQ_FAR_LSB " << rsx::r3_depth_eq_far_lsb() << "\n"
 +				   << "#define R3_DEPTH_EQ_FAR_FROM float(" << rsx::r3_depth_eq_far_from() << ")\n";
 +			}
++			// R3PORT #48: multisampled depth-EQUAL window grows with the depth slope (see rsx::r3_eq_msaa_slope_permille)
++			if (props.emulate_depth_compare && props.ROP_output_multisampled && rsx::r3_eq_msaa_slope_permille() != 0)
++			{
++				OS << "#define R3_EQ_MSAA_SLOPE (float(" << rsx::r3_eq_msaa_slope_permille() << ") * 0.001)\n";
++			}
 +			// R3PORT #43: nearer-accept window of skinned EQUAL draws (rop_control bit 28, see rsx::r3_depth_eq_skin_permille);
 +			// depth-EQUAL-emulating programs only, every other fragment program is unchanged
 +			if (props.emulate_depth_compare && rsx::r3_depth_eq_skin_permille() != 0)
@@ -7781,7 +7786,7 @@ index 37bbff0..fa0eca2 100644
  			if (props.ROP_channel_remap)
  			{
  				program_common::define_glsl_constants<rsx::ROP_channel_remap>(OS,
-@@ -739,11 +810,22 @@ namespace glsl
+@@ -739,11 +815,22 @@ namespace glsl
  				(reg.name.starts_with("diff_color"sv) || reg.name.starts_with("spec_color"sv));
  		};
  
@@ -7805,7 +7810,7 @@ index 37bbff0..fa0eca2 100644
  					<< reg.type << " " << reg.name << ";\n";
  			}
  
-@@ -768,6 +850,25 @@ namespace glsl
+@@ -768,6 +855,25 @@ namespace glsl
  			"	const vec4 p20 = v[2] - v[0];\n"
  			"	return v[0] + p10 * $gl_BaryCoord.y + p20 * $gl_BaryCoord.z;\n"
  			"}\n\n";
@@ -7831,7 +7836,7 @@ index 37bbff0..fa0eca2 100644
  		OS << fmt::replace_all(interpolate_function_block, {{ "$gl_BaryCoord", "gl_BaryCoord"s + std::string(ext_flavour) }});
  
  		for (const auto& reg : varying_list)
-@@ -776,6 +877,10 @@ namespace glsl
+@@ -776,6 +882,10 @@ namespace glsl
  			{
  				OS << "vec4 " << reg.name << " = " << reg.name << "_raw[2];\n";
  			}
@@ -7843,7 +7848,7 @@ index 37bbff0..fa0eca2 100644
  			{
  				OS << "vec4 " << reg.name << " = _interpolate_varying3(" << reg.name << "_raw);\n";
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.h b/rpcs3/Emu/RSX/Program/GLSLCommon.h
-index 5d929dc..14c9411 100644
+index 5d929dc..d4e50ce 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.h
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.h
 @@ -1,4 +1,5 @@
@@ -7869,7 +7874,7 @@ index 5d929dc..14c9411 100644
  
  		void set_alpha_test_func(uint func) { value |= (func << ROP_control_bits::ALPHA_FUNC_OFFSET); }
  		void set_msaa_control(uint ctrl) { value |= (ctrl << ROP_control_bits::MSAA_SAMPLE_CTRL_OFFSET); }
-@@ -60,6 +64,313 @@ namespace rsx
+@@ -60,6 +64,344 @@ namespace rsx
  		void set_output_remap(uint remap) { value |= (remap << ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET); }
  		void set_blend_target_mask(uint mask) { value |= ((mask & 0xF) << ROP_control_bits::MRT_BLEND_TARGETS_OFFSET); }
  	};
@@ -7993,6 +7998,37 @@ index 5d929dc..14c9411 100644
 +			return static_cast<float>(n < 1. ? 1. : n > 1000. ? 1000. : n);
 +		}();
 +		return m;
++	}
++
++	// R3PORT #48 RSX_EQ_MSAA_SLOPE -- with host MSAA (no upscaler), the emulated depth-EQUAL compare reads the pre-pass
++	// depth of this sample (texelFetch .. gl_SampleID), which the rasterizer computed at the sample position, but
++	// compares it with gl_FragCoord.z, whose interpolation point under sample shading Vulkan leaves open (pixel centre on
++	// some drivers). The two differ by up to the sample offset (0.25 px for 2x, 0.375 px for 4x) times the depth slope:
++	// at 4K a roof / deck / angled wall slopes hundreds of Z24 steps per pixel, far over the 2-step RSX_DEPTH_EQ_LSB
++	// window, so the material redraw fails there and the light pre-pass normals show (green / rainbow surfaces) while
++	// camera-facing walls render. The window grows by this many per-mille of a pixel of |dz/dx| + |dz/dy| (capped at
++	// 4096 steps); single-sampled draws are unchanged. Values: off/no/none/false/0 = disabled; 1-1000 (default 375).
++	inline u32 r3_eq_msaa_slope_permille()
++	{
++		static const u32 pm = []() -> u32
++		{
++			const char* e = std::getenv("RSX_EQ_MSAA_SLOPE");
++			if (!e || !*e) return 375;
++			char w[8]{};
++			usz len = 0;
++			for (; e[len] && len < sizeof(w) - 1; len++)
++				w[len] = static_cast<char>((e[len] >= 'A' && e[len] <= 'Z') ? e[len] - 'A' + 'a' : e[len]);
++			if (!e[len])
++			{
++				const std::string_view s(w, len);
++				if (s == "off" || s == "no" || s == "none" || s == "false") return 0;
++			}
++			char* end = nullptr;
++			const long n = std::strtol(e, &end, 10);
++			if (end == e || *end) return 375;
++			return n <= 0 ? 0u : static_cast<u32>(n > 1000 ? 1000 : n);
++		}();
++		return pm;
 +	}
 +
 +	// R3PORT #43 RSX_EQ_SKIN_NEAR -- emulated depth-EQUAL draws whose vertex program uses indexed (bone palette)
@@ -8683,7 +8719,7 @@ index 0cabcf4..b29739c 100644
  #endif
  
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
-index e4b8cec..a2e0665 100644
+index e4b8cec..f8ba56c 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 @@ -32,14 +32,48 @@ R"(
@@ -8736,7 +8772,7 @@ index e4b8cec..a2e0665 100644
  	{
  		discard;
  	}
-@@ -81,10 +115,30 @@ R"(
+@@ -81,10 +115,36 @@ R"(
  	float dstDepth = texelFetch(frag_depth, ivec2(gl_FragCoord.xy), 0).r;
  #endif // _ENABLE_ROP_OUTPUT_MULTISAMPLED
  	float srcDepth = gl_FragCoord.z;
@@ -8762,6 +8798,12 @@ index e4b8cec..a2e0665 100644
 +		eq_tolerance = max(eq_tolerance, far_t * float(R3_DEPTH_EQ_FAR_LSB) / float(0xffffffu));
 +	}
 +#endif
++#if defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SLOPE)
++	// R3PORT #48: dstDepth is the pre-pass depth at this sample's position, but gl_FragCoord.z may be interpolated at
++	// the pixel centre (Vulkan leaves it open under sample shading): up to a sample offset times the depth slope apart,
++	// far over the Z24 window on sloped surfaces at high resolution (roofs, decks show the pre-pass normals, green)
++	eq_tolerance += min(_r3_ms_zslope * R3_EQ_MSAA_SLOPE, 4096.f / float(0xffffffu));
++#endif
  
  	// Quantize and compare
 -	if (abs(srcDepth - dstDepth) < (1.f / scale))
@@ -8769,6 +8811,21 @@ index e4b8cec..a2e0665 100644
  	{
  		gl_FragDepth = dstDepth;
  	}
+diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
+index b95169c..81c6d18 100644
+--- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
++++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
+@@ -1,5 +1,10 @@
+ R"(
+ 
++#if defined(_ENABLE_DEPTH_COMPARE) && defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SLOPE)
++	// R3PORT #48 RSX_EQ_MSAA_SLOPE: depth slope per pixel, taken before the stipple test or fs_main can discard
++	float _r3_ms_zslope = abs(dFdx(gl_FragCoord.z)) + abs(dFdy(gl_FragCoord.z));
++#endif
++
+ #ifdef _ENABLE_POLYGON_STIPPLE
+ 	// Convert x,y to linear address
+ 	const uvec2 stipple_coord = uvec2(gl_FragCoord.xy) % uvec2(32, 32);
 diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp b/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
 index ae6a3bd..87b11b4 100644
 --- a/rpcs3/Emu/RSX/Program/ProgramStateCache.cpp
@@ -26990,7 +27047,7 @@ index 0000000..4df809b
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..21ba44d
+index 0000000..65e8bc9
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 @@ -0,0 +1,3157 @@
@@ -27779,8 +27836,8 @@ index 0000000..21ba44d
 +		gxlog("R3 #43 skinned depth-EQUAL: precise vertex programs %s (RSX_VP_PRECISE_ALL), nearer window %u permille (RSX_EQ_SKIN_NEAR), "
 +			"pre-pass jitter match %s (RSX_EQ_JIT_MATCH), farther side %s, %.1f permille, slope cap %.1f (RSX_EQ_SKIN_FAR, RSX_EQ_SKIN_FAR_PM, RSX_EQ_SKIN_FAR_SLOPE); 0 = off", r == 2 ? "on (all programs)" : r ? "on (skinned)" : "off", rsx::r3_depth_eq_skin_permille(),
 +			pdq_env_int("RSX_EQ_JIT_MATCH", 1) != 0 ? "on" : "off", rsx::r3_depth_eq_skin_far() ? "on" : "off", static_cast<double>(rsx::r3_depth_eq_skin_far_permille()), static_cast<double>(rsx::r3_depth_eq_skin_far_slope()));
-+		gxlog("depth-EQUAL far floor: %u steps from %.0f m (RSX_DEPTH_EQ_FAR, RSX_DEPTH_EQ_FAR_FROM); 0 = off", rsx::r3_depth_eq_far_lsb(),
-+			static_cast<double>(rsx::r3_depth_eq_far_from()));
++		gxlog("depth-EQUAL far floor: %u steps from %.0f m (RSX_DEPTH_EQ_FAR, RSX_DEPTH_EQ_FAR_FROM); MSAA slope window %u permille of a pixel "
++			"(RSX_EQ_MSAA_SLOPE); 0 = off", rsx::r3_depth_eq_far_lsb(), static_cast<double>(rsx::r3_depth_eq_far_from()), rsx::r3_eq_msaa_slope_permille());
 +		return r;
 +	}();
 +	return on;
