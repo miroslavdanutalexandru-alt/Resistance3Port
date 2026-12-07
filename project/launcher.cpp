@@ -551,7 +551,15 @@ static void register_test_options()
     add_option(SEC_PC, "t_acc_avneighbour", "Write back render targets next to game data  (RPCS3 accuracy)",
                "On: when the game touches memory on the same page as a render target, the render target is written "
                "back first, as in RPCS3. Off: the old shortcut that skips it (faster, can show an older image).",
-               "RSX_AV_NEIGHBOUR_SKIP", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "1"} }, 0, {}, "rpcs3");    // r2rsx_bridge.cpp: R2_ZCULL (unset = relaxed; strict-equivalent with R2_ZCULL_EXACTFAST)
+               "RSX_AV_NEIGHBOUR_SKIP", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "1"} }, 0, {}, "rpcs3");
+    // port_avnb.h: RSX_AV_NEIGHBOUR_LAZY
+    add_option(SEC_PC, "t_acc_avlazy", "Faster accurate aim readbacks",
+               "With the row above on: when the game (its SPU jobs or the renderer's own vertex reads) only touches "
+               "bytes next to a render target, it reads or writes them directly and the render target is not written "
+               "back; it is still written back the moment anything touches its own bytes, so the game sees the same "
+               "data as with the full write-back, or newer (as on PS3), never older (saves 3-15 ms readbacks on "
+               "aiming frames). Off: write back on every such access.",
+               "RSX_AV_NEIGHBOUR_LAZY", { {"On  (default)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");    // r2rsx_bridge.cpp: R2_ZCULL (unset = relaxed; strict-equivalent with R2_ZCULL_EXACTFAST)
     add_option(SEC_PC, "t_zcull_mode", "Background object visibility checks",
                "The game asks the graphics card which objects are hidden behind others and skips drawing those. Fast "
                "(default): with \"Visibility checks: exact without the slowdown\" on, the game sees the same answers in "
