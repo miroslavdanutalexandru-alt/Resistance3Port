@@ -29,7 +29,7 @@ static double now_us(void) { LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); 
 
 typedef uint32_t (*call_fn)(uint8_t* ls, const void* a);
 static int g_fail;
-static void check(const char* name, call_fn fn, const void* arg, int reps)
+static void check(const char* name, call_fn fn, const void* arg, int reps, int mt_expected)
 {
     double ts = 1e30, tm = 1e30; uint32_t rs = 0, rm = 0;
     for (int r = 0; r < reps; r++) {
@@ -37,7 +37,13 @@ static void check(const char* name, call_fn fn, const void* arg, int reps)
         g_r3dofj_mt = 1;
         double t0 = now_us(); rs = fn(g_a, arg); double t1 = now_us();
         g_r3dofj_mt = 4;
+        const long long par0 = g_r3dofj_mt_stat[0];
         double t2 = now_us(); rm = fn(g_b, arg); double t3 = now_us();
+        if (mt_expected && g_r3dofj_mt_stat[0] == par0) {
+            printf("FAIL %s: did not run in parallel (worker start failed?)\n", name);
+            g_fail = 1;
+            return;
+        }
         if (t1 - t0 < ts) ts = t1 - t0;
         if (t3 - t2 < tm) tm = t3 - t2;
         if (rs != rm || memcmp(g_a, g_b, SPU_LS_SIZE)) {
@@ -104,26 +110,26 @@ int main(int argc, char** argv)
     for (int t = 0; t < 4; t++) {
         char nm[64];
         a46 a = { 0x00100, 0x20000, tops[t] }; for (int i = 0; i < 5; i++) a.p[i] = rq();
-        fill_random(); sprintf(nm, "m4 top %u", tops[t]); check(nm, c4, &a, reps);
-        a.dst = a.src; sprintf(nm, "m4 in place top %u", tops[t]); check(nm, c4, &a, reps);
+        fill_random(); sprintf(nm, "m4 top %u", tops[t]); check(nm, c4, &a, reps, tops[t] >= 0x4000);
+        a.dst = a.src; sprintf(nm, "m4 in place top %u", tops[t]); check(nm, c4, &a, reps, tops[t] >= 0x4000);
         a46 b = { 0x00200, 0x20000, tops[t] }; for (int i = 0; i < 3; i++) b.p[i] = rq();
-        fill_random(); sprintf(nm, "m6 top %u", tops[t]); check(nm, c6, &b, reps);
+        fill_random(); sprintf(nm, "m6 top %u", tops[t]); check(nm, c6, &b, reps, tops[t] >= 0x4000);
         a8 c = { 0x00000, 0x18000, 0x30000, tops[t] >= 0x10000 ? 0x8000 : tops[t] }; for (int i = 0; i < 11; i++) c.p[i] = rq();
-        fill_random(); sprintf(nm, "m8 top %u", c.top); check(nm, c8, &c, reps);
-        c.dst = c.src; sprintf(nm, "m8 in place top %u", c.top); check(nm, c8, &c, reps);
+        fill_random(); sprintf(nm, "m8 top %u", c.top); check(nm, c8, &c, reps, c.top >= 0x4000);
+        c.dst = c.src; sprintf(nm, "m8 in place top %u", c.top); check(nm, c8, &c, reps, c.top >= 0x4000);
     }
     const uint32_t ns[] = { 32, 128, 512, 1024, 2048 };
     for (int t = 0; t < 5; t++) {
         char nm[64];
         a9 a = { 0x01000, 0x30000, 4 * ns[t], 0x3F000, q4(64 * 32, 64 * 32, 64 * 32, 64 * 32), q4(0, 16, 32, 48) };
         fill_random(); fill_m9(a.in, ns[t], a.tab, 3.0f);
-        sprintf(nm, "m9 groups %u", ns[t]); check(nm, c9, &a, reps);
+        sprintf(nm, "m9 groups %u", ns[t]); check(nm, c9, &a, reps, ns[t] >= 128);
     }
     {   /* output right after the input, gathers reach past the end into it */
         a9 a = { 0x01000, 0x01000 + 64 * 1024, 4 * 1024, 0x3F000, q4(64 * 32, 64 * 32, 64 * 32, 64 * 32), q4(0, 16, 32, 48) };
         fill_random(); fill_m9(a.in, 1024, a.tab, 8.0f);
         const long long h0 = g_r3dofj_mt_stat[2];
-        check("m9 gathers read output", c9, &a, 1);
+        check("m9 gathers read output", c9, &a, 1, 1);
         if (g_r3dofj_mt_stat[2] == h0) { printf("FAIL m9 output-hit case did not fall back\n"); g_fail = 1; }
     }
     printf("parallel calls %lld, busy %lld, m9 fallbacks %lld\n", g_r3dofj_mt_stat[0], g_r3dofj_mt_stat[1], g_r3dofj_mt_stat[2]);

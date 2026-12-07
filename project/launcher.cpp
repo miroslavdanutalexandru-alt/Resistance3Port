@@ -671,7 +671,7 @@ static void register_test_options()
                "R3_DOF_GPU_KEEP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_dofexactmt", "Aim blur: PS3 exact on several cores",
                "With Aim blur set to PS3 exact (or when the fast blur gives up), the game's own aim-blur job "
-               "runs on the CPU. On: its big per-pixel loops are split across 2 to 4 helper threads, the "
+               "runs on the CPU. On: its big per-pixel loops are split across 2 to 4 threads (1 to 3 helpers), the "
                "same result bit for bit, less time per aimed frame. Needs 8 or more logical processors. "
                "Off: one core (old).",
                "R3_DOF_EXACT_MT", { {"On  (faster, same picture)", ""}, {"Off  (old)", "0"} }, 0);
