@@ -615,6 +615,24 @@ static void register_test_options()
                "match allows. On: the match also allows that sub-pixel distance. Has no effect while DLSS, FSR or XeSS is on. "
                "Off: the old match.",
                "RSX_EQ_MSAA_SLOPE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (shared lifter with R2 #36)
+    add_option(SEC_PC, "t_fmadds_interp", "CPU maths: RPCS3 interpreter rounding (fmadds)",
+               "Accuracy fix. One PS3 multiply-add instruction (fmadds) now rounds like RPCS3's most exact CPU mode, its "
+               "interpreter. In Resistance 2 the fast rounding stops the Holar Tower crew from boarding an elevator, in "
+               "RPCS3 too; all three ports share this code. On: like RPCS3's interpreter. Off: as before.",
+               "PS3_PPU_FMADDS_INTERP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // ppu_context.h ppu_vscr_reset_value / ppu_loader.cpp ppu_vmx_nj
+    add_option(SEC_PC, "t_vmx_nj", "CPU maths: tiny vector values become zero (as on a PS3)",
+               "Accuracy fix. A PS3 starts every thread with its vector unit turning extremely small numbers into zero, "
+               "and the game's code expects that. The PC version kept them, so some physics, animation and AI maths "
+               "could come out slightly different. On: like a PS3 (and RPCS3). Off: keep them, as before.",
+               "PS3_PPU_VMX_NJ", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
+    add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
+               "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
+               "returns fixed values that RPCS3 reproduces bit for bit. The PC version computed the exact result "
+               "instead. On: the PS3's values. Off: exact, as before.",
+               "PS3_PPU_ACCURATE_VEXPLOG", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // main.cpp R3_FLICKER_AB (replaces the Test J file)
     add_option(SEC_PC, "t_flickerab", "Distant flicker test  (one setting per run)",
                "If distant textures or tree shadows still flicker: play the same spot once per choice and note which "
