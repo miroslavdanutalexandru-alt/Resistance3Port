@@ -1776,10 +1776,10 @@ extern "C" void vm_inline_refresh(void)
     vm_inl_span = (vm_inline_ok && lim > 0x10000u + 8u) ? lim - 8u - 0x10000u : 0u;
 }
 /* CPU maths switches, read once at start-up (1 / on / yes = on, 0 / off / no / false = off):
- *   PS3_PPU_FMADDS_INTERP (default 0): 0 = fmadds fused (fma to double, then to
- *     single: RPCS3 LLVM, the closest form to the Cell's single rounding). 1 = a*c
- *     rounded to double before the add, as RPCS3's PPU interpreter does (one more
- *     rounding; fixes no known bug, see tmp/audit ACCURACY_CPU.md fmadds verdict).
+ *   PS3_PPU_FMADDS_INTERP (default 0): 0 = fmadds fused, the exact a*c+b rounded
+ *     once to single like the Cell PPU (see PS3_PPU_FMAS_EXACT). 1 = a*c rounded to
+ *     double before the add, as RPCS3's PPU interpreter does (more roundings; fixes
+ *     no known bug, see tmp/audit ACCURACY_CPU.md fmadds verdict).
  *   PS3_PPU_FMAS_EXACT (default 1): fmadds / fmsubs / fnmadds / fnmsubs round the
  *     exact result once, to single, as the Cell does (round-to-odd double step,
  *     ppu_fmas in the lifter preamble). 0 = fma to double, then to single (two
