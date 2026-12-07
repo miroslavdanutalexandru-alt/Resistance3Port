@@ -883,6 +883,12 @@ static void register_test_options()
                "6+ cores). Off: exact counts on every CPU, as before.",
                "PORT_SCARCE_ZCULL_APPROX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // stubs.cpp (#33): chapter-end fios wait escape (func_00922304 hook)
+    // spu_channels.c spu_overlay_note_get: a small SPU DMA read looks up its source address instead of checking all 33 code entries (SPU_OVL_GET_FAST)
+    add_option(SEC_PC, "t_ovlget_fast", "Faster SPU memory reads  (performance, test)",
+               "Every time an SPU job reads memory (about 14,000 times a frame), the port checks whether the read "
+               "brought in code it knows, by comparing it with all 33 known code blocks. Small reads are now looked up "
+               "by address in a sorted list instead. Same result, less SPU time. Off: all 33 are checked, as before.",
+               "SPU_OVL_GET_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_levelescape", "Mississippi freeze escape (#33)",
                "Black-screen freeze at the end of the Mississippi chapter. On: if the game's end-of-level wait makes "
                "no progress for 10 seconds, the game moves on to the next chapter. Off: it waits forever, as before.",
