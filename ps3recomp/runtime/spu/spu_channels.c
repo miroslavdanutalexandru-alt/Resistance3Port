@@ -3549,10 +3549,27 @@ typedef struct { uint32_t src_ea; int image_id; uint8_t sig[16]; int has_sig; ui
 static spu_ovl_src s_ovl_src[SPU_OVL_SRC_MAX];
 static int s_ovl_src_count = 0;
 static int s_ovl_ea_count = 0;   /* v143: entries matched by source EA (not signature) */
+/* EA entries sorted by (src_ea, registration index): a small GET finds the
+ * first registered entry for its source EA by binary search (SPU_OVL_GET_FAST). */
+static struct { uint32_t ea; uint8_t idx; } s_ovl_ea_sorted[SPU_OVL_SRC_MAX];
+
+static int spu_ovl_ea_find(uint32_t ea)
+{
+    int lo = 0, hi = s_ovl_ea_count;
+    while (lo < hi) {
+        int mid = (lo + hi) >> 1;
+        if (s_ovl_ea_sorted[mid].ea < ea) lo = mid + 1; else hi = mid;
+    }
+    return lo < s_ovl_ea_count && s_ovl_ea_sorted[lo].ea == ea ? s_ovl_ea_sorted[lo].idx : -1;
+}
 
 void spu_overlay_register_source(uint32_t content_ea, int image_id)
 {
     if (s_ovl_src_count < SPU_OVL_SRC_MAX) {
+        int k = s_ovl_ea_count;
+        while (k > 0 && s_ovl_ea_sorted[k - 1].ea > content_ea) { s_ovl_ea_sorted[k] = s_ovl_ea_sorted[k - 1]; k--; }
+        s_ovl_ea_sorted[k].ea = content_ea;
+        s_ovl_ea_sorted[k].idx = (uint8_t)s_ovl_src_count;
         s_ovl_ea_count++;
         s_ovl_src[s_ovl_src_count].src_ea = content_ea;
         s_ovl_src[s_ovl_src_count].image_id = image_id;
@@ -4165,8 +4182,20 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
     if (size < 512 && !s_ovl_ea_count) return;
     uint64_t head = 0;
     if (size >= 512) memcpy(&head, ls, 8);
-    for (int i = 0; i < s_ovl_src_count; i++) {
-        const spu_ovl_src* o = &s_ovl_src[i];
+    /* SPU_OVL_GET_FAST (default on, 0 = old): a GET under 512 bytes can only
+     * match an EA entry, so look its EA up instead of walking all entries
+     * (R3: 30 EA + 3 signature entries). Same first hit; a miss changes nothing
+     * (the module-retire check below needs 512+ bytes). */
+    static int s_fast = -1;
+    if (__builtin_expect(s_fast < 0, 0)) { const char* e = getenv("SPU_OVL_GET_FAST"); s_fast = e && *e ? atoi(e) != 0 : 1; }
+    int n_src = s_ovl_src_count, only = -1;
+    if (s_fast && size < 512) {
+        only = spu_ovl_ea_find(ea);
+        if (only < 0) return;
+        n_src = 1;
+    }
+    for (int j = 0; j < n_src; j++) {
+        const spu_ovl_src* o = &s_ovl_src[only >= 0 ? only : j];
         int hit;
         if (o->has_sig) {
             uint64_t s8; memcpy(&s8, o->sig, 8);
