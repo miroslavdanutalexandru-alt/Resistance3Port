@@ -21158,10 +21158,10 @@ index 0000000..0108dda
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2DeformLogic.h b/rpcs3/Emu/RSX/VK/VKR2DeformLogic.h
 new file mode 100644
-index 0000000..17d403a
+index 0000000..03f4fc1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2DeformLogic.h
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,125 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// RSX_DLSS_OBJMV_DEFORM capture policy, without any graphics API (VKR2Upscaler.cpp om2 record path).
 +// A draw whose vertex data the CPU / SPU rewrote since its paired previous-frame draw gets real per-vertex motion
@@ -21189,20 +21189,26 @@ index 0000000..17d403a
 +	bool want;  // copy this draw's vertex stream this frame
 +	bool carry; // unchanged, but changed within the carry window
 +	bool fresh; // unpaired this frame (RSX_DLSS_OBJMV_DEFORM_NEW)
++	bool warm;  // unchanged past the carry window or never changed, its program deforms (RSX_DLSS_OBJMV_DEFORM_WARM)
 +};
 +
 +// dn: copies taken so far this frame, dn_new: of those for unpaired draws. Unpaired draws (no previous-frame pair:
 +// their pairing came and went, R2 1120 'no previous copy' fallbacks) get a copy too, but only when their vertex program
 +// has been seen deforming (prog_deforms: a paired draw of it had rewritten vertex data; not static / streamed chunks),
 +// at most new_cap per frame and never from the last min(new_cap, max / 2) of the frame's draw budget.
++// warm (RSX_DLSS_OBJMV_DEFORM_WARM): a paired unchanged draw outside the carry window (never changed, or unchanged for
++// more than carry_n frames) is copied too when its vertex program has been seen deforming, so its first change has a
++// previous copy (FB14 Iceland: 'first change' 9 + 'unchanged past the carry' 11 per frame fell back to camera motion).
++// Never from the last quarter of the frame's draw budget (changing draws later in the frame keep it).
 +inline r2om_dwant r2om_deform_want(bool matched, bool dyn, uint8_t dage, uint32_t carry_n, uint32_t dn, uint32_t dn_new,
-+	uint32_t max, uint32_t new_cap, bool prog_deforms)
++	uint32_t max, uint32_t new_cap, bool prog_deforms, bool warm = false)
 +{
 +	r2om_dwant w{};
 +	w.carry = carry_n && matched && !dyn && dage >= 1 && dage <= carry_n;
 +	const uint32_t reserve = new_cap < max / 2 ? new_cap : max / 2;
 +	w.fresh = !matched && prog_deforms && new_cap && dn_new < new_cap && dn + reserve < max;
-+	w.want = (matched && dyn) || w.carry || w.fresh;
++	w.warm = warm && matched && !dyn && !w.carry && prog_deforms && dn + max / 4 < max;
++	w.want = (matched && dyn) || w.carry || w.fresh || w.warm;
 +	return w;
 +}
 +
@@ -34543,10 +34549,10 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..a539211
+index 0000000..5dc579f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12816 @@
+@@ -0,0 +1,12860 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -34976,7 +34982,9 @@ index 0000000..a539211
 +		// (t2/q1/diner/view5 logs): those moving draws had camera motion only the next frame. 2 x N x 7.3 KB (15 MB at 1024).
 +		// r8b: 2048 (30 MB). The R3 grass field (r8 t2, last windows) took all 1024 slots 331-3262 times per 5 s: the
 +		// wind-deformed draws after that point lost their history (and their deform copy) for the next frame.
-+		u32 om_slots = 2048;
++		// R2 0.3.1.1 parity: 3072 (45 MB), up to 4096 (61 MB); RSX_DLSS_OBJMV_DEFORM_WARM and the held-draw history copies
++		// (RSX_AA_OBJMV_DEFER_HOLD_HIST) only use slots while a quarter is free.
++		u32 om_slots = 3072;
 +		float om_max_motion = 0.1f; // RSX_DLSS_OBJMV_LIMIT: larger per-object motion (screen fraction) = a wrong match
 +		// RSX_DLSS_OBJMV_REPAIR=0: off. A draw paired with last frame's same-key draw by occurrence ordinal whose motion
 +		// disagrees with the camera is first re-paired with another occurrence of that key that agrees with it (rows of
@@ -35038,6 +35046,17 @@ index 0000000..a539211
 +		// previous copy. R3 diner (1117 r5 t2): SPU-animated meshes paused 2+ frames between updates (the game at ~27 fps,
 +		// its animation tick independent): deform used 1518, fallback "no previous copy" 2586 per 5 s.
 +		u32 om_deform_carry = 12;
++		// RSX_DLSS_OBJMV_DEFORM_WARM (default 1; 0 = off; R2 13d607d / 0.3.1.1 default): also copy the vertex stream of paired
++		// draws that are unchanged past the carry window / never changed when their vertex program deforms (foliage swaying
++		// on and off), while a quarter of the history slots and of the deform draw budget is free. Their next change gets
++		// real per-vertex motion instead of camera motion (VKR2DeformLogic.h r2om_deform_want).
++		bool om_deform_warm = true;
++		// RSX_DLSS_OBJMV_COND (default 1; 0 = old, onepass only; R2 d814e28): moving draws issued under the game's
++		// conditional render (occlusion-tested objects, SET_RENDER_ENABLE) bind their velocity variant too. The variant is
++		// the draw itself (pipeline / set / push constant binds, no extra draw or render pass), so the guest's condition
++		// drops both or neither. Old: skipped -> camera motion only (R2 FB14 door run: ~51 such moving draws per frame,
++		// the largest camera-only class: doors / foliage ghosting in FG).
++		bool om_cond = true;
 +		// RSX_DLSS_OBJMV_DEFORM_NEW=<draws per frame> (default 128, 0 = off): unpaired draws (no previous-frame pair) copy their
 +		// vertex stream too, so when they pair next frame and their vertices changed they get real per-vertex motion. R2 1120
 +		// logs: "no previous copy" was the largest deform fallback (6-7.5k per 5 s) with the budget and buffer never full,
@@ -35175,6 +35194,8 @@ index 0000000..a539211
 +		// were static last frame on every moving frame: each move was a late start with camera motion only (R2 FB3/FB6/FB7
 +		// run.log: 30-40 late starts per frame).
 +		u32 om_defer_hold = 8;
++		// RSX_AA_OBJMV_DEFER_HOLD_HIST (default 1; 0 = old; R2 6efd939): those held draws keep a GPU history copy while static
++		bool om_defer_hold_hist = true;
 +		// RSX_AA_FAST_EXIT (default: on with RSX_AA_OBJMV_DEFER; 1 / 0 force): a draw outside the scene surfaces with the
 +		// targets, depth / stencil / colour state and frame state of the previous draw, which needed nothing (no jitter,
 +		// no capture, no run), returns right after the target tally.
@@ -35423,7 +35444,7 @@ index 0000000..a539211
 +			r.reset_hitch_ms = std::fmax(pdq_env_float("PORT_DLSS_RESET_HITCH_MS", 250.f), 0.f);
 +			r.reset_cuts = pdq_env_int("PORT_DLSS_RESET_CUTS", 0) != 0;
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_MAX")) r.om_max_replays = static_cast<u32>(std::max(0, std::min(384, std::atoi(e))));
-+			if (const char* e = std::getenv("RSX_DLSS_OBJMV_SLOTS"); e && *e) r.om_slots = std::atoi(e) > 0 ? static_cast<u32>(std::max(16, std::min(2048, std::atoi(e)))) : 0u;
++			if (const char* e = std::getenv("RSX_DLSS_OBJMV_SLOTS"); e && *e) r.om_slots = std::atoi(e) > 0 ? static_cast<u32>(std::max(16, std::min(4096, std::atoi(e)))) : 0u;
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_LIMIT")) r.om_max_motion = std::fmax(static_cast<float>(std::atof(e)), 0.001f);
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_REPAIR")) r.om_repair = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_NEAREST")) r.om_nearest = std::atoi(e) != 0;
@@ -35444,6 +35465,8 @@ index 0000000..a539211
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_MAX")) r.om_deform_max = static_cast<u32>(std::max(0, std::min(1024, std::atoi(e))));
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_CARRY"); e && *e) r.om_deform_carry = static_cast<u32>(std::max(0, std::min(250, std::atoi(e))));
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_ID"); e && *e) r.om_deform_id = std::atoi(e) != 0;
++		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_WARM"); e && *e) r.om_deform_warm = std::atoi(e) != 0;
++		if (const char* e = std::getenv("RSX_DLSS_OBJMV_COND"); e && *e) r.om_cond = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_NEW"); e && *e) r.om_deform_new = static_cast<u32>(std::max(0, std::min(512, std::atoi(e))));
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_NOWRITE"); e && *e) r.om_nowrite = std::clamp(std::atoi(e), 0, 2);
 +			if (const char* e = std::getenv("RSX_AA_MATCH_LOOSE")) r.match_loose = std::clamp(std::atoi(e), 0, 2);
@@ -35491,6 +35514,7 @@ index 0000000..a539211
 +		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER"); e && *e) r.om_defer = std::clamp(std::atoi(e), 0, 2);
 +		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER_HIST"); e && *e) r.om_defer_hist = *e != '0';
 +		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER_HOLD"); e && *e) r.om_defer_hold = static_cast<u32>(std::clamp(std::atoi(e), 0, 250));
++		if (const char* e = std::getenv("RSX_AA_OBJMV_DEFER_HOLD_HIST"); e && *e) r.om_defer_hold_hist = *e != '0';
 +		if (const char* e = std::getenv("RSX_AA_FAST_EXIT"); e && *e) r.fast_exit = std::atoi(e) != 0 ? 1 : 0;
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_NEW_HIST")) r.om_new_hist = static_cast<u32>(std::max(0, std::min(100, std::atoi(e))));
 +			if (const char* e = std::getenv("RSX_DLSS_OBJMV_PREWARM"); e && *e) r.om_prewarm = std::atoi(e) != 0;
@@ -39661,6 +39685,8 @@ index 0000000..a539211
 +		std::vector<late_t> late;
 +		VkBuffer late_src = VK_NULL_HANDLE;
 +		u32 t_late_hist = 0;
++		u32 t_hold_hist = 0, t_hold_full = 0; // RSX_AA_OBJMV_DEFER_HOLD_HIST: held static draws given a history copy / refused (slots past 3/4)
++		u32 nh_noslot = 0, nh_inval = 0, nh_prog = 0; // no-history: the previous draw had no slot / its copy is not valid / other program or constants source
 +		// RSX_AA_OBJMV_DEFER_SPEC: (cur_F entry, history slot) copied at a command buffer end before its classification
 +		std::vector<std::pair<u32, u32>> lspec;
 +		u32 t_late_spec = 0, t_late_promo = 0;
@@ -39681,6 +39707,8 @@ index 0000000..a539211
 +		u32 dn_new = 0, dg_new = 0, dg_new_bytes = 0, dm_id = 0, dm_np_unp = 0, dm_np_first = 0, dm_np_aged = 0, dm_at = 0; // RSX_DLSS_OBJMV_DEFORM_NEW / no-previous-copy reasons / alpha-tested fallbacks
 +		u32 dm_key_lay = 0, dm_key_cnt = 0, dm_key_base = 0, dm_rebase = 0; // "layout" fallbacks: attribute layout / vertex count or size / range only; RSX_DLSS_OBJMV_DEFORM_REBASE uses
 +		u32 sk_ds = 0, sk_multi = 0, sk_inst = 0, sk_iconst = 0, sk_cond = 0, sk_blend = 0, sk_misc = 0, op_multi = 0; // velocity redraw skipped: why; RSX_DLSS_OBJMV_MULTI draws
++		u32 op_cond = 0; // RSX_DLSS_OBJMV_COND: onepass draws under a conditional render
++		u32 dg_warm = 0; // RSX_DLSS_OBJMV_DEFORM_WARM copies
 +		u32 dg_carry = 0, dm_noprev = 0, dm_key = 0, dm_hist = 0, dm_nocap = 0; // RSX_DLSS_OBJMV_DEFORM_CARRY / fallback reasons
 +		bool vel_live = false;        // R3: vel was cleared this frame (a segment replay already wrote into it)
 +		// counters: this frame / since the last fps line
@@ -42965,10 +42993,11 @@ index 0000000..a539211
 +				o.dg_nohash = o.dg_same = o.dg_noprev = o.dg_stream = o.dg_budget = 0;
 +				o.dg_carry = o.dm_noprev = o.dm_key = o.dm_hist = o.dm_nocap = 0;
 +				o.dm_np_unp = o.dm_np_first = o.dm_np_aged = o.dm_at = o.dg_new = o.dg_new_bytes = o.dm_id = 0;
-+				r2log("objmv2 fallbacks: velocity redraw skipped: other depth target %u, multi-range %u, instanced %u, instanced constants %u, conditional render %u, programmable blending %u, other %u; multi-range / instanced draws given velocity %u (RSX_DLSS_OBJMV_MULTI=%d); deform layout fallback: attribute layout %u, vertex count / size %u, range only %u; range-moved copies used %u (RSX_DLSS_OBJMV_DEFORM_REBASE=%d)",
++				r2log("objmv2 fallbacks: velocity redraw skipped: other depth target %u, multi-range %u, instanced %u, instanced constants %u, conditional render %u, programmable blending %u, other %u; 				multi-range / instanced draws given velocity %u (RSX_DLSS_OBJMV_MULTI=%d); conditional-render draws given velocity %u (RSX_DLSS_OBJMV_COND=%d); warm deform copies %u (RSX_DLSS_OBJMV_DEFORM_WARM=%d); deform layout fallback: attribute layout %u, vertex count / size %u, range only %u; range-moved copies used %u (RSX_DLSS_OBJMV_DEFORM_REBASE=%d)",
 +					o.sk_ds, o.sk_multi, o.sk_inst, o.sk_iconst, o.sk_cond, o.sk_blend, o.sk_misc, o.op_multi, r2cfg().om_multi ? 1 : 0,
++									o.op_cond, r2cfg().om_cond && om1_on() ? 1 : 0, o.dg_warm, r2cfg().om_deform_warm ? 1 : 0,
 +					o.dm_key_lay, o.dm_key_cnt, o.dm_key_base, o.dm_rebase, r2cfg().om_rebase ? 1 : 0);
-+				o.sk_ds = o.sk_multi = o.sk_inst = o.sk_iconst = o.sk_cond = o.sk_blend = o.sk_misc = o.op_multi = 0;
++								o.sk_ds = o.sk_multi = o.sk_inst = o.sk_iconst = o.sk_cond = o.sk_blend = o.sk_misc = o.op_multi = o.op_cond = o.dg_warm = 0;
 +				o.dm_key_lay = o.dm_key_cnt = o.dm_key_base = o.dm_rebase = 0;
 +				st.om_loose = st.om_loose_bad = st.om_nonaffine = 0;
 +				if ((r2cfg().om_sway || r2cfg().om_locked) && (st.om_sway_n || st.om_locked_n || st.om_sway_chk))
@@ -43001,10 +43030,13 @@ index 0000000..a539211
 +			st.om_fast = st.om_fast_chk = 0;
 +			if (r2cfg().om_defer || st.fast_draws)
 +			{
-+				r2log("objmv defer (RSX_AA_OBJMV_DEFER=%d): %u frames, %u draws predicted static and classified after the scene (%.0f us/frame%s); late-start %u (moving while predicted static: camera motion this frame; %u given a history copy, RSX_AA_OBJMV_DEFER_HIST; moved 2 frames before %u, 3-8 frames before %u, longer ago / never %u); %u not predicted: moved in the last %u frames (RSX_AA_OBJMV_DEFER_HOLD); fast exit (RSX_AA_FAST_EXIT) %u of %u draws",
++				r2log("objmv defer (RSX_AA_OBJMV_DEFER=%d): %u frames, %u draws predicted static and classified after the scene (%.0f us/frame%s); late-start %u (moving while predicted static: camera motion this frame; %u given a history copy, RSX_AA_OBJMV_DEFER_HIST; moved 2 frames before %u, 3-8 frames before %u, longer ago / never %u); 				%u not predicted: moved in the last %u frames (RSX_AA_OBJMV_DEFER_HOLD); held static draws given a history copy %u, refused (slots) %u (RSX_AA_OBJMV_DEFER_HOLD_HIST=%d); no-history (moving, camera motion only) %u: previous draw had no copy %u, copy not valid %u, other program %u; fast exit (RSX_AA_FAST_EXIT) %u of %u draws",
 +					r2cfg().om_defer, st.om_def_frames, st.om_def_draws, st.om_def_frames ? static_cast<double>(st.om_def_ns) / 1000.0 / st.om_def_frames : 0.0,
-+					r2cfg().om_defer == 1 ? " on the worker thread" : " on the render thread at the flip", st.om_late_start, g_om2.t_late_hist, st.om_ls_age[0], st.om_ls_age[1], st.om_ls_age[2], st.om_def_held, r2cfg().om_defer_hold, st.fast_hits, st.fast_draws);
++									r2cfg().om_defer == 1 ? " on the worker thread" : " on the render thread at the flip", st.om_late_start, g_om2.t_late_hist, st.om_ls_age[0], st.om_ls_age[1], st.om_ls_age[2], st.om_def_held, r2cfg().om_defer_hold,
++									g_om2.t_hold_hist, g_om2.t_hold_full, r2cfg().om_defer_hold_hist ? 1 : 0, g_om2.nh_noslot + g_om2.nh_inval + g_om2.nh_prog, g_om2.nh_noslot, g_om2.nh_inval, g_om2.nh_prog,
++									st.fast_hits, st.fast_draws);
 +				g_om2.t_late_hist = 0;
++								g_om2.t_hold_hist = g_om2.t_hold_full = g_om2.nh_noslot = g_om2.nh_inval = g_om2.nh_prog = 0;
 +				st.om_def_frames = st.om_def_draws = st.om_late_start = st.om_def_held = 0;
 +				st.om_ls_age[0] = st.om_ls_age[1] = st.om_ls_age[2] = 0;
 +				st.om_def_ns = 0;
@@ -46804,7 +46836,8 @@ index 0000000..a539211
 +			// the next change finds a previous copy (R2 run.log 11-14: captured 11937, fallback 11152 per 5 s in the jungle)
 +			// RSX_DLSS_OBJMV_DEFORM_NEW: unpaired draws too (VKR2DeformLogic.h)
 +			const r2om_dwant dw = r2om_deform_want((e.om & om_matched) != 0, (e.om & om_dyn) != 0, e.om_dage, r2cfg().om_deform_carry,
-+				o.dn, o.dn_new, r2cfg().om_deform_max, r2cfg().om_deform_new, e.prog && e.prog->om_deforms);
++				o.dn, o.dn_new, r2cfg().om_deform_max, r2cfg().om_deform_new, e.prog && e.prog->om_deforms,
++				r2cfg().om_deform_warm && o.cap && o.hn < o.cap - o.cap / 4);
 +			const bool carry = dw.carry;
 +			const bool want_d = dw.want;
 +			if (want_d && o.dn >= r2cfg().om_deform_max) o.dg_budget++;
@@ -46846,6 +46879,7 @@ index 0000000..a539211
 +					d_lkey = lk | 1;
 +					d_cnt = g_om_vu->allocated_vertex_count;
 +					if (carry) o.dg_carry++;
++					if (dw.warm) o.dg_warm++;
 +					d_fresh = dw.fresh;
 +				}
 +			}
@@ -46856,7 +46890,20 @@ index 0000000..a539211
 +		// straight from the transform constants ring. Static matched geometry needs none (camera motion).
 +		// R3 fix: om2_init sets o.cap; it used to be called only after 'o.hn < o.cap' (cap 0 -> never): no history
 +		// copy, every moving draw "no-history", v2 never ran (R2 has the same bug).
-+		const bool moving = (e.om & (om_skin | om_rigid)) || !(e.om & om_matched) || e.prog->indexed || dfm;
++		// RSX_AA_OBJMV_DEFER_HOLD_HIST: a static draw that moved in the last RSX_AA_OBJMV_DEFER_HOLD frames keeps a history
++		// copy (like RSX_DLSS_OBJMV_DEFORM_CARRY for vertex data), so its next move has its own velocity. Without it a held
++		// draw (not predicted static) moving on alternate frames found no copy from its static frame: "no-history", camera
++		// motion only, the same ghost as the late start it replaced (R2 FB12 run.log: late starts 47 -> 6 per frame,
++		// no-history 35 -> 62 per frame). Lowest priority: only while a quarter of the slots is still free.
++		const bool static_now = !(e.om & (om_skin | om_rigid)) && (e.om & om_matched) && !e.prog->indexed && !dfm;
++		bool held = static_now && r2cfg().om_defer && r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist &&
++			e.prev < st.prev_F.e.size() && st.prev_F.e[e.prev].om_mage < r2cfg().om_defer_hold;
++		if (held && o.cap && o.hn >= o.cap - o.cap / 4)
++		{
++			o.t_hold_full++;
++			held = false;
++		}
++		const bool moving = (e.om & (om_skin | om_rigid)) || !(e.om & om_matched) || e.prog->indexed || dfm || held;
 +		const bool om_ok = moving && om2_init(*m_device);
 +		if (om_ok && m_transform_constants_ring_info.has_shadow())
 +		{
@@ -46888,6 +46935,7 @@ index 0000000..a539211
 +				bc.size = static_cast<VkDeviceSize>(e.om_src == 1 ? 468 : e.om_cnt) * 16;
 +				o.hcopy.push_back(bc);
 +				e.om_hslot = static_cast<u16>(slot + 1);
++				if (held) o.t_hold_hist++;
 +				// RSX_DLSS_OBJMV_DEFORM: the vertex stream too, issued with the constants (hvalid covers both)
 +				const VkBuffer vring = m_attrib_ring_info.heap->value;
 +				if (dfm && !o.dsrc) o.dsrc = vring;
@@ -47047,6 +47095,7 @@ index 0000000..a539211
 +			!o.hvalid[o.hpar ^ 1][pslot])
 +		{
 +			o.n_nohist++;
++			(p.vkvp != e.vkvp || p.om_src != e.om_src || (e.om_src == 2 && p.om_cnt != e.om_cnt) ? o.nh_prog : pslot >= o.cap ? o.nh_noslot : o.nh_inval)++;
 +			return;
 +		}
 +		const u32 prev_base = o.cap + ((o.hpar ^ 1) * o.cap + pslot) * 468;
@@ -47064,7 +47113,7 @@ index 0000000..a539211
 +		else if (m_ctx->program.vertex_program.ctrl & RSX_SHADER_CONTROL_INSTANCED_CONSTANTS) skip_why = 4;
 +		else if (clause.is_trivial_instanced_draw && !multi_ok) skip_why = 3;
 +		else if (!clause.is_trivial_instanced_draw && !clause.is_single_draw() && !multi_ok) skip_why = 2;
-+		else if (cmd->flags & vk::command_buffer::cb_has_conditional_render) skip_why = 5;
++		else if ((cmd->flags & vk::command_buffer::cb_has_conditional_render) && !(r2cfg().om_cond && om1_on())) skip_why = 5;
 +		else if (m_ctx->program.fragment_program.ctrl & RSX_SHADER_CONTROL_PROGRAMMABLE_BLENDING) skip_why = 6;
 +		else if (!draw_count || !m_vertex_prog->handle || !set0 || !set0_layout || !m_device->get_shader_draw_parameters_support() ||
 +			(ps.ds.depthTestEnable && ps.ds.depthCompareOp == VK_COMPARE_OP_NEVER))
@@ -47147,6 +47196,7 @@ index 0000000..a539211
 +			o.vb_written = true;
 +			o.n_op++;
 +			if (is_multi) o.op_multi++;
++			if (cmd->flags & vk::command_buffer::cb_has_conditional_render) o.op_cond++;
 +			e.om |= om_replayed;
 +			return;
 +		}

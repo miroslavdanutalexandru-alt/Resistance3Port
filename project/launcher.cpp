@@ -1050,6 +1050,22 @@ static void register_test_options()
                "On: Frame Generation resets at once on every such cut (as in Resistance 2). Off: only on cuts whose "
                "camera motion could not be measured (old).",
                "R3_DLSS_FG_CUT_RESET", { {"On  (fix)", ""}, {"Off  (old)", "1"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp: R2 0.3.1.1 door / foliage motion-vector fixes ported (RSX_DLSS_OBJMV_COND, _DEFER_HOLD_HIST,
+    // _DEFORM_WARM, 3072 slots)
+    add_option(SEC_PC, "t_fgdoorcond", "Frame Generation: own motion for doors (occlusion-tested objects)",
+               "Moving objects the game draws only if they pass its visibility check (doors, props) got the camera's motion "
+               "instead of their own, so Frame Generation and DLSS ghosted them (Resistance 2 fix). Needs Object motion "
+               "vectors on. Off: old behaviour.",
+               "RSX_DLSS_OBJMV_COND", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_fgholdhist", "Frame Generation: own motion for objects moving every other frame",
+               "Objects the game animates at 30 Hz (doors, machinery) lost their motion history on their still frames, so "
+               "each move got the camera's motion and ghosted (Resistance 2 fix). Needs Object motion vectors on. "
+               "Off: old behaviour.",
+               "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    add_option(SEC_PC, "t_fgdeformwarm", "Frame Generation: own motion for swaying foliage",
+               "Foliage whose shape the game rewrites only now and then had no previous copy when it started to sway, so it "
+               "got the camera's motion and smeared (Resistance 2 fix). Needs Object motion vectors on. Off: old behaviour.",
+               "RSX_DLSS_OBJMV_DEFORM_WARM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
