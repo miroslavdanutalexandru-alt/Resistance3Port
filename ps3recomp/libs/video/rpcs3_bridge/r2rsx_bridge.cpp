@@ -571,7 +571,9 @@ namespace
 		// RPCS3 wiki's Resistance 3 setting (strict stalled rsx::thread at every report sync point, bench r3a: 3 syncs
 		// and 8.5 ms per frame). Accuracy first (2026-12, ACCURACY_GFX.md) keeps it: with R2_ZCULL_EXACTFAST and
 		// R2_ZCULL_DEFER (default on) labels are queued behind their reports, so the guest sees the same values in the
-		// same order as under strict sync; the 308A colour sync is done under RSX_STRICT when reports are pending.
+		// same order as under strict sync. The one strict-only extra, the 308A colour sync, runs under RSX_STRICT as
+		// rsx::thread::r2_sync_exact() (nv308a.cpp): a blocking write of the claimed reports and of every deferred label
+		// before the 308A write, as strict sync() does (relaxed sync() only hints).
 		// R2_ZCULL=sync = strict, relaxed/fast = relaxed.
 		if (const char* e = penv("R2_ZCULL"))
 		{
