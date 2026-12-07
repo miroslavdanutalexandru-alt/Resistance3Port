@@ -100,10 +100,10 @@
     "at": 674,
     "ctx": "        ctx->lr = R_lr = 0x0017C69C; func_007EEC70(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL;",
     "rm": [
-     "        ctx->fpr[31] = ppu_fp_single(ppu_fadd(ctx->fpr[1], ctx->fpr[31]));"
+     "        ctx->fpr[31] = ppu_fadds(ctx->fpr[1], ctx->fpr[31]);"
     ],
     "add": [
-     "        ctx->fpr[31] = ppu_fp_single(ppu_fadd(ctx->fpr[1], ctx->fpr[31]));",
+     "        ctx->fpr[31] = ppu_fadds(ctx->fpr[1], ctx->fpr[31]);",
      "        r3_mouselook(ctx, (uint32_t)R_31);   /* R3: mouse counts -> yaw / pitch deltas (stubs.cpp) */"
     ]
    }
@@ -1350,7 +1350,7 @@
    },
    {
     "at": 63,
-    "ctx": "        ctx->fpr[1] = ppu_fp_single(ppu_fmul(ctx->fpr[1], ctx->fpr[30]));",
+    "ctx": "        ctx->fpr[1] = ppu_fmuls(ctx->fpr[1], ctx->fpr[30]);",
     "rm": [],
     "add": [
      "        ctx->gpr[31] = R_31; r3_lod_ret_hook(ctx);"
