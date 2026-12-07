@@ -615,12 +615,13 @@ static void register_test_options()
                "match allows. On: the match also allows that sub-pixel distance. Has no effect while DLSS, FSR or XeSS is on. "
                "Off: the old match.",
                "RSX_EQ_MSAA_SLOPE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
-    // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (shared lifter with R2 #36)
-    add_option(SEC_PC, "t_fmadds_interp", "CPU maths: RPCS3 interpreter rounding (fmadds)",
-               "Accuracy fix. One PS3 multiply-add instruction (fmadds) now rounds like RPCS3's most exact CPU mode, its "
-               "interpreter. In Resistance 2 the fast rounding stops the Holar Tower crew from boarding an elevator, in "
-               "RPCS3 too; all three ports share this code. On: like RPCS3's interpreter. Off: as before.",
-               "PS3_PPU_FMADDS_INTERP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_fmadds_fused", "CPU maths: PS3-exact fused rounding (fmadds)",
+               "How one PS3 multiply-add instruction (fmadds) rounds. On: fused, a single rounding of the "
+               "whole result, as on a PS3 and in RPCS3's fast CPU mode. Off: the product is rounded first, "
+               "then added, as RPCS3's slower interpreter does. The results differ only in rare last-bit "
+               "cases.",
+               "PS3_PPU_FMADDS_INTERP", { {"On  (like a PS3)", ""}, {"Off  (RPCS3 interpreter rounding)", "1"} }, 0);
     // ppu_context.h ppu_vscr_reset_value / ppu_loader.cpp ppu_vmx_nj
     add_option(SEC_PC, "t_vmx_nj", "CPU maths: tiny vector values become zero (as on a PS3)",
                "Accuracy fix. A PS3 starts every thread with its vector unit turning extremely small numbers into zero, "
