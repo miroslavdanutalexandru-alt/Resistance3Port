@@ -8064,7 +8064,7 @@ index 37bbff0..2315c66 100644
  			{
  				OS << "vec4 " << reg.name << " = _interpolate_varying3(" << reg.name << "_raw);\n";
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.h b/rpcs3/Emu/RSX/Program/GLSLCommon.h
-index 5d929dc..8fb5532 100644
+index 5d929dc..3c46aa9 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.h
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.h
 @@ -1,4 +1,5 @@
@@ -8250,12 +8250,12 @@ index 5d929dc..8fb5532 100644
 +	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ -- with host MSAA, the emulated depth-EQUAL compare (and the depth it exports) uses
 +	// the fragment depth AT THE SAMPLE, as RSX does per sample, instead of trusting gl_FragCoord.z, which a driver may
 +	// interpolate at the pixel centre under sample shading (Vulkan-Docs #1544 leaves it open; .xy is the sample). Every
-+	// vertex program also outputs clip w (varying r3_eq_msaa_samplez_location) while host MSAA is configured; the
-+	// multisampled EQUAL fragment program compares gl_FragCoord.w (interpolated wherever .z is) with 1/w interpolated at
-+	// the pixel centre and at the sample, and if .z sits at the centre moves it to the sample along the depth plane
-+	// (dz/dx, dz/dy x gl_SamplePosition - 0.5). If the driver already uses the sample, nothing changes. When the two
-+	// points have the same w (surface nearly facing the camera, or no perspective) the RSX_EQ_MSAA_SLOPE window is
-+	// kept. Default on; off/no/none/false/0 = old (slope window only).
++	// vertex program also outputs final clip z and w (varying r3_eq_msaa_samplez_location) while host MSAA is configured;
++	// the multisampled EQUAL fragment program re-interpolates them at the pixel centre and at the sample (window z = z/w,
++	// viewport depth range [0, 1]). gl_FragCoord.z must match one of the two within 8 Z24 steps; then the compare uses
++	// the sample point (moved there from the centre if that was the match), whichever point the driver chose. No match
++	// (other depth range, clamp, bias, w <= 0, another point) keeps the RSX_EQ_MSAA_SLOPE window. Nothing is inferred
++	// from gl_FragCoord.w. Default on; off/no/none/false/0 = old (slope window only).
 +	constexpr int r3_eq_msaa_samplez_location = 19;
 +	inline bool r3_eq_msaa_samplez()
 +	{
@@ -8677,7 +8677,7 @@ index 9960bde..dd19659 100644
  }
  )"
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl
-index 8e1587e..6760156 100644
+index 8e1587e..2b68fd8 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl
 @@ -103,7 +103,66 @@ vec4 fetch_fog_value(const in uint mode)
@@ -8685,8 +8685,8 @@ index 8e1587e..6760156 100644
  #endif
  
 +#ifdef R3_EQ_MSAA_SAMPLEZ
-+// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: clip w from the vertex program, re-interpolated at the pixel centre and at the sample
-+layout(location=R3_EQ_MSAA_SAMPLEZ) in float r3_clip_w;
++// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: clip z and w from the vertex program, re-interpolated at the pixel centre and at the sample
++layout(location=R3_EQ_MSAA_SAMPLEZ) in vec2 r3_clip_zw;
 +#endif
 +
 +#if defined(_ENABLE_ALPHA_TO_COVERAGE_HASHED) || defined(_R2_ATEST_HASHED)
@@ -8980,7 +8980,7 @@ index 0cabcf4..b29739c 100644
  #endif
  
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
-index e4b8cec..e4d8018 100644
+index e4b8cec..9d065c9 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 @@ -32,14 +32,48 @@ R"(
@@ -9068,15 +9068,15 @@ index e4b8cec..e4d8018 100644
 +	// the pixel centre (Vulkan leaves it open under sample shading): up to a sample offset times the depth slope apart,
 +	// far over the Z24 window on sloped surfaces at high resolution (roofs, decks show the pre-pass normals, green)
 +#ifdef R3_EQ_MSAA_SAMPLEZ
-+	// RSX_EQ_MSAA_SAMPLEZ resolved the point: only the plane step's float rounding (<= 2 Z24 steps) is left; else the slope window
-+	if (_r3_ms_zknown)
-+		eq_tolerance += 2.f / float(0xffffffu);
++	// RSX_EQ_MSAA_SAMPLEZ resolved the sample depth: only float rounding (2 Z24 steps + the match residual) is left; else the slope window
++	if (_r3_ms_zres >= 0.f)
++		eq_tolerance += 2.f / float(0xffffffu) + _r3_ms_zres;
 +	else
 +#endif
 +	eq_tolerance += min(_r3_ms_zslope * R3_EQ_MSAA_SLOPE, 4096.f / float(0xffffffu));
 +#elif defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SAMPLEZ)
-+	if (_r3_ms_zknown)
-+		eq_tolerance += 2.f / float(0xffffffu);
++	if (_r3_ms_zres >= 0.f)
++		eq_tolerance += 2.f / float(0xffffffu) + _r3_ms_zres;
 +#endif
  
  	// Quantize and compare
@@ -9086,27 +9086,34 @@ index e4b8cec..e4d8018 100644
  		gl_FragDepth = dstDepth;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
-index b95169c..2666900 100644
+index b95169c..e16a02b 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
-@@ -1,5 +1,30 @@
+@@ -1,5 +1,37 @@
  R"(
  
 +#if defined(_ENABLE_DEPTH_COMPARE) && defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SAMPLEZ)
-+	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: where does gl_FragCoord.z sit? .w (1/w) is interpolated at the same point, so compare
-+	// it with 1/w at the pixel centre and at this sample; if it is the centre, move z to the sample along the depth plane
++	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: window z of this primitive at the pixel centre and at this sample, from clip z/w
++	// (viewport depth range [0, 1]). gl_FragCoord.z must match one of them; then move it to the sample. Vulkan does not say
++	// where .z is evaluated under sample shading, so no match (other depth range, clamp, bias, other point) = slope window.
 +	float _r3_ms_zfix = 0.f;
-+	bool _r3_ms_zknown = false;
++	float _r3_ms_zres = -1.f; // < 0: unresolved
 +	{
-+		const vec2 _r3_dz = vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z));
-+		const float _r3_iw_c = 1.f / interpolateAtOffset(r3_clip_w, vec2(0.f));
-+		const float _r3_iw_s = 1.f / interpolateAtSample(r3_clip_w, gl_SampleID);
-+		if (abs(_r3_iw_s - _r3_iw_c) > abs(gl_FragCoord.w) * 1.e-5)
++		const vec2 _r3_c = interpolateAtOffset(r3_clip_zw, vec2(0.f));
++		const vec2 _r3_s = interpolateAtSample(r3_clip_zw, gl_SampleID);
++		if (_r3_c.y > 0.f && _r3_s.y > 0.f)
 +		{
-+			_r3_ms_zknown = true;
-+			if (abs(gl_FragCoord.w - _r3_iw_c) < abs(gl_FragCoord.w - _r3_iw_s))
++			const float _r3_zc = _r3_c.x / _r3_c.y, _r3_zs = _r3_s.x / _r3_s.y;
++			const float _r3_dc = abs(gl_FragCoord.z - _r3_zc), _r3_ds = abs(gl_FragCoord.z - _r3_zs);
++			const float _r3_eps = 8.f / float(0xffffffu);
++			if (min(_r3_dc, _r3_ds) <= _r3_eps)
 +			{
-+				_r3_ms_zfix = dot(_r3_dz, gl_SamplePosition - vec2(0.5));
++				const float _r3_step = _r3_zs - _r3_zc;
++				if (_r3_dc < _r3_ds) _r3_ms_zfix = _r3_step;
++				// residual of the match, the whole step when the two points are too close to tell apart, and the float
++				// rounding of the moved depth (<= 4 Z24 steps + 2e-5 of the step, float32 simulation)
++				_r3_ms_zres = min(_r3_dc, _r3_ds) + (abs(_r3_step) < 2.f * _r3_eps ? abs(_r3_step) : 0.f);
++				if (_r3_ms_zfix != 0.f) _r3_ms_zres += 4.f / float(0xffffffu) + abs(_r3_ms_zfix) * 2.e-5;
 +			}
 +		}
 +	}
@@ -58305,7 +58312,7 @@ index 72342f9..91e6d09 100644
  		vk::clear_status_interrupt(vk::heap_changed);
  	}
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
-index f0d9ebc..7ad8ebb 100644
+index f0d9ebc..d5428a3 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 @@ -6,6 +6,9 @@
@@ -58326,7 +58333,7 @@ index f0d9ebc..7ad8ebb 100644
 +{
 +	thread_local u32 r2_vp_dot_ops = 0; // R2PORT: RSX_VP_PRECISE_DOT ops of the program being decompiled on this thread
 +
-+	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: clip w varying for the multisampled depth-EQUAL compare; only while host MSAA is
++	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: clip z/w varying for the multisampled depth-EQUAL compare; only while host MSAA is
 +	// configured (multisampled surfaces exist only then), so single-sampled setups keep their vertex programs unchanged
 +	bool r3_samplez_output(u32 ctrl)
 +	{
@@ -58358,7 +58365,7 @@ index f0d9ebc..7ad8ebb 100644
 +
 +	if (r3_samplez_output(m_prog.ctrl)) // R3PORT #48 RSX_EQ_MSAA_SAMPLEZ (GLSLCommon.h)
 +	{
-+		OS << "layout(location=" << rsx::r3_eq_msaa_samplez_location << ") out float r3_clip_w;\n";
++		OS << "layout(location=" << rsx::r3_eq_msaa_samplez_location << ") out vec2 r3_clip_zw;\n";
 +	}
  }
  
@@ -58487,9 +58494,9 @@ index f0d9ebc..7ad8ebb 100644
  			"	gl_Position = apply_depth_range_xform(gl_Position, depth_range);\n";
  	}
  
-+	if (r3_samplez_output(m_prog.ctrl)) // R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: final clip w, after every gl_Position transform
++	if (r3_samplez_output(m_prog.ctrl)) // R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: final clip z and w, after every gl_Position transform
 +	{
-+		OS << "	r3_clip_w = gl_Position.w;\n";
++		OS << "	r3_clip_zw = gl_Position.zw;\n";
 +	}
 +
  	OS << "}\n";

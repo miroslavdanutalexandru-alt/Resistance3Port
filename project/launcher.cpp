@@ -683,7 +683,8 @@ static void register_test_options()
                "Issue #48, exact version of the fix above: with Anti-aliasing Off (multisampling) the second drawing pass "
                "now measures its depth at each sample itself, like the PS3, instead of trusting the graphics card's value, "
                "which some cards take at the pixel centre. The match then stays strict, so nothing behind a surface can "
-               "show through it. Surfaces that face the camera keep the fix above. Has no effect while DLSS, FSR or XeSS "
+               "show through it. Where the card's depth cannot be matched (unusual depth setups) the fix above is used. "
+               "Has no effect while DLSS, FSR or XeSS "
                "is on. Off: the old way (only the fix above).",
                "RSX_EQ_MSAA_SAMPLEZ", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (ACCURACY_CPU.md)
