@@ -2605,15 +2605,24 @@ static ppu_fn ppu_lookup(uint32_t a)
  * (vtables, callbacks), so each thread keeps its last hits, tagged with the
  * registration count they were found under; any later registration retires
  * them. */
+/* PPU_ICALL_2WAY (default on; 0 = direct-mapped, old): each of the 512 sets holds two
+ * targets, most recent first, so two hot targets whose (a>>2)&511 collide (functions
+ * 2 KB apart) stop evicting each other. A replay of PGO-weighted vtable targets put the
+ * direct-mapped miss rate at 2-14% for 128-512 hot targets and the 2-way one at 0.04-3%. */
+static const int s_icall_2way = [] { const char* e = getenv("PPU_ICALL_2WAY"); return !(e && *e == '0'); }();
 static ppu_fn ppu_lookup_icall(uint32_t a)
 {
     struct IcSlot { uint32_t addr, gen; ppu_fn fn; };
-    static PPU_THREAD_LOCAL IcSlot t_ic[512];
-    IcSlot& s = t_ic[(a >> 2) & 511u];
+    static PPU_THREAD_LOCAL IcSlot t_ic[512][2];
+    IcSlot* w = t_ic[(a >> 2) & 511u];
     const uint32_t gen = __atomic_load_n(&g_fn_gen, __ATOMIC_ACQUIRE);
-    if (s.fn && s.addr == a && s.gen == gen) return s.fn;
+    if (w[0].fn && w[0].addr == a && w[0].gen == gen) return w[0].fn;
+    if (s_icall_2way && w[1].fn && w[1].addr == a && w[1].gen == gen) {
+        const IcSlot t = w[1]; w[1] = w[0]; w[0] = t;
+        return t.fn;
+    }
     ppu_fn fn = ppu_lookup(a);
-    if (fn) { s.addr = a; s.gen = gen; s.fn = fn; }
+    if (fn) { if (s_icall_2way) w[1] = w[0]; w[0].addr = a; w[0].gen = gen; w[0].fn = fn; }
     return fn;
 }
 
@@ -2985,8 +2994,23 @@ extern "C" void ps3_indirect_call_to(ppu_context* ctx, uint32_t target)
     ps3_indirect_call(ctx);
 }
 
+/* The fast-path flags of ps3_indirect_call(_impl), read once at start-up so the hot
+ * path is one predictable branch (PPU_CSCHECK / PS3_ICALL_GATE also take the full path). */
+static const int s_icall_fast = [] {
+            const char* e = getenv("PPU_ICALL_FAST");
+            if (e && *e == '0') return 0;
+            static const char* const dbg[] = { "BCTRL_RING", "PS3_BREADCRUMB", "PPU_TOCWATCH",
+                "PS3_CALLTRACE", "PS3_CALLTRACE_LR", "PS3_CALLTRACE_TO", "PS3_CALLTRACE_FROM",
+                "PS3_CALLTRACE_R5", "FLOW_FORCE_RTCFG", "SPURS_TRACE", "PS3_PRX_CALLTRACE",
+                "PPU_TOCFIX", "PPU_RETWATCH" };
+            for (const char* n : dbg) if (getenv(n)) return 0;
+            if (getenv("PPU_CSCHECK") || getenv("PS3_ICALL_GATE")) return 0;
+            return 1; }();
+static const int s_icall_cache = [] { const char* e = getenv("PPU_ICALL_CACHE"); return !(e && *e == '0'); }();
+
 extern "C" void ps3_indirect_call(ppu_context* ctx)
 {
+    if (s_icall_fast) { ps3_indirect_call_impl(ctx); return; }
     static int on = -1;
     if (on < 0) on = getenv("PPU_CSCHECK") ? 1 : 0;
     { static int hg = -1; if (hg < 0) hg = getenv("PS3_ICALL_GATE") ? 1 : 0;
@@ -3017,22 +3041,13 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
     g_active_ctx = ctx;
     /* r7 perf: with no per-call diagnostic armed, resolve and dispatch directly
        (same steps as below without ~15 env-flag checks). PPU_ICALL_FAST=0: off. */
-    {   static const int fast = [] {
-            const char* e = getenv("PPU_ICALL_FAST");
-            if (e && *e == '0') return 0;
-            static const char* const dbg[] = { "BCTRL_RING", "PS3_BREADCRUMB", "PPU_TOCWATCH",
-                "PS3_CALLTRACE", "PS3_CALLTRACE_LR", "PS3_CALLTRACE_TO", "PS3_CALLTRACE_FROM",
-                "PS3_CALLTRACE_R5", "FLOW_FORCE_RTCFG", "SPURS_TRACE", "PS3_PRX_CALLTRACE",
-                "PPU_TOCFIX", "PPU_RETWATCH" };
-            for (const char* n : dbg) if (getenv(n)) return 0;
-            return 1; }();
+    {
         /* R3 ppuhot: the fast path probed the multi-MB hash table on every call (2.6 % of the
            game thread in haven_town_defense, self time). The per-thread hit cache of the slow
            path returns the same function (any registration retires it). PPU_ICALL_CACHE=0: off. */
-        static const int icache = [] { const char* e = getenv("PPU_ICALL_CACHE"); return !(e && *e == '0'); }();
-        if (fast) {
+        if (s_icall_fast) {
             const uint32_t a = g_icall_target_set ? g_icall_target : (uint32_t)ctx->ctr;
-            const ppu_fn f = a ? (icache ? ppu_lookup_icall(a) : ppu_lookup(a)) : nullptr;
+            const ppu_fn f = a ? (s_icall_cache ? ppu_lookup_icall(a) : ppu_lookup(a)) : nullptr;
             int& s_depth = g_dispatch_depth;
             if (f && s_depth <= 4000) {
                 g_icall_target_set = 0;
