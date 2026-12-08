@@ -710,6 +710,13 @@ static void register_test_options()
                "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
                "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
                "PS3_SPU_FP_MODE_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_helpers.h spu__dp_enter (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpnear", "CPU maths: SPU double precision rounds to nearest (as on a PS3)",
+               "Accuracy fix. The SPU co-processors round their rare double-precision maths to nearest, like a PC. "
+               "The port runs SPU code with round-toward-zero (correct for their single-precision maths), which also "
+               "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
+               "Off: truncate, as before.",
+               "PS3_SPU_DP_NEAREST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
