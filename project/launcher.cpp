@@ -1144,6 +1144,19 @@ static void register_test_options()
                "DLSS / FSR / XeSS the flare could still pulse brighter and dimmer while staying on. On: both checks are "
                "averaged over the same jitter cycle, so the brightness stays steady. Off: the old behaviour.",
                "R3_OCC_FLARE_RATIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r3_hot.cpp occ_nw_step / occ_nw_prev, R3_OCC_NOWAIT + R3_OCC_NOWAIT_LATE (port of R2_OCC_NOWAIT_LATE=glare)
+    add_option(SEC_PC, "t_occnowait", "Occlusion no-wait  (experimental, off)",
+               "When a visibility check comes back late, the game waits for it, which can stall a frame. On: it does not "
+               "wait; late checks reuse each object's last result and lens flares keep their last brightness (or stay off), "
+               "and the next frame catches up once. Glare: every object is drawn and only lights reuse their last result "
+               "(the Resistance 2 setting). Turns the lens flare flicker fix off while on, and saves nothing when the "
+               "graphics card is the bottleneck. Off: the game's own wait (exact).",
+               "R3_OCC_NOWAIT", { {"Off  (exact, default)", ""}, {"On", "1"}, {"On, glare", "glare"} }, 0);
+    // r3_hot.cpp occ_nw_step, R3_OCC_NOWAIT_SLOW_MS (port of R2_OCC_NOWAIT_SLOW_MS)
+    add_option(SEC_PC, "t_occnowaitslow", "Occlusion no-wait auto-off  (needs the option above)",
+               "With occlusion no-wait on, if its catch-up keeps taking 25 ms or more (the graphics card is a whole frame "
+               "behind), it saves nothing, so it turns itself off. Never: it stays on.",
+               "R3_OCC_NOWAIT_SLOW_MS", { {"On  (fix, 25 ms)", ""}, {"Never", "0"} }, 0);
     // VKQueryPool.cpp allocate_query, R3_QUERY_FRESH (port of R2_QUERY_FRESH)
     add_option(SEC_PC, "t_query_fresh", "Flicker fix: fresh visibility-check slots",
                "The graphics code reused a visibility-check slot without clearing it, so a check could read the old "
