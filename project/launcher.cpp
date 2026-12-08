@@ -705,6 +705,15 @@ static void register_test_options()
                "match allows. On: the match also allows that sub-pixel distance. Has no effect while DLSS, FSR or XeSS is on. "
                "Off: the old match.",
                "RSX_EQ_MSAA_SLOPE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // GLSLCommon.h r3_eq_msaa_samplez (RSXROPPrologue.glsl / RSXROPEpilogue.glsl / VKVertexProgram.cpp), issue #48
+    add_option(SEC_PC, "t_eqmsaa_samplez", "Green surfaces fix 2  (Anti-aliasing Off, exact sample depth)",
+               "Issue #48, exact version of the fix above: with Anti-aliasing Off (multisampling) the second drawing pass "
+               "now measures its depth at each sample itself, like the PS3, instead of trusting the graphics card's value, "
+               "which some cards take at the pixel centre. The match then stays strict, so nothing behind a surface can "
+               "show through it. Where the card's depth cannot be matched (unusual depth setups) the fix above is used. "
+               "Has no effect while DLSS, FSR or XeSS "
+               "is on. Off: the old way (only the fix above).",
+               "RSX_EQ_MSAA_SAMPLEZ", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // ppu_recomp.h ppu_fmadds / ppu_loader.cpp ppu_fp_fmadds_interp (ACCURACY_CPU.md)
     add_option(SEC_PC, "t_fmadds_fused", "CPU maths: PS3-exact fused rounding (fmadds)",
                "How one PS3 multiply-add instruction (fmadds) rounds. On: fused, the exact result rounded "
@@ -1171,6 +1180,19 @@ static void register_test_options()
                "DLSS / FSR / XeSS the flare could still pulse brighter and dimmer while staying on. On: both checks are "
                "averaged over the same jitter cycle, so the brightness stays steady. Off: the old behaviour.",
                "R3_OCC_FLARE_RATIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r3_hot.cpp occ_nw_step / occ_nw_prev, R3_OCC_NOWAIT + R3_OCC_NOWAIT_LATE (port of R2_OCC_NOWAIT_LATE=glare)
+    add_option(SEC_PC, "t_occnowait", "Occlusion no-wait  (experimental, off)",
+               "When a visibility check comes back late, the game waits for it, which can stall a frame. On: it does not "
+               "wait; late checks reuse each object's last result and lens flares keep their last brightness (or stay off), "
+               "and the next frame catches up once. Glare: every object is drawn and only lights reuse their last result "
+               "(the Resistance 2 setting). Turns the lens flare flicker fix off while on, and saves nothing when the "
+               "graphics card is the bottleneck. Off: the game's own wait (exact).",
+               "R3_OCC_NOWAIT", { {"Off  (exact, default)", ""}, {"On", "1"}, {"On, glare", "glare"} }, 0);
+    // r3_hot.cpp occ_nw_step, R3_OCC_NOWAIT_SLOW_MS (port of R2_OCC_NOWAIT_SLOW_MS)
+    add_option(SEC_PC, "t_occnowaitslow", "Occlusion no-wait auto-off  (needs the option above)",
+               "With occlusion no-wait on, if its catch-up keeps taking 25 ms or more (the graphics card is a whole frame "
+               "behind), it saves nothing, so it turns itself off. Never: it stays on.",
+               "R3_OCC_NOWAIT_SLOW_MS", { {"On  (fix, 25 ms)", ""}, {"Never", "0"} }, 0);
     // VKQueryPool.cpp allocate_query, R3_QUERY_FRESH (port of R2_QUERY_FRESH)
     add_option(SEC_PC, "t_query_fresh", "Flicker fix: fresh visibility-check slots",
                "The graphics code reused a visibility-check slot without clearing it, so a check could read the old "
