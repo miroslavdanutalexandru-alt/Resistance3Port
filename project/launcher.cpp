@@ -1118,6 +1118,21 @@ static void register_test_options()
                "window picture, which waits for the graphics card (a hitch). On: it keeps presenting and rebuilds only when "
                "the window size changed, or if the report lasts 240 frames in a row. Off: the old behaviour (as RPCS3).",
                "R3_SUBOPT_KEEP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // texture_cache.h upload_texture RSX_TEX_SLOT_MEMO: repeat texture units answered from the texture search memo entry
+    add_option(SEC_PC, "t_tex_slot_memo", "Faster repeated texture lookups  (performance)",
+               "Busy scenes look up about 1,500 textures a frame, mostly the same ones again. Each lookup worked out the "
+               "texture's size and layout from its settings before checking the texture cache. On: when a texture unit "
+               "has exactly the same settings as an earlier lookup, and that texture has not been changed, moved or "
+               "re-protected since, the earlier answer is reused. Same textures, same picture. Off: the full lookup "
+               "every time (old).",
+               "RSX_TEX_SLOT_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
+    add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
+               "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "
+               "full pipeline search after a shader switch had 512 single slots, so combinations kept pushing each other "
+               "out. On: 4,096 slots in pairs, and larger shader lookup tables. Same pipelines, same picture; about 5 MB "
+               "more memory. Off: the old sizes.",
+               "RSX_PIPE_MEMO_BIG", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXThread.cpp R2_ZCULL_EXACTFAST (deferred labels with relaxed ZCULL)
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "The renderer tells the game it has finished a batch of drawing only once the visibility results "
