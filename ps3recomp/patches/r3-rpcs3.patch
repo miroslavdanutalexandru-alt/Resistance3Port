@@ -24424,10 +24424,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..eed40d7
+index 0000000..8ba5ec3
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,2877 @@
+@@ -0,0 +1,2914 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -24548,6 +24548,7 @@ index 0000000..eed40d7
 +		// cut, at once: the upscaler keeps its history (RSX_AA_CUT_PARALLAX_GAP) and only resets a real cut after its depth check,
 +		// frames later; frame generation interpolating across a cut is worse than one reset frame on a false one. 1: untrusted only.
 +		int cut_reset = 2;
++		int base_gate = 1; // R3_DLSS_FG_BASE_GATE: steady base after loading, no interpolation across long gaps (pfg_base_step; 0 = old)
 +		int cam_reset = 1;     // R3_DLSS_FG_CAM_RESET: reset on moving frames with an untrusted camera motion (pfg_cam_reset)
 +		bool cam_ident = false; // R2_DLSS_FG_CAM_IDENT=1: identity clipToPrevClip (R1's constants; the vectors carry all motion)
 +		float depth_sep = 40.f; // R2_DLSS_FG_DEPTH_SEP: minRelativeLinearDepthObjectSeparation (Streamline default 40)
@@ -24596,6 +24597,7 @@ index 0000000..eed40d7
 +			r.cap = penv_int("DLSS_FG_CAP", 1) != 0;
 +			r.yflip = penv_int("DLSS_FG_YFLIP", 1) != 0;
 +			r.cut_reset = penv_int("DLSS_FG_CUT_RESET", 2);
++			r.base_gate = penv_int("DLSS_FG_BASE_GATE", 1) != 0 ? 1 : 0;
 +			r.cam_reset = std::clamp(penv_int("DLSS_FG_CAM_RESET", 1), 0, 2);
 +			r.gap = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_GAP", 2), 0, 8));
 +			r.scene_hold = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_SCENE_HOLD", static_cast<int>(PFG_SCENE_HOLD)), 0, 600));
@@ -25735,6 +25737,10 @@ index 0000000..eed40d7
 +		unsigned scene_hold = 0;
 +		bool held = false, held_prev = false;
 +		u32 held_total = 0;
++		// R2_DLSS_FG_BASE_GATE (pfg_base_step): warm-up after loading, reset after a long gap between rendered frames
++		pfg_base base{};
++		bool base_reset = false;
++		std::chrono::steady_clock::time_point base_t{};
 +		u32 bad_status_frames = 0;
 +		std::string reason;
 +		unsigned long long reason_ms = 0;
@@ -25984,12 +25990,40 @@ index 0000000..eed40d7
 +		return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
 +	}
 +
++	// R?_DLSS_FG_BASE_GATE: the expected frame time of RENDERED (base) frames, per call (the multiplier and the Reflex limit
++	// change at runtime): the game's frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped: the
++	// display refresh, PORT_DISPLAY_HZ), and, while generation was on last present, the caps on PRESENTED frames scaled
++	// by the multiplier: the Reflex frame limit (VRR cap / DLSS_FG_LIMIT_FPS, fg_set_reflex_cap) and display sync's
++	// fixed-refresh pacing (presents at most at the refresh), or FSR 3's own pacer. Warm-up runs with generation off, so it keeps the target.
++	double fg_target_ms()
++	{
++		const auto& f = g_fg;
++		double fps = 0.0;
++		if (const char* e = std::getenv("PORT_FPS_EFFECTIVE")) fps = std::atof(e);
++		if (!(fps > 1.0)) if (const char* e = std::getenv("PORT_DISPLAY_HZ")) fps = std::atof(e);
++		double ms = fps > 1.0 ? 1000.0 / fps : 1000.0 / 60.0; // 60: not published yet
++		if (f.prev_on)
++		{
++			const double n = static_cast<double>(std::max<u32>(2, f.mult));
++			if (f.reflex_limit != ~0u && f.reflex_limit) ms = std::max(ms, f.reflex_limit / 1000.0 * n);
++			if (port_pds_fixed() && f.refresh_hz > 1.0) ms = std::max(ms, 1000.0 / f.refresh_hz * n);
++			// FSR 3 paces rendered presents itself (pfg_fx_step_s, its counterpart of the Reflex limit x 2; reflex_limit
++			// stays off under FSR 3)
++			if (fx_usable()) ms = std::max(ms, pfg_fx_step_s(fgcfg().cap, fgcfg().pace, f.refresh_hz, f.sc_fifo) * 1000.0);
++		}
++		return ms;
++	}
++
 +	// Phase 1: should frame generation run for this frame, and why not
 +	void fg_decide()
 +	{
 +		auto& f = g_fg;
 +		f.want_on = false;
 +		f.held = false;
++		f.base_reset = false;
++		const auto base_now = std::chrono::steady_clock::now();
++		const double base_dt = f.base_t.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(base_now - f.base_t).count() : 0.0;
++		f.base_t = base_now;
 +		const unsigned gap_was = f.gap;
 +		// R3_DLSS_FG_SCENE_HOLD (DLSS-G only; FSR 3 has its own hold, PFG_FX_HOLD): a scene-less frame soon after one that
 +		// generated stays on as a reset frame; its streak is kept, so the next scene frame needs no warm-up either
@@ -26039,7 +26073,9 @@ index 0000000..eed40d7
 +		g.bad_status = f.bad_status_frames;
 +		g.streak = f.streak;
 +		std::string why;
-+		switch (pfg_gate(&g))
++		const int gate = pfg_gate(&g);
++		const int base = pfg_base_step(&f.base, fgcfg().base_gate, g.scene, gate == PFG_GATE_ON, base_dt, fg_target_ms());
++		switch (gate)
 +		{
 +		case PFG_GATE_NO_SCENE: why = "no 3D scene this frame (menu, movie or loading screen)"; break;
 +		case PFG_GATE_PAUSED: why = "game paused"; break;
@@ -26055,7 +26091,8 @@ index 0000000..eed40d7
 +		default: break;
 +		}
 +		set_reason(why);
-+		f.want_on = why.empty();
++		f.want_on = why.empty() && base != PFG_BASE_WARMUP; // base warm-up after loading: silent, like PFG_GATE_WARMUP
++		f.base_reset = f.want_on && base == PFG_BASE_RESET;
 +		if (f.scene) pfg_scene_hold_step(&f.scene_hold, 1, f.want_on, hold_max);
 +		else if (hold && !f.want_on) f.scene_hold = 0; // paused / menu / error: no holding on
 +		f.held = hold && f.want_on;
@@ -26546,7 +26583,7 @@ index 0000000..eed40d7
 +			fg_set_reflex_cap(on);
 +			if (on)
 +			{
-+				const bool reset = !f.prev_on || f.sc_new || f.reset || f.held || f.held_prev;
++				const bool reset = !f.prev_on || f.sc_new || f.reset || f.held || f.held_prev || f.base_reset;
 +				diag_reset = reset;
 +				sl::Resource depth = sl_res(f.depth.get()), mv = sl_res(f.mv.get());
 +				const sl::Extent scene_ext{ 0, 0, f.rw, f.rh };
@@ -26680,7 +26717,7 @@ index 0000000..eed40d7
 +		f.prev_on = on;
 +		f.held_prev = on && f.held;
 +		f.held = false;
-+		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
++		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = f.base_reset = false;
 +		return res;
 +	}
 +
@@ -26994,7 +27031,7 @@ index 0000000..eed40d7
 +		}
 +		x.gen = true;
 +		x.on = on;
-+		x.frame_reset = pfg_fx_reset(x.prev_gen, f.sc_new, f.reset, on) != 0;
++		x.frame_reset = pfg_fx_reset(x.prev_gen, f.sc_new, f.reset || f.base_reset, on) != 0;
 +	}
 +
 +	VkResult VKAPI_CALL fx_queue_present(VkQueue queue, const VkPresentInfoKHR* info)
@@ -27009,7 +27046,7 @@ index 0000000..eed40d7
 +			const VkResult r = x.real_present(queue, info);
 +			g_r2fg_active = 0;
 +			f.prev_on = false;
-+			f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
++			f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = f.base_reset = false;
 +			return r;
 +		}
 +
@@ -27083,7 +27120,7 @@ index 0000000..eed40d7
 +		f.prev_on = gen && x.on; // before x.on is cleared (it read false after, always)
 +		x.prev_gen = gen;
 +		x.gen = x.on = x.frame_reset = false;
-+		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = false;
++		f.scene = f.ready = f.have_b0 = f.have_ui = f.reset = f.sc_new = f.base_reset = false;
 +		return res;
 +	}
 +#endif
@@ -27391,10 +27428,10 @@ index 0000000..d708df7
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
 new file mode 100644
-index 0000000..4648bc0
+index 0000000..cd6dafd
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,334 @@
 +/* R2PORT: Resistance 1/2/3 port addition (not upstream RPCS3).
 + * Frame generation decisions without any graphics API: the PORT_FG / PORT_FG_HUDLESS / PORT_FG_PACE selectors,
 + * the FSR 3 present pacer, the Reflex frame cap, the FSR 3 enable hold and the per-frame on/off gate.
@@ -27612,6 +27649,54 @@ index 0000000..4648bc0
 +    if (!*hold) return 0;
 +    (*hold)--;
 +    return 1;
++}
++
++/* R2_DLSS_FG_BASE_GATE (default 1; 0 = old): frame generation only interpolates between rendered frames close enough
++   in time. NVIDIA's DLSS-G guide (Streamline docs/ProgrammingGuideDLSS_G.md): keep DLSS-G off while loading or not
++   rendering game frames (integration checklist), and tag reset when "the previous frame has no connection to the
++   current one" (sl::Constants::reset). A generated frame between two rendered frames 100+ ms apart (load hitches, a
++   20-30 fps stretch right after a checkpoint load) blends two distant views and drops small far objects for that frame.
++   - gap: a rendered frame more than pfg_gap_ms() after the previous one is a reset frame (nothing interpolated across).
++   - warm-up: after PFG_BASE_IDLE_FRAMES+ scene-less frames (loading screen, menu, movie), generation stays off until
++     PFG_BASE_STEADY_FRAMES frames in a row came within PFG_BASE_NEAR x the target frame time; after PFG_BASE_WARM_MS
++     of warm-up, frames without a gap count too (a base that never reaches the target still turns on, gaps reset).
++   pfg_base_step returns PFG_BASE_ON, PFG_BASE_RESET (generate, reset) or PFG_BASE_WARMUP (off this frame). */
++enum { PFG_BASE_ON = 0, PFG_BASE_RESET = 1, PFG_BASE_WARMUP = 2 };
++#define PFG_BASE_GAP_MIN_MS 66.0
++#define PFG_BASE_GAP_MULT 2.5
++#define PFG_BASE_NEAR 1.5
++#define PFG_BASE_STEADY_FRAMES 30u
++#define PFG_BASE_IDLE_FRAMES 10u
++#define PFG_BASE_WARM_MS 3000.0
++typedef struct { int warming; unsigned idle, steady; double warm_ms; } pfg_base;
++static inline double pfg_gap_ms(double target_ms)
++{
++    const double t = target_ms > 0.0 ? target_ms * PFG_BASE_GAP_MULT : 0.0;
++    return t > PFG_BASE_GAP_MIN_MS ? t : PFG_BASE_GAP_MIN_MS;
++}
++/* scene: this frame has a scene (or is held through a scene-less one); gate_on: every other gate passed;
++   dt_ms: time since the previous rendered frame (<= 0: unknown); target_ms: the frame-rate target's frame time */
++static inline int pfg_base_step(pfg_base* p, int mode, int scene, int gate_on, double dt_ms, double target_ms)
++{
++    if (!mode) return PFG_BASE_ON;
++    if (!scene)
++    {
++        if (++p->idle >= PFG_BASE_IDLE_FRAMES) { p->warming = 1; p->steady = 0; p->warm_ms = 0.0; }
++        return PFG_BASE_WARMUP;
++    }
++    p->idle = 0;
++    const int gap = dt_ms > pfg_gap_ms(target_ms);
++    if (p->warming)
++    {
++        if (dt_ms > 0.0) p->warm_ms += dt_ms;
++        const int near_ = dt_ms > 0.0 && target_ms > 0.0 && dt_ms <= target_ms * PFG_BASE_NEAR;
++        const int ok = near_ || (p->warm_ms >= PFG_BASE_WARM_MS && dt_ms > 0.0 && !gap);
++        p->steady = ok ? p->steady + 1u : 0u;
++        if (p->steady < PFG_BASE_STEADY_FRAMES || !gate_on) return PFG_BASE_WARMUP;
++        p->warming = 0;
++        return PFG_BASE_RESET;
++    }
++    return gap ? PFG_BASE_RESET : PFG_BASE_ON;
 +}
 +
 +/* R?_DLSS_FG_REAL_CAMERA: Streamline's camera constants (cameraPos / Right / Up / Fwd, FOV, aspect) from a
@@ -31235,6 +31320,84 @@ index 0000000..60dea5e
 +	// GLSL for the present pass: vec3 r2pc_hdr(vec3 c, vec2 frag_xy, int mode, float paper, float peak, float sat),
 +	// c = the final SDR colour (0..1, gamma), mode 1 = HDR10 (PQ), 2 = scRGB.
 +	const char* glsl();
++}
+diff --git a/rpcs3/Emu/RSX/VK/VKR2InstancePair.h b/rpcs3/Emu/RSX/VK/VKR2InstancePair.h
+new file mode 100644
+index 0000000..e50602a
+--- /dev/null
++++ b/rpcs3/Emu/RSX/VK/VKR2InstancePair.h
+@@ -0,0 +1,72 @@
++// R2PORT: Resistance 2 port addition (not upstream RPCS3).
++// RSX_DLSS_OBJMV_NEAREST_PAIR: which previous-frame copy of a skinned draw is the same character, without any graphics
++// API (VKR2Upscaler.cpp om_nearest_xform). Unit test: project/tests/fg_logic_test.cpp.
++#pragma once
++
++#include <cmath>
++#include <cstdint>
++
++// The previous-frame copies of a draw (same vertex program, mesh and index buffer: same-type soldiers) compared by the
++// distance of their per-instance transform constants (the direct reads outside the bone palette and the camera rows)
++// to the current draw's. best: the nearest copy's ordinal (ties: the one closest to ord), bd / linf its L1 / largest
++// component distance, d2 the runner-up's, n the comparable copies, ties the copies at bd.
++struct r2om_npick
++{
++	int64_t best = -1;
++	double bd = 0, d2 = INFINITY, linf = 0;
++	uint32_t n = 0, ties = 0;
++	bool clear = false; // unambiguous: two or more copies, one nearest, every other at least margin x farther
++};
++
++// cand(k, l1, linf): 1 = previous-frame copy k compared, 0 = not comparable (other program / branch, no per-instance
++// reads), -1 = no copy k (the end). At most cap copies.
++template <typename Cand>
++inline r2om_npick r2om_nearest_pick(uint32_t ord, uint32_t cap, double margin, Cand&& cand)
++{
++	r2om_npick r;
++	const auto gap = [ord](int64_t k) { return k > ord ? k - ord : ord - k; };
++	for (uint32_t k = 0; k < cap; ++k)
++	{
++		double l1 = 0, li = 0;
++		const int s = cand(k, l1, li);
++		if (s < 0) break;
++		if (s == 0 || !(l1 >= 0) || !std::isfinite(l1)) continue;
++		r.n++;
++		if (r.best < 0 || l1 < r.bd)
++		{
++			if (r.best >= 0) r.d2 = r.bd;
++			r.best = k;
++			r.bd = l1;
++			r.linf = li;
++			r.ties = 1;
++		}
++		else if (l1 == r.bd)
++		{
++			r.ties++;
++			if (gap(k) < gap(r.best))
++			{
++				r.best = k;
++				r.linf = li;
++			}
++		}
++		else if (l1 < r.d2)
++			r.d2 = l1;
++	}
++	r.clear = r.n >= 2 && r.ties == 1 && r.d2 >= margin * r.bd;
++	return r;
++}
++
++// The clear pair may be trusted (exempt from the far guard) when its own change is physically possible: no transform
++// constant moved more than max_move (world units per frame) since last frame.
++inline bool r2om_nearest_trust(const r2om_npick& p, double max_move)
++{
++	return p.clear && p.linf <= max_move;
++}
++
++// om_trust_frame_ok: d = a trusted key's occurrences this frame - last frame. Only a new occurrence (a copy spawned,
++// back in view or drawn first) can have taken another copy's previous draw before it was seen; fewer copies (one culled
++// or switching LOD) leave every remaining copy's nearest pair valid.
++inline bool r2om_trust_count_ok(int32_t d)
++{
++	return d <= 0;
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2NativePass.cpp b/rpcs3/Emu/RSX/VK/VKR2NativePass.cpp
 new file mode 100644
@@ -35186,10 +35349,10 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..3045f94
+index 0000000..9195195
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,12860 @@
+@@ -0,0 +1,13221 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -35211,6 +35374,7 @@ index 0000000..3045f94
 +#include "VKR2FrameGenLogic.h" // R2PORT: PFG_CAM_* (R3_DLSS_FG_CAM_RESET)
 +#include "Emu/RSX/port_r2preload.h" // R2PORT: r2preload::driver_call (issue #10/#23)
 +#include "VKR2DeformLogic.h" // R2PORT: RSX_DLSS_OBJMV_DEFORM capture policy (unit-tested in project\tests\fg_logic_test.cpp)
++#include "VKR2InstancePair.h" // R2PORT: RSX_DLSS_OBJMV_NEAREST_PAIR (unit-tested in project\tests\fg_logic_test.cpp)
 +#include "VKR2DlssQuality.h" // PORT_DLSS_BIAS_MASK / PORT_DLSS_RESET_* helpers (unit-tested in scratch\dlss_quality)
 +#include "VKR2A2C.h" // R3PORT: RSX_AA_A2C_SOFT
 +#include "../../../../../../../project/port_native_summary.h" // R2PORT: on/off switch words of the promoted defaults
@@ -35622,6 +35786,40 @@ index 0000000..3045f94
 +		// R2 0.3.1.1 parity: 3072 (45 MB), up to 4096 (61 MB); RSX_DLSS_OBJMV_DEFORM_WARM and the held-draw history copies
 +		// (RSX_AA_OBJMV_DEFER_HOLD_HIST) only use slots while a quarter is free.
 +		u32 om_slots = 3072;
++		// RSX_DLSS_OBJMV_GUARD_TRUST (default 1; 0 = old; onepass only; ported from R2 46b55c2 / cbbd4ed. R3 has no
++		// RSX_DLSS_OBJMV_GUARD_FAR, so only the pairing side applies here): R2's RSX_DLSS_OBJMV_GUARD_FAR is relaxed to
++		// RSX_DLSS_OBJMV_GUARD_TRUST_PX for the pixels of draws whose previous-frame pair is unambiguous: a camera-locked draw,
++		// or (on the occurrences seen at the draw, confirmed after the scene by om_trust_frame_ok) the first occurrence of a
++		// key that had one last frame, a skinned / non-affine / rigid pair that is clearly the nearest (every other occurrence
++		// at least 4x farther). The far rule took "camera motion confirmed by the previous depth" as proof of a mispair, but
++		// any object larger than its own motion confirms the camera there with its own depth (a backpack, a character's
++		// torso, the weapon while the camera turns): their correct velocity was replaced by the camera motion whenever it
++		// differed by more than 16 px (weapon on turns, squadmates moving with the player, running enemies) -> FG ghosts.
++		// R3: OFF and not read from the environment until a consumer exists (no GUARD_FAR, r2_om_guard ignores r2far): it
++		// only cost om_trust_frame_ok() every frame and the negate / depth-key shader variants. RSX_DLSS_OBJMV_GUARD_TRUST,
++		// _GUARD_TRUST_PX and RSX_DLSS_OBJMV_NEAREST_PAIR_MAX (the trust bound) are no-ops in R3.
++		bool om_trust = false;
++		// RSX_DLSS_OBJMV_GUARD_TRUST_PX=N (render px, default 64, 0 = unbounded): a trusted pixel's velocity more than N px from
++		// the camera motion is still dropped where the camera motion is confirmed (bounds a pairing no occurrence count can
++		// expose: one copy leaving the view the frame another copy of the same mesh enters it)
++		float om_trust_px = 64.f;
++		// RSX_DLSS_OBJMV_SKIN_XFORM (default 1; 0 = old): a skinned draw whose bone palette did not change got its own velocity
++		// only when ALL its constants were identical (RSX_DLSS_OBJMV_LOCKED) -- and that test compared the first n constants
++		// of the captured block, not the program's direct reads (skinned draws capture the whole block, absolute). The
++		// first-person weapon / arms (own view-space transform: bob, sway, aim) and characters moved with an unchanged pose
++		// got the world camera's motion. Now their direct reads decide: only the shared camera rows changed -> camera motion;
++		// nothing -> camera-locked (zero); anything else -> its own velocity from both frames' constants.
++		bool om_skin_xform = true;
++		// RSX_DLSS_OBJMV_NEAREST_PAIR (default 1; 0 = old): same-type skinned characters (one vertex program, mesh and
++		// index buffer: one draw key) were paired with last frame by their draw order. The game provides no per-instance
++		// identity the RSX sees (constants inline in SPU-built command buffers, report slots from a per-frame counter), so a
++		// soldier drawn in another order took another soldier's previous draw: wrong vectors, and never trusted (old far
++		// guard). Now each is paired with the previous copy whose own transform constants (direct reads outside the bone
++		// palette and the camera rows) are nearest, when that copy is unambiguous (every other at least 4x farther), and
++		// trusted (RSX_DLSS_OBJMV_GUARD_TRUST) when no constant moved more than RSX_DLSS_OBJMV_NEAREST_PAIR_MAX world units
++		// and no copy was added this frame (om_trust_frame_ok). Ambiguous copies keep the old pairing.
++		bool om_np = true;
++		float om_np_max = 1.f;
 +		float om_max_motion = 0.1f; // RSX_DLSS_OBJMV_LIMIT: larger per-object motion (screen fraction) = a wrong match
 +		// RSX_DLSS_OBJMV_REPAIR=0: off. A draw paired with last frame's same-key draw by occurrence ordinal whose motion
 +		// disagrees with the camera is first re-paired with another occurrence of that key that agrees with it (rows of
@@ -35832,6 +36030,8 @@ index 0000000..3045f94
 +		// run.log: 30-40 late starts per frame).
 +		u32 om_defer_hold = 8;
 +		// RSX_AA_OBJMV_DEFER_HOLD_HIST (default 1; 0 = old; R2 6efd939): those held draws keep a GPU history copy while static
++		// Also with RSX_AA_OBJMV_DEFER=0: a draw classified at draw time that moved in the last RSX_AA_OBJMV_DEFER_HOLD frames
++		// keeps its copy on its still frames too (it had none, so each alternate-frame move was "no-history": camera motion).
 +		bool om_defer_hold_hist = true;
 +		// RSX_AA_FAST_EXIT (default: on with RSX_AA_OBJMV_DEFER; 1 / 0 force): a draw outside the scene surfaces with the
 +		// targets, depth / stencil / colour state and frame state of the previous draw, which needed nothing (no jitter,
@@ -36063,6 +36263,8 @@ index 0000000..3045f94
 +			r.light_jit = pdq_env_int("RSX_AA_LIGHT_JITTER", 1) != 0;
 +			r.light_smap = pdq_env_int("RSX_AA_LIGHT_SMAP", 1) != 0;
 +			r.capture_reuse = pdq_env_int("RSX_AA_CAPTURE_REUSE", 1) != 0;
++		r.om_skin_xform = pdq_env_int("RSX_DLSS_OBJMV_SKIN_XFORM", 1) != 0;
++		r.om_np = pdq_env_int("RSX_DLSS_OBJMV_NEAREST_PAIR", 1) != 0;
 +			if (const char* e = std::getenv("RSX_DLSS_MASK_LO")) r.mask_lo = std::fmin(std::fmax(static_cast<float>(std::atof(e)), 0.f), 0.5f);
 +			if (const char* e = std::getenv("RSX_DLSS_MASK_HI")) r.mask_hi = static_cast<float>(std::atof(e));
 +			r.mask_hi = std::fmax(r.mask_hi, r.mask_lo + 0.001f);
@@ -37033,6 +37235,10 @@ index 0000000..3045f94
 +	if (!r2cfg().om_guard) return {};
 +	char b[160];
 +	std::snprintf(b, sizeof(b), "\tif (eo < 0.0) return length(omv - cmv) > %.9e;\n", static_cast<double>(r2cfg().om_max_motion));
++	// RSX_DLSS_OBJMV_GUARD_TRUST: same signature as R2 (r2far: not a trusted pair). R3 has no RSX_DLSS_OBJMV_GUARD_FAR,
++	// so nothing here reads it yet
++	const char* sig = r2cfg().om_trust ? "bool r2_om_guard(vec4 q, vec2 cmv, vec2 omv, vec2 ndc, float l0, bool r2far)\n" :
++		"bool r2_om_guard(vec4 q, vec2 cmv, vec2 omv, vec2 ndc, float l0)\n";
 +	return std::string(
 +		// best relative match of the previous depth (3x3) with want or want2 (-1: off screen)
 +		"float r2_prev_err(vec2 pndc, float want, float want2)\n"
@@ -37048,8 +37254,7 @@ index 0000000..3045f94
 +		"			e = min(e, min(abs(l - want) / max(want, 1e-6), abs(l - want2) / max(want2, 1e-6)));\n"
 +		"		}\n"
 +		"	return e;\n"
-+		"}\n"
-+		"bool r2_om_guard(vec4 q, vec2 cmv, vec2 omv, vec2 ndc, float l0)\n"
++		"}\n") + sig + std::string(
 +		"{\n"
 +		"	if (opts3.y < 0.5 || abs(q.w) <= 1e-7) return false;\n"
 +		"	vec2 dpx = (omv - cmv) * view.zw;\n"
@@ -37194,7 +37399,8 @@ index 0000000..3045f94
 +				"			all(lessThan(abs(v.xy), vec2(4.0))) && !any(isnan(v.xy)))\n"
 +				"		{\n" +
 +				(r2cfg().om_guard
-+					? "			if (r2_om_guard(q, mv, -0.5 * v.xy, ndc, lin(d))) r2dbg = 1.0;\n"
++					? std::string(r2cfg().om_trust ? "			if (r2_om_guard(q, mv, -0.5 * v.xy, ndc, lin(d), true)) r2dbg = 1.0;\n" :
++						"			if (r2_om_guard(q, mv, -0.5 * v.xy, ndc, lin(d))) r2dbg = 1.0;\n") +
 +					  "			else\n"
 +					  "			{\n"
 +					  "			r2dbg = 0.5;\n"
@@ -37221,7 +37427,8 @@ index 0000000..3045f94
 +				"			if ((abs(lv - lin(d)) <= opts3.z * max(lin(d), 1e-6) || (r2nw && lv <= lin(d) * (1.0 + opts3.z))) && all(lessThan(abs(v), vec2(4.0))) && !any(isnan(v)))\n"
 +				"			{\n" +
 +				(r2cfg().om_guard
-+					? "				if (!r2nw && r2_om_guard(q, mv, -0.5 * v, ndc, lin(d))) r2dbg = 1.0;\n"
++					? std::string(r2cfg().om_trust ? "				if (!r2nw && r2_om_guard(q, mv, -0.5 * v, ndc, lin(d), (e.y & 2u) == 0u || opts3.y < 1.5)) r2dbg = 1.0;\n" :
++						"				if (!r2nw && r2_om_guard(q, mv, -0.5 * v, ndc, lin(d))) r2dbg = 1.0;\n") +
 +					  "				else\n"
 +					  "				{\n"
 +					  "				r2dbg = 0.5;\n"
@@ -38325,6 +38532,8 @@ index 0000000..3045f94
 +		u16 om_hslot = 0;    // RSX_DLSS_OBJMV=1: GPU history slot + 1 its constants were copied to (0: none)
 +		bool om_nw = false;  // RSX_DLSS_OBJMV_NOWRITE: a non-depth-writing scene draw given its own (onepass) velocity
 +		bool om_dq = false;  // RSX_AA_OBJMV_DEFER: predicted static, classified after the scene
++		bool om_trust = false; // RSX_DLSS_OBJMV_GUARD_TRUST: its pair is not another instance (exempt from the far guard)
++		bool om_trust_chk = false; // ... decided on the occurrences seen so far: confirmed by om_trust_frame_ok after the scene
 +		// RSX_DLSS_OBJMV_DEFORM: its persistent vertex stream copied (with the om_hslot copy) to the deform history
 +		u32 om_doff = 0, om_dsize = 0; // offset in the history buffer, bytes (0: none)
 +		u64 om_dkey = 0;               // vertex layout + range
@@ -38638,6 +38847,10 @@ index 0000000..3045f94
 +		u32 om_nw_n = 0;              // RSX_DLSS_OBJMV_NOWRITE: matched non-depth-writing draws given their own velocity
 +		u32 om_nonaffine = 0;          // RSX_DLSS_OBJMV_NONAFFINE: matched draws without a matrix whose constants changed (moving)
 +		u32 om_sway_n = 0, om_locked_n = 0; // RSX_DLSS_OBJMV_SWAY / _LOCKED: draws given their own velocity
++		u32 om_tr_unique = 0, om_tr_clear = 0, om_tr_locked = 0, om_tr_amb = 0; // RSX_DLSS_OBJMV_GUARD_TRUST (om_classify)
++		u32 om_tr_frames = 0, om_tr_veto = 0; // RSX_DLSS_OBJMV_GUARD_TRUST: frames with trusted pixels / of those revoked (om_trust_frame_ok)
++		u32 om_skin_xform_n = 0; // RSX_DLSS_OBJMV_SKIN_XFORM: unchanged-palette skinned draws given their own velocity
++		u32 om_np_checked = 0, om_np_clear = 0, om_np_repaired = 0, om_np_trust = 0, om_np_far = 0, om_np_ambig = 0; // RSX_DLSS_OBJMV_NEAREST_PAIR
 +		u32 om_sway_frame = 0, om_sway_runs = 0, om_sway_chk = 0; // RSX_DLSS_OBJMV_SWAY: probe checks this frame (bounded) / per log window
 +		u32 om_pn_checked = 0, om_pn_repaired = 0, om_pn_static = 0; // RSX_DLSS_OBJMV_PAIR_NEAREST
 +		u32 vote_fail_logged = 0;
@@ -39741,15 +39954,19 @@ index 0000000..3045f94
 +			behind = true;
 +		}
 +		else (exact ? st.om_nr_exact : st.om_nr_clus)++;
++		// RSX_DLSS_OBJMV_GUARD_TRUST: the second-nearest distance (an occurrence at exactly the best one's: the same object)
++		double sd = 1e9;
 +		auto consider = [&](u32 q)
 +		{
 +			if (q == pp0 || q >= st.prev_F.e.size() || st.prev_F.e[q].prog != e.prog || !resolve_entry(st.prev_F, q)) return;
 +			const double d = dist(q);
 +			if (d < bd)
 +			{
++				if (bd < 1e9) sd = bd;
 +				bd = d;
 +				bq = q;
 +			}
++			else if (d < sd && d != bd) sd = d;
 +		};
 +		if (bd > eps && e.kbase)
 +		{
@@ -39821,6 +40038,12 @@ index 0000000..3045f94
 +			if (st.prev_F.e[bq].om & om_rigid) st.om_mv_prev_moving++;
 +		}
 +		e.om |= om_rigid;
++		if (r2cfg().om_trust && sd > bd * 4.0)
++		{
++			e.om_trust = true;
++			e.om_trust_chk = true;
++			st.om_tr_clear++;
++		}
 +		return true;
 +	}
 +
@@ -39832,6 +40055,100 @@ index 0000000..3045f94
 +		const u32* key = nullptr;
 +		const u32* loose = nullptr;
 +	};
++
++	// RSX_DLSS_OBJMV_GUARD_TRUST: a unique / clearly-nearest pair was decided at its draw, before the later draws of the
++	// frame were seen: a copy of the same mesh appearing this frame (spawned, back in view, drawn first) could have taken
++	// the other copy's previous draw as its pair. After the scene every trusted key's occurrence count is known: when one
++	// has more occurrences than last frame, the frame's trust bit (onepass depth key bit 1) is ignored by the prep pass
++	// (old far guard for the frame). A count that did not grow cannot hide a newcomer behind a clear pair; a same-count
++	// swap (one copy leaves the view as another enters) is bounded by RSX_DLSS_OBJMV_GUARD_TRUST_PX. A nearest-copy pair
++	// (RSX_DLSS_OBJMV_NEAREST_PAIR) follows the same rule: a copy culled or switching LOD (fewer copies) keeps the trust.
++	bool om_trust_frame_ok()
++	{
++		auto& st = g_r2;
++		static std::vector<u64> ek, lk; // reused
++		ek.clear();
++		lk.clear();
++		bool any = false;
++		for (const auto& e : st.cur_F.e)
++		{
++			if (!e.om_trust || !(e.om & om_replayed)) continue;
++			any = true;
++			if (!e.om_trust_chk) continue;
++			if (e.loose) lk.push_back(e.lkbase);
++			else ek.push_back(e.kbase);
++		}
++		if (!any) return true;
++		st.om_tr_frames++;
++		if (ek.empty() && lk.empty()) return true;
++		const auto prep = [](std::vector<u64>& v)
++		{
++			std::sort(v.begin(), v.end());
++			v.erase(std::unique(v.begin(), v.end()), v.end());
++		};
++		prep(ek);
++		prep(lk);
++		static std::vector<s32> ed, ld; // occurrences this frame - last frame
++		ed.assign(ek.size(), 0);
++		ld.assign(lk.size(), 0);
++		const auto tally = [](const std::vector<u64>& keys, std::vector<s32>& d, u64 k, s32 w)
++		{
++			if (!k || keys.empty()) return;
++			const auto it = std::lower_bound(keys.begin(), keys.end(), k);
++			if (it != keys.end() && *it == k) d[static_cast<usz>(it - keys.begin())] += w;
++		};
++		for (const auto& e : st.cur_F.e)
++		{
++			tally(ek, ed, e.kbase, 1);
++			tally(lk, ld, e.lkbase, 1);
++		}
++		for (const auto& e : st.prev_F.e)
++		{
++			tally(ek, ed, e.kbase, -1);
++			tally(lk, ld, e.lkbase, -1);
++		}
++		const auto bad = [](const std::vector<s32>& d) { return std::any_of(d.begin(), d.end(), [](s32 x) { return !r2om_trust_count_ok(x); }); };
++		if (bad(ed) || bad(ld))
++		{
++			st.om_tr_veto++;
++			return false;
++		}
++		return true;
++	}
++
++	// RSX_DLSS_OBJMV_GUARD_TRUST: e is the first occurrence of its key this frame and its pair the only one last frame
++	// (so far: om_trust_frame_ok checks the frame's final count)
++	bool om_key_unique(const mvp_entry& e)
++	{
++		auto& st = g_r2;
++		if (e.loose)
++			return e.lkbase && e.lkey == mix64(e.lkbase, 0) && !st.prev_loose.find(mix64(e.lkbase, 1), false);
++		return e.kbase && e.occ == 0 && !st.om_prev.find(mix64(e.kbase, 1), false);
++	}
++
++	// RSX_DLSS_OBJMV_GUARD_TRUST: e's pair (e.prev) is clearly the nearest previous occurrence of its key by dist (as
++	// om_pair_nearest's): every other occurrence is at least 4x farther. One with exactly the pair's distance is the same
++	// object drawn again (identical constants), not a rival.
++	template <typename Dist>
++	bool om_clear_pair(const mvp_entry& e, Dist&& dist)
++	{
++		auto& st = g_r2;
++		if (e.loose || !e.kbase || e.prev >= st.prev_F.e.size()) return false;
++		const double d1 = dist(st.prev_F.e[e.prev], HUGE_VAL);
++		if (!(d1 >= 0) || !std::isfinite(d1)) return false;
++		const double bound = d1 * 4.0;
++		const om_occ oc(0, st.om_prev, e.kbase);
++		u32 q;
++		for (u32 k = 0; k < 64; ++k)
++		{
++			if (!oc.at(k, q)) break;
++			if (q == e.prev || q >= st.prev_F.e.size()) continue;
++			const double d = dist(st.prev_F.e[q], bound);
++			if (d < 0 || d == d1) continue;
++			if (d < bound) return false;
++		}
++		return true;
++	}
 +
 +	// RSX_DLSS_OBJMV_PAIR_NEAREST (om_classify, exact-key pairs whose constants changed): re-pairs e with the closest
 +	// previous occurrence of its draw (r2om_pair_nearest, under half the ordinal pair's distance d0). True: identical
@@ -39858,6 +40175,67 @@ index 0000000..3045f94
 +		if (bd != 0) return false;
 +		st.om_pn_static++;
 +		return true;
++	}
++
++	// RSX_DLSS_OBJMV_NEAREST_PAIR (om_classify, skinned draws): pairs e with the previous-frame copy of its draw key whose
++	// own transform constants (direct reads below 468 outside the camera rows; the bone palette is never a direct read)
++	// are nearest, when that copy is unambiguous (r2om_nearest_pick). clear: e.prev is that copy; trust: its own change
++	// is within RSX_DLSS_OBJMV_NEAREST_PAIR_MAX (camera rows known, so the distance is the instance's own).
++	void om_nearest_xform(mvp_entry& e, bool& clear, bool& trust)
++	{
++		auto& st = g_r2;
++		clear = trust = false;
++		if (!r2cfg().om_np || !e.kbase || e.loose) return;
++		const auto& rd = e.prog->reads;
++		const int row0 = e.prog->vprow;
++		const float* a = st.cur_F.consts.data() + e.const_off;
++		const om_occ oc(0, st.om_prev, e.kbase);
++		st.om_np_checked++;
++		const r2om_npick pk = r2om_nearest_pick(e.occ, 32, 4.0, [&](u32 k, double& l1, double& linf) -> int
++		{
++			u32 q;
++			if (!oc.at(k, q)) return -1;
++			if (q >= st.prev_F.e.size()) return 0;
++			const auto& x = st.prev_F.e[q];
++			if (x.prog != e.prog || x.branch_bits != e.branch_bits) return 0;
++			const float* b = st.prev_F.consts.data() + x.const_off;
++			u32 used = 0;
++			for (const u16 c : rd)
++			{
++				if (c >= 468 || (row0 >= 0 && c >= static_cast<u32>(row0) && c < static_cast<u32>(row0) + 4)) continue;
++				for (u32 j = 0; j < 4; ++j)
++				{
++					const double d = std::fabs(static_cast<double>(a[c * 4 + j]) - b[c * 4 + j]);
++					l1 += d;
++					linf = std::fmax(linf, d);
++				}
++				used++;
++			}
++			return used ? 1 : 0;
++		});
++		if (!pk.clear)
++		{
++			if (pk.n >= 2) st.om_np_ambig++;
++			return;
++		}
++		u32 q;
++		if (!oc.at(static_cast<u32>(pk.best), q)) return;
++		st.om_np_clear++;
++		if (q != e.prev)
++		{
++			e.prev = q;
++			st.om_np_repaired++;
++		}
++		clear = true;
++		trust = r2cfg().om_trust && row0 >= 0 && r2om_nearest_trust(pk, r2cfg().om_np_max);
++		if (r2cfg().om_trust && !trust) st.om_np_far++;
++	}
++
++	// sets e's trust from a nearest-copy pair (om_nearest_xform)
++	void om_np_trust(mvp_entry& e)
++	{
++		e.om_trust = e.om_trust_chk = true;
++		g_r2.om_np_trust++;
 +	}
 +
 +	// RSX_DLSS_OBJMV_SWAY (default 1; 0 = old): wind sway weighted by a vertex attribute (position + colour.a * sin(t) *
@@ -39966,9 +40344,31 @@ index 0000000..3045f94
 +		return om_cam_moved();
 +	}
 +
++	void om_classify_pair(u32 i, const om_finds* hint);
++
 +	// RSX_DLSS_OBJMV: classify a depth-writing scene draw right after its capture. Draws that may need their own
 +	// motion (or the bias mask) get om_want flags; r2aa_objmv_after_draw redraws them into the ID target.
 +	void om_classify(u32 i, const om_finds* hint = nullptr)
++	{
++		auto& st = g_r2;
++		auto& e = st.cur_F.e[i];
++		e.om_trust = e.om_trust_chk = false;
++		om_classify_pair(i, hint);
++		// RSX_DLSS_OBJMV_GUARD_TRUST: a draw whose key has one occurrence in both frames cannot be mispaired (also kept for
++		// the draws that turn out deformed / moving at their bind: om_dyn)
++		if (r2cfg().om_trust && (e.om & om_matched))
++		{
++			const bool moving = (e.om & (om_skin | om_rigid)) != 0;
++			if (!e.om_trust && om_key_unique(e))
++			{
++				e.om_trust = e.om_trust_chk = true;
++				if (moving) st.om_tr_unique++;
++			}
++			if (!e.om_trust && moving) st.om_tr_amb++;
++		}
++	}
++
++	void om_classify_pair(u32 i, const om_finds* hint)
 +	{
 +		auto& st = g_r2;
 +		auto& e = st.cur_F.e[i];
@@ -40094,8 +40494,12 @@ index 0000000..3045f94
 +				e.om |= om_skin;
 +				return;
 +			}
++			// RSX_DLSS_OBJMV_NEAREST_PAIR: the same character among same-type copies (may re-pair e.prev)
++			bool np_clear = false, np_trust = false;
++			om_nearest_xform(e, np_clear, np_trust);
++			const auto& ps = st.prev_F.e[e.prev];
 +			const float* a = st.cur_F.consts.data() + e.const_off;
-+			const float* b = st.prev_F.consts.data() + p.const_off;
++			const float* b = st.prev_F.consts.data() + ps.const_off;
 +			for (const u16 c : e.prog->pal)
 +				if (std::memcmp(a + c * 4, b + c * 4, 4 * sizeof(float)) != 0)
 +				{
@@ -40111,16 +40515,95 @@ index 0000000..3045f94
 +						}
 +						return d;
 +					};
-+					if (om_pair_nearest(e, [&](const mvp_entry& q, double bound) -> double
-+						{ return q.prog == e.prog ? pal_dist(q, bound) : -1.0; }, pal_dist(p, HUGE_VAL)))
-+						return;
-+					e.om |= om_skin;
++					if (np_clear)
++					{
++						// the nearest copy's palette differs: it animated (its pairing is decided; no palette re-pairing)
++						e.om |= om_skin;
++						if (np_trust)
++						{
++							om_np_trust(e);
++							return;
++						}
++					}
++					else
++					{
++						if (om_pair_nearest(e, [&](const mvp_entry& q, double bound) -> double
++							{ return q.prog == e.prog ? pal_dist(q, bound) : -1.0; }, pal_dist(ps, HUGE_VAL)))
++							return;
++						e.om |= om_skin;
++					}
++					// the old palette-based trust (also for a nearest pair not trusted by its transform: camera rows unknown,
++					// a time / eye constant among the direct reads)
++					if (r2cfg().om_trust && om_clear_pair(e, [&](const mvp_entry& q, double bound) -> double
++						{ return q.prog == e.prog ? pal_dist(q, bound) : -1.0; }))
++					{
++						e.om_trust = true;
++						e.om_trust_chk = true;
++						st.om_tr_clear++;
++					}
 +					return;
 +				}
-+			if (om_locked(e, p))
++			if (r2cfg().om_skin_xform && ps.branch_bits == e.branch_bits)
++			{
++				// RSX_DLSS_OBJMV_SKIN_XFORM: palette unchanged; its direct reads (absolute: the whole block is captured)
++				// decide. Only the shared camera rows changed -> camera motion; nothing changed -> om_locked's case;
++				// any other read (its own world / view transform: weapon bob and sway, a character moved with the same
++				// pose) or camera rows not proved shared -> its own velocity (onepass runs both constant sets: exact).
++				const int row0 = e.prog->vprow;
++				bool cam_rows = false, own = false;
++				for (const u16 c : e.prog->reads)
++				{
++					if (c >= 468 || std::memcmp(a + c * 4, b + c * 4, 4 * sizeof(float)) == 0) continue;
++					if (row0 >= 0 && c >= static_cast<u32>(row0) && c < static_cast<u32>(row0) + 4) cam_rows = true;
++					else
++					{
++						own = true;
++						break;
++					}
++				}
++				if (!own && cam_rows)
++				{
++					const auto rows_hash = [&](const mvp_frame& f, const mvp_entry& x)
++					{
++						u64 h = 0x9e3779b97f4a7c15ull;
++						for (u32 r = 0; r < 4; ++r)
++						{
++							const float* c = entry_const(f, x, static_cast<u32>(row0) + r);
++							for (u32 k = 0; k < 4; ++k) h = mix64(h, std::bit_cast<u32>(c[k]));
++						}
++						return h;
++					};
++					own = !(st.om_cam_cur && st.prev_F.cam_h && rows_hash(st.cur_F, e) == st.om_cam_cur && 					rows_hash(st.prev_F, ps) == st.prev_F.cam_h);
++				}
++				if (own)
++				{
++					e.om |= om_rigid;
++					st.om_skin_xform_n++;
++										if (np_trust) om_np_trust(e);
++					return;
++				}
++				if (!cam_rows && om_cam_moved() && r2cfg().om_locked)
++				{
++					e.om |= om_rigid;
++					st.om_locked_n++;
++					if (r2cfg().om_trust)
++					{
++						e.om_trust = true;
++						st.om_tr_locked++;
++					}
++				}
++				return;
++			}
++			if (om_locked(e, ps))
 +			{
 +				e.om |= om_rigid;
 +				st.om_locked_n++;
++				if (r2cfg().om_trust)
++				{
++					// identical constants: its own (zero) motion is exact, whatever the other occurrences did
++					e.om_trust = true;
++					st.om_tr_locked++;
++				}
 +			}
 +			return;
 +		}
@@ -40156,6 +40639,12 @@ index 0000000..3045f94
 +						return;
 +					e.om |= om_rigid;
 +					st.om_nonaffine++;
++					if (r2cfg().om_trust && om_clear_pair(e, c_dist))
++					{
++						e.om_trust = true;
++						e.om_trust_chk = true;
++						st.om_tr_clear++;
++					}
 +				}
 +			}
 +			return; // camera motion only
@@ -40337,6 +40826,7 @@ index 0000000..3045f94
 +		bool ran = false;             // the velocity target holds this frame's redraws
 +		bool applied = false;         // the upscaler's prep pass read object velocity this frame (replay or onepass)
 +		u32 t_op_used = 0, t_op_lost = 0; // onepass draws whose velocity reached / did not reach the prep pass
++		u32 t_op_trust = 0; // RSX_DLSS_OBJMV_GUARD_TRUST: onepass draws bound as trusted pairs
 +		// RSX_DLSS_OBJMV_DEFORM guard misses (since the last fps line): no vertex hash, same hash as last frame, no
 +		// previous-frame hash, vertex stream not copyable, budget; and history slots refused to unmatched draws
 +		u32 dg_nohash = 0, dg_same = 0, dg_noprev = 0, dg_stream = 0, dg_budget = 0, t_new_refused = 0, n_new_hist = 0;
@@ -43277,8 +43767,9 @@ index 0000000..3045f94
 +		}
 +
 +		// Next frame
-+		// RSX_AA_OBJMV_DEFER_HOLD: frames since each draw last moved (after om_defer_late_flush classified the deferred ones)
-+		if (r2cfg().om_defer)
++		// RSX_AA_OBJMV_DEFER_HOLD: frames since each draw last moved (after om_defer_late_flush classified the deferred ones);
++		// also tracked without the deferral for RSX_AA_OBJMV_DEFER_HOLD_HIST
++		if (r2cfg().om_defer || (r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist))
 +		{
 +			const u32 np = size32(st.prev_F.e);
 +			for (auto& e : st.cur_F.e)
@@ -43637,10 +44128,19 @@ index 0000000..3045f94
 +				o.sk_ds = o.sk_multi = o.sk_inst = o.sk_iconst = o.sk_cond = o.sk_blend = o.sk_misc = o.op_multi = o.op_cond = o.dg_warm = 0;
 +				o.dm_key_lay = o.dm_key_cnt = o.dm_key_base = o.dm_rebase = 0;
 +				st.om_loose = st.om_loose_bad = st.om_nonaffine = 0;
-+				if ((r2cfg().om_sway || r2cfg().om_locked) && (st.om_sway_n || st.om_locked_n || st.om_sway_chk))
-+					r2log("objmv own velocity: %u attribute-swayed draws (RSX_DLSS_OBJMV_SWAY, %u probe checks), %u camera-locked skinned draws (RSX_DLSS_OBJMV_LOCKED)",
-+						st.om_sway_n, st.om_sway_chk, st.om_locked_n);
-+				st.om_sway_n = st.om_locked_n = st.om_sway_chk = 0;
++				if ((r2cfg().om_sway || r2cfg().om_locked || r2cfg().om_skin_xform) && (st.om_sway_n || st.om_locked_n || st.om_sway_chk || st.om_skin_xform_n))
++					r2log("objmv own velocity: %u attribute-swayed draws (RSX_DLSS_OBJMV_SWAY, %u probe checks), %u camera-locked skinned draws (RSX_DLSS_OBJMV_LOCKED), %u skinned draws with their own transform moved (RSX_DLSS_OBJMV_SKIN_XFORM=%d)",
++						st.om_sway_n, st.om_sway_chk, st.om_locked_n, st.om_skin_xform_n, r2cfg().om_skin_xform ? 1 : 0);
++				st.om_sway_n = st.om_locked_n = st.om_sway_chk = st.om_skin_xform_n = 0;
++				if (r2cfg().om_np)
++					r2log("objmv nearest copy (RSX_DLSS_OBJMV_NEAREST_PAIR): skinned draws checked %u, unambiguous %u (re-paired with another copy %u), trusted %u, not trusted (moved over %.2f or camera rows unknown) %u, ambiguous (old pairing) %u",
++						st.om_np_checked, st.om_np_clear, st.om_np_repaired, st.om_np_trust, static_cast<double>(r2cfg().om_np_max), st.om_np_far, st.om_np_ambig);
++				st.om_np_checked = st.om_np_clear = st.om_np_repaired = st.om_np_trust = st.om_np_far = st.om_np_ambig = 0;
++				if (r2cfg().om_trust)
++					r2log("objmv guard trust (RSX_DLSS_OBJMV_GUARD_TRUST): moving draws trusted: unique key %u, clearly nearest pair %u, camera-locked %u; ambiguous (far guard kept) %u; onepass draws bound trusted %u; frames with trusted draws %u, revoked (a trusted key gained an occurrence after its draw) %u; bound %.0f px",
++						st.om_tr_unique, st.om_tr_clear, st.om_tr_locked, st.om_tr_amb, o.t_op_trust, st.om_tr_frames, st.om_tr_veto, static_cast<double>(r2cfg().om_trust_px));
++				st.om_tr_unique = st.om_tr_clear = st.om_tr_locked = st.om_tr_amb = st.om_tr_frames = st.om_tr_veto = 0;
++				o.t_op_trust = 0;
 +				if (r2cfg().om_pair_near)
 +					r2log("objmv pairing by nearest constants (RSX_DLSS_OBJMV_PAIR_NEAREST=%u): %u changed skinned / non-affine pairs checked, %u re-paired with another occurrence (%u identical: static); late-start copies at command buffer ends %u, kept %u (RSX_AA_OBJMV_DEFER_SPEC=%d)",
 +						r2cfg().om_pair_near, st.om_pn_checked, st.om_pn_repaired, st.om_pn_static, o.t_late_spec, o.t_late_promo, r2cfg().om_late_spec ? 1 : 0);
@@ -44300,12 +44800,15 @@ index 0000000..3045f94
 +				"uint xform_constants_offset = r2om_prev ? r2om_base : get_draw_params().xform_constants_offset;") &&
 +			rep("\tvs_main();\n", "\tr2om_prev = true;\n\tvs_main();\n\tvec4 r2om_pp = dst_reg0;\n\tr2om_prev = false;\n\tvs_main();\n") &&
 +			rep("\tgl_Position = gl_Position * scale_offset_mat;\n",
-+				"\tgl_Position = gl_Position * scale_offset_mat;\n\tr2om_cur = gl_Position;\n\tr2om_old = r2om_pp * scale_offset_mat;\n");
++				r2cfg().om_trust
++					// RSX_DLSS_OBJMV_GUARD_TRUST: a trusted pair's current position goes out negated (om1_make_fs undoes it)
++					? "\tgl_Position = gl_Position * scale_offset_mat;\n\tr2om_cur = (r2om_deform & 2u) != 0u ? -gl_Position : gl_Position;\n\tr2om_old = r2om_pp * scale_offset_mat;\n"
++					: "\tgl_Position = gl_Position * scale_offset_mat;\n\tr2om_cur = gl_Position;\n\tr2om_old = r2om_pp * scale_offset_mat;\n");
 +		// RSX_DLSS_OBJMV_DEFORM: the previous evaluation reads the persistent stream from the deform history. Without
 +		// this hook (unexpected fetch code) r2om_deform is ignored: previous constants only, as before.
 +		if (ok)
 +			rep("return fetch_attribute(desc, vertex_id, persistent_input_stream);",
-+				"if (r2om_prev && r2om_deform != 0u)\n"
++				std::string(r2cfg().om_trust ? "if (r2om_prev && (r2om_deform & 1u) != 0u)\n" : "if (r2om_prev && r2om_deform != 0u)\n") +
 +				"\t\t{\n"
 +				"\t\t\tdesc.starting_offset = uint(int(desc.starting_offset) + r2om_doff);\n"
 +				"\t\t\treturn fetch_attribute(desc, vertex_id, r2om_pstream);\n"
@@ -44325,7 +44828,24 @@ index 0000000..3045f94
 +		const usz m = s.rfind("\nvoid main()");
 +		const usz e = s.rfind('}');
 +		if (vl == std::string::npos || m == std::string::npos || e == std::string::npos || e < m) return false;
-+		s.insert(e,
++		s.insert(e, r2cfg().om_trust ?
++			// RSX_DLSS_OBJMV_GUARD_TRUST: om1_make_vs negates a trusted pair's position (w < 0); bit 1 of the depth key carries it
++			"\t// R2PORT objmv onepass\n"
++			"\tvec4 r2om_cc = r2om_c;\n"
++			"\tuint r2om_tf = 0u;\n"
++			"\tif (r2om_cc.w < 0.0) { r2om_cc = -r2om_cc; r2om_tf = 2u; }\n"
++			"\tif (r2om_cc.w > 1e-6 && r2om_q.w > 1e-6)\n"
++			"\t{\n"
++			"\t\tuvec2 r2p = uvec2(gl_FragCoord.xy);\n"
++			"\t\tif (r2p.x < r2vw.x && r2p.y < r2vw.y)\n"
++			"\t\t{\n"
++			"\t\t\tuint r2z = floatBitsToUint(gl_FragCoord.z);\n"
++			"\t\t\tif (r2vw.z != 0u) r2z = ~r2z;\n" +
++			std::string(nwflag < 0 ? "" : nwflag ? "\t\t\tr2z |= 1u;\n" : "\t\t\tr2z &= ~1u;\n") +
++			"\t\t\tr2z = (r2z & ~2u) | r2om_tf;\n"
++			"\t\t\tatomicMin(r2v[r2p.y * r2vw.x + r2p.x], (uint64_t(r2z) << 32) | uint64_t(packHalf2x16(r2om_cc.xy / r2om_cc.w - r2om_q.xy / r2om_q.w)));\n"
++			"\t\t}\n"
++			"\t}\n" :
 +			"\t// R2PORT objmv onepass\n"
 +			"\tif (r2om_c.w > 1e-6 && r2om_q.w > 1e-6)\n"
 +			"\t{\n"
@@ -46280,7 +46800,8 @@ index 0000000..3045f94
 +		pc[30] = r2cfg().om_ztol;
 +	}
 +	// RSX_DLSS_OBJMV_DEPTH_GUARD: opts3.y (unused by these modes) = the previous depth is valid
-+	if (pc[28] >= 2.f) pc[29] = (r2cfg().om_guard && st.depth_prev_valid) ? 1.f : 0.f;
++	// RSX_DLSS_OBJMV_GUARD_TRUST: 2 = valid, and the trusted pairs of this frame confirmed (om_trust_frame_ok)
++	if (pc[28] >= 2.f) pc[29] = (r2cfg().om_guard && st.depth_prev_valid) ? (pc[28] > 2.5f && r2cfg().om_trust && om_trust_frame_ok() ? 2.f : 1.f) : 0.f;
 +
 +	// RSX_SSAO under an upscaler: AO goes into the scene the upscaler consumes (reduced scale, same jitter as the
 +	// colour and depth), so the upscaler's history and the colour it is given always agree
@@ -47533,7 +48054,7 @@ index 0000000..3045f94
 +		// motion only, the same ghost as the late start it replaced (R2 FB12 run.log: late starts 47 -> 6 per frame,
 +		// no-history 35 -> 62 per frame). Lowest priority: only while a quarter of the slots is still free.
 +		const bool static_now = !(e.om & (om_skin | om_rigid)) && (e.om & om_matched) && !e.prog->indexed && !dfm;
-+		bool held = static_now && r2cfg().om_defer && r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist &&
++		bool held = static_now && r2cfg().om_defer_hold && r2cfg().om_defer_hold_hist &&
 +			e.prev < st.prev_F.e.size() && st.prev_F.e[e.prev].om_mage < r2cfg().om_defer_hold;
 +		if (held && o.cap && o.hn >= o.cap - o.cap / 4)
 +		{
@@ -47815,10 +48336,13 @@ index 0000000..3045f94
 +				const VkDescriptorSet sets[3] = { set0, set1, o.op_set };
 +				vkCmdBindDescriptorSets(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 3, sets, 0, nullptr);
 +			}
-+			const u32 pc[3] = { prev_base, use_dfm ? 1u : 0u,
++			// RSX_DLSS_OBJMV_GUARD_TRUST: bit 1 of r2om_deform marks a trusted pair (om1_make_vs / om1_make_fs: sign of r2om_cur.w)
++			const bool trust = r2cfg().om_trust && e.om_trust && !dq;
++			const u32 pc[3] = { prev_base, (use_dfm ? 1u : 0u) | (trust ? 2u : 0u),
 +				use_dfm ? static_cast<u32>(static_cast<s32>(dp->om_doff) - static_cast<s32>(g_om_vu->persistent_window_offset)) : 0u };
 +			vkCmdPushConstants(*cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), pc);
 +			if (use_dfm) o.n_dfm++;
++			if (trust) o.t_op_trust++;
 +			// the next draw rebinds the game pipeline and its sets (RSX_OBJMV_ONEPASS_KEEP_DYN: only those are forgotten;
 +			// the dynamic state and the index ring binding are untouched by pipeline / set / push constant binds)
 +			if (keep_dyn)
