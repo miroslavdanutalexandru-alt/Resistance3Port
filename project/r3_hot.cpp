@@ -113,8 +113,13 @@ uint64_t g_nw_tail_seq = 0;
 uint32_t g_nw_tail_frame = 0, g_nw_tail_settle_frame = 0;
 std::atomic<long long> g_nw_skips{0}, g_nw_budget_ok{0}, g_nw_periods{0}, g_nw_drains{0}, g_nw_drain_ns{0}, g_nw_drain_max_ns{0},
     g_nw_drain_to{0}, g_nw_forced{0};
-int g_nw_late_prev = 1;             /* R3_OCC_NOWAIT_LATE: prev (default) / visible (see occ_nw_prev) */
-std::atomic<long long> g_nw_ans_prev{0}, g_nw_ans_vis{0}, g_nw_rep_prev{0}, g_nw_rep_fb{0};
+int g_nw_late_prev = 1;             /* R3_OCC_NOWAIT_LATE: prev (default) / glare / visible (see occ_nw_prev) */
+int g_nw_glare = 0;                 /* R3_OCC_NOWAIT_LATE=glare */
+long long g_nw_slow_us = 25000;     /* R3_OCC_NOWAIT_SLOW_MS (0 = never) */
+int g_nw_slow_n = 0;                /* main thread only */
+constexpr int kNwSlowNeed = 8;
+std::atomic<long long> g_nw_ans_prev{0}, g_nw_ans_vis{0}, g_nw_rep_prev{0}, g_nw_rep_fb{0}, g_nw_rep_lprev{0}, g_nw_rep_l0{0},
+    g_nw_rep_gvis{0}, g_nw_slow_off{0};
 std::atomic<unsigned long long> g_occ_next{0};
 struct OccSet { uint32_t obj; int32_t b; int run; };
 OccSet g_occ_sets[16];   /* main thread only */
@@ -170,18 +175,21 @@ void occ_report()
             la = a; lf = fo; lrf = rf; lmw = mw; le = ep; lmf = mf;
         }
         if (g_nw_on || g_nw_skips.load()) {
-            static long long lsk, lbo, lpe, ldr, ldn, lto, lfo, lap, lav, lrp, lrf;
+            static long long lsk, lbo, lpe, ldr, ldn, lto, lfo, lap, lav, lrp, lrf, llp, ll0, lgv;
             const long long sk = g_nw_skips.load(), bo = g_nw_budget_ok.load(), pe = g_nw_periods.load(), dr = g_nw_drains.load(),
                             dn = g_nw_drain_ns.load(), to = g_nw_drain_to.load(), fo = g_nw_forced.load();
             const long long ap = g_nw_ans_prev.load(), av = g_nw_ans_vis.load(), rp = g_nw_rep_prev.load(), rf = g_nw_rep_fb.load();
+            const long long lp = g_nw_rep_lprev.load(), l0 = g_nw_rep_l0.load(), gv = g_nw_rep_gvis.load();
             const long long mx = g_nw_drain_max_ns.exchange(0);
             fprintf(stderr, "[occ] nowait 5 s: late sets answered %lld in %lld frames, in within %lld us %lld; drains %lld "
                             "(%.2f ms avg, max %.2f ms, timeouts %lld), sets answered while undrained %lld; answers: previous "
-                            "results %lld (flags prev %lld, fallback %lld), visible %lld (R3_OCC_NOWAIT=%d, R3_OCC_NOWAIT_LATE=%s)\n",
+                            "results %lld (flags prev %lld, fallback %lld, objects visible %lld; flare probes prev %lld, "
+                            "off %lld), visible %lld (R3_OCC_NOWAIT=%d, R3_OCC_NOWAIT_LATE=%s)\n",
                     sk - lsk, pe - lpe, g_nw_us, bo - lbo, dr - ldr, dr - ldr ? (double)(dn - ldn) / 1e6 / (double)(dr - ldr) : 0.0,
-                    (double)mx / 1e6, to - lto, fo - lfo, ap - lap, rp - lrp, rf - lrf, av - lav, g_nw_on,
-                    g_nw_late_prev ? "prev" : "visible");
+                    (double)mx / 1e6, to - lto, fo - lfo, ap - lap, rp - lrp, rf - lrf, gv - lgv, lp - llp, l0 - ll0, av - lav,
+                    g_nw_on, !g_nw_late_prev ? "visible" : g_nw_glare ? "glare" : "prev");
             lsk = sk; lbo = bo; lpe = pe; ldr = dr; ldn = dn; lto = to; lfo = fo; lap = ap; lav = av; lrp = rp; lrf = rf;
+            llp = lp; ll0 = l0; lgv = gv;
         }
         occ_gw_report();
         return;
@@ -458,17 +466,31 @@ int occ_nw_visible(uint32_t obj, int32_t b)
    record get what the game's own fallback writes for them (the formulas above). Flag indices are handed out anew
    every frame (func_0074E190: obj+0x24++, reset by func_0074E944), so a flag index or list position says nothing
    about which object it was: list entries outside both tables (other users of func_0074E190, e.g. table B
-   +0x188+2b, func_0075F1C4's r27 field) get 1 (visible, what they read with the old path too). A set with
-   no recorded value at all is answered "visible" (old path, fallbacks run). Report slots are never read here
+   +0x188+2b, func_0075F1C4's r27 field) get 1 (visible, what they read with the old path too), except the lights'
+   flare probes below. Report slots are never read here
    (only on exact evaluations), so stale late writes in the g_nw_pend / g_nw_tail periods cannot leak in.
-   Worst case an object that just came out of cover appears one or two frames late. Main thread only. */
+   Worst case an object that just came out of cover appears one or two frames late. Main thread only.
+   Flare probes (R2's R2_OCC_NOWAIT_LATE=glare, ported): a light's flare brightness is clamp(flags[vis] /
+   (flags[ref] + 1) - 0.15, 0, 0.85) * 1.17647 over the two probes of its light record (see R3_OCC_FLARE_RATIO).
+   Those are list-only entries, so a late set used to answer them 1 / 1 = brightness 0.41 for every light whose
+   own flag was on: a light mostly behind cover (or with no record, so its zone fallback 1) flashed up for the late
+   frame. Their last exact values (<= 8 guest frames, as R2's flare points) are now written back; without one the
+   vis probe is 0 (no flare on a frame with no result: the brightness never jumps up). A set with no record at all
+   is answered the same way (drawables get the game's fallback values, as before, but the set is marked read so
+   the probes are not reset).
+   glare: as R2's default -- every drawable visible (1, never hidden; the depth test hides what is occluded), except
+   lights (table A entries with flags 0xC0 at +4), whose own flag takes its last exact value (<= 8 frames) or 0;
+   flare probes as above. */
 constexpr uint32_t kNwObj = 0x012B3400u;   /* the only object read at 0x00274E64 (func_00274B04: r15) */
 constexpr uint32_t kNwTabA = 0x012B6300u, kNwTabB = 0x012CA980u;
 constexpr int kNwSets = 8;
 constexpr uint32_t kNwCap = 0x400;       /* flags capacity, obj+0x28 (func_0074E328) */
 constexpr uint32_t kNwEnt = 4096;
+constexpr uint32_t kNwFlareAge = 8;      /* R2: flare points keep their last exact flag at most 8 frames */
 struct NwRec { uint32_t frame, val; };
 NwRec g_nw_ra[kNwSets][kNwEnt], g_nw_rb[kNwSets][kNwEnt];
+struct NwProbe { uint32_t frame, vis, ref; };
+NwProbe g_nw_rp[4][kNwEnt];              /* per set b < 4 (4 u16 per light-record field), per table A entry */
 uint32_t g_nw_mval[kNwCap], g_nw_mgen[kNwCap], g_nw_gen = 0;
 
 inline bool nw_fresh(uint32_t rf, uint32_t frame) { return rf && frame - rf <= 2; }
@@ -504,6 +526,33 @@ template <class F> bool nw_tables(int32_t b, uint32_t cap, F&& fn)
     return true;
 }
 
+/* a lit table A entry (light with a flare record), as R3_OCC_FLARE_RATIO */
+inline bool nw_is_light(uint32_t i)
+{
+    const uint32_t e = ld_be32(kNwTabA + 0x0) + 0x80 * i;
+    return span_ok(e, 8) && (ld_be16(e + 4) & 0xC0) && vm_base[e + 1] != 0xFF;
+}
+
+/* calls fn(table A entry, vis probe flag index, reference probe flag index) for every light record of set b */
+template <class F> void nw_lights(int32_t b, uint32_t cap, F&& fn)
+{
+    if (b >= 4 || !span_ok(kNwTabA, 0x48)) return;
+    const uint32_t na = ld_be32(kNwTabA + 0x34), ba = ld_be32(kNwTabA + 0x0), lb = ld_be32(kNwTabA + 0xC);
+    if ((int32_t)na <= 0 || na > kNwEnt || !span_ok(kNwTabA + 0x48, 8 * (uint64_t)((na + 63) / 64)) ||
+        !span_ok(ba, 0x80 * (uint64_t)na))
+        return;
+    for (uint32_t i = 0; i < na; i++) {
+        if (!(ld_be64(kNwTabA + 0x48 + 8 * (i >> 6)) & (1ull << (i & 63)))) continue;
+        const uint32_t e = ba + 0x80 * i, slot = vm_base[e + 1];
+        if (!(ld_be16(e + 4) & 0xC0) || slot == 0xFF) continue;
+        const uint32_t L = lb + slot * 0x1C0;
+        if (!span_ok(L + 0x180, 0x10)) continue;
+        const uint32_t iv = ld_be16(L + 0x180 + 2 * b), ir = ld_be16(L + 0x188 + 2 * b);
+        if (iv >= cap || ir >= cap) continue;
+        fn(i, iv, ir);
+    }
+}
+
 bool nw_layout(uint32_t obj, int32_t b, uint32_t* cap)
 {
     if (obj != kNwObj || b >= kNwSets || !occ_set_writable(obj, b)) return false;
@@ -531,23 +580,22 @@ void nw_record(uint32_t obj, int32_t b, uint32_t frame)
         NwRec& r = (t ? g_nw_rb : g_nw_ra)[b][i];
         r.frame = frame; r.val = g_nw_mval[idx];
     });
+    nw_lights(b, cap, [&](uint32_t i, uint32_t iv, uint32_t ir) {
+        if (g_nw_mgen[iv] != gen || g_nw_mgen[ir] != gen) return;
+        NwProbe& p = g_nw_rp[b][i];
+        p.frame = frame; p.vis = g_nw_mval[iv]; p.ref = g_nw_mval[ir];
+    });
 }
 
-/* a late set answered from the records (see above): 1 answered (set marked read), 0 nothing recorded / layout */
+/* a late set answered from the records (see above): 1 answered (set marked read), 0 layout unexpected / visible */
 int occ_nw_prev(uint32_t obj, int32_t b, uint32_t frame)
 {
     uint32_t cap;
     if (!g_nw_late_prev || !nw_layout(obj, b, &cap)) return 0;
     const uint32_t count = ld_be16(obj + 0x84 + 2 * b), list = ld_be32(obj + 0x74 + 4 * b);
-    long long np = 0;
-    nw_tables(b, cap, [&](int t, uint32_t i, uint32_t, uint32_t) {
-        if (nw_fresh((t ? g_nw_rb : g_nw_ra)[b][i].frame, frame)) np++;
-    });
-    if (!np) return 0;
     const uint32_t flags = ld_be32(obj + 0x0);
     const uint32_t gen = ++g_nw_gen;
-    long long nf = 0;
-    np = 0;
+    long long np = 0, nf = 0, gv = 0, lp = 0, l0 = 0;
     for (uint32_t i = 0; i < count; i++) {   /* list entries: visible unless a table drawable below has a value */
         const uint32_t idx = ld_be16(list + 2 * i);
         st_be32(flags + (idx << 2), 1);
@@ -558,8 +606,20 @@ int occ_nw_prev(uint32_t obj, int32_t b, uint32_t frame)
         if (!t && idx + 1 > hi) hi = idx + 1;   /* func_0075F1C4: obj+4 = max(obj+4, idx + 1) */
         const NwRec& r = (t ? g_nw_rb : g_nw_ra)[b][i];
         g_nw_mgen[idx] = 0;
-        if (nw_fresh(r.frame, frame)) { st_be32(flags + (idx << 2), r.val); np++; }
+        if (g_nw_glare) {
+            if (t || !nw_is_light(i)) { st_be32(flags + (idx << 2), 1); gv++; }   /* glare: objects never hidden */
+            else if (r.frame && frame - r.frame <= kNwFlareAge) { st_be32(flags + (idx << 2), r.val); np++; }
+            else { st_be32(flags + (idx << 2), 0); l0++; }   /* a light with no result: no flare */
+        }
+        else if (nw_fresh(r.frame, frame)) { st_be32(flags + (idx << 2), r.val); np++; }
         else { st_be32(flags + (idx << 2), fb); nf++; }   /* no exact value: the game's fallback */
+    });
+    if (ok) nw_lights(b, cap, [&](uint32_t i, uint32_t iv, uint32_t ir) {   /* flare probes, see above */
+        const NwProbe& p = g_nw_rp[b][i];
+        if (p.frame && frame - p.frame <= kNwFlareAge) {
+            st_be32(flags + (iv << 2), p.vis); st_be32(flags + (ir << 2), p.ref); lp++;
+        } else { st_be32(flags + (iv << 2), 0); l0++; }
+        g_nw_mgen[iv] = 0; g_nw_mgen[ir] = 0;
     });
     for (uint32_t i = 0; ok && i < count; i++) {   /* list-only entries left at 1 */
         const uint32_t idx = ld_be16(list + 2 * i);
@@ -570,6 +630,9 @@ int occ_nw_prev(uint32_t obj, int32_t b, uint32_t frame)
     st_be16(obj + 0x6, (uint16_t)(ld_be16(obj + 0x6) | (1u << b)));   /* marked read: func_0074EAB0 loc_0074EB24 */
     g_nw_rep_prev.fetch_add(np, std::memory_order_relaxed);
     g_nw_rep_fb.fetch_add(nf, std::memory_order_relaxed);
+    g_nw_rep_gvis.fetch_add(gv, std::memory_order_relaxed);
+    g_nw_rep_lprev.fetch_add(lp, std::memory_order_relaxed);
+    g_nw_rep_l0.fetch_add(l0, std::memory_order_relaxed);
     return 1;
 }
 
@@ -592,7 +655,19 @@ int occ_nw_step(uint32_t site_lr, uint32_t obj, int32_t b, uint32_t frame, const
             const int r = occ_nw_drain(&dns);
             g_nw_drain_ns.fetch_add(dns, std::memory_order_relaxed);
             if (dns > g_nw_drain_max_ns.load(std::memory_order_relaxed)) g_nw_drain_max_ns.store(dns, std::memory_order_relaxed);
-            if (r == 0) { g_nw_pend = 0; g_nw_fail = 0; g_nw_drains.fetch_add(1, std::memory_order_relaxed); }
+            if (r == 0) {
+                g_nw_pend = 0; g_nw_fail = 0; g_nw_drains.fetch_add(1, std::memory_order_relaxed);
+                /* R2's R2_OCC_NOWAIT_SLOW_MS: drains that keep taking this long mean the RSX is a whole frame behind,
+                   so the drain costs what the game's own wait would; the drain just passed, so every report is in */
+                g_nw_slow_n = (g_nw_slow_us && dns / 1000 >= g_nw_slow_us) ? g_nw_slow_n + 1 : 0;
+                if (g_nw_slow_n >= kNwSlowNeed) {
+                    g_nw_on = 0; g_nw_slow_n = 0;
+                    g_nw_slow_off.fetch_add(1, std::memory_order_relaxed);
+                    fprintf(stderr, "[occ] R3_OCC_NOWAIT: %d drains in a row took >= %lld ms (last %.2f ms; R3_OCC_NOWAIT_SLOW_MS): "
+                                    "the RSX is a frame behind, so no saving; off, the game's own wait from now on\n",
+                            kNwSlowNeed, g_nw_slow_us / 1000, (double)dns / 1e6);
+                }
+            }
             else if (r < 0) {
                 g_nw_pend = 0; g_nw_on = 0;
                 fprintf(stderr, "[occ] R3_OCC_NOWAIT: no RPCS3 renderer fence, off\n");
@@ -884,15 +959,22 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
             {
                 const char* lt = getenv("R3_OCC_NOWAIT_LATE");
                 g_nw_late_prev = !(lt && (!_stricmp(lt, "visible") || !strcmp(lt, "0")));
+                g_nw_glare = lt && !_stricmp(lt, "glare");
+            }
+            {
+                const long long sm = env_int("R3_OCC_NOWAIT_SLOW_MS", 25);
+                g_nw_slow_us = sm > 0 ? sm * 1000 : 0;
             }
             if (g_nw_on)
                 fprintf(stderr, "[occ] R3_OCC_NOWAIT=1: an occlusion set still late after %lld us (R3_OCC_NOWAIT_US) is answered "
-                                "without stalling the frame (caller 0x00274E64) with %s (R3_OCC_NOWAIT_LATE=prev|visible); the next "
-                                "frame drains the RSX once (<= %lld ms, R3_OCC_NOWAIT_DRAIN_MS) so results stay exact. 0 = the game's own wait\n",
+                                "without stalling the frame (caller 0x00274E64) with %s (R3_OCC_NOWAIT_LATE=prev|glare|visible); the next "
+                                "frame drains the RSX once (<= %lld ms, R3_OCC_NOWAIT_DRAIN_MS) so results stay exact; off after %d "
+                                "drains in a row of >= %lld ms (R3_OCC_NOWAIT_SLOW_MS, 0 = never). 0 = the game's own wait\n",
                         g_nw_us,
-                        g_nw_late_prev ? "each object's last exact result (no record: the game's fallback / visible)"
-                                       : "every object visible",
-                        g_nw_drain_us / 1000);
+                        !g_nw_late_prev ? "every object visible"
+                        : g_nw_glare ? "objects visible, lights and flare probes their last exact result (<= 8 frames, else off)"
+                                     : "each object's last exact result (no record: the game's fallback), flare probes theirs (<= 8 frames, else off)",
+                        g_nw_drain_us / 1000, kNwSlowNeed, g_nw_slow_us / 1000);
             else if (nw > 0)
                 fprintf(stderr, "[occ] R3_OCC_NOWAIT: off (needs R3_OCC_BLOCKING=1, RSX_OCC_SPEC_VISIBLE=0 and R3_OCC_TIMEOUT_PARTIAL=0)\n");
         }
