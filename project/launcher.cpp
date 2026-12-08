@@ -204,6 +204,14 @@ static void register_options()
                "the window's shape (Hor+: more on the sides, nothing cut off); 21:9 and 32:9 force those shapes. "
                "The HUD is stretched to the width (Ultrawide HUD keeps it 16:9). Compatible renderer.",
                "R3_ULTRAWIDE", { {"16:9  (PS3 original)", ""}, {"Fit window", "auto"}, {"21:9", "21:9"}, {"32:9", "32:9"} }, 0);
+    // VKR2Upscaler.cpp (patch) r2aa_run: PORT_MBLUR, remaster motion blur from the upscaler's motion vectors
+    add_option(SEC_RENDER_QUALITY, "mblur", "Motion blur (remaster)",
+               "PC remaster option, Off = the PS3 look. Blurs moving parts of the picture along their motion, before "
+               "the HUD is drawn (the HUD and your weapon stay sharp). Needs Anti-aliasing / upscaling set to DLSS, "
+               "DLAA, FSR 3.1 or XeSS (it uses their motion data); with anything else it does nothing. Strength is how "
+               "much of one frame's motion is blurred. Costs GPU time only when on.",
+               "PORT_MBLUR", { {"Off  (PS3 original)", ""}, {"Low  (25%)", "25"}, {"Medium  (50%)", "50"},
+                               {"High  (75%)", "75"}, {"Full  (100%)", "100"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hudfix", "Ultrawide HUD",
                "With an ultrawide aspect ratio, keeps the HUD and menus in a centred 16:9 area instead of stretching "
                "them. Experimental.",
