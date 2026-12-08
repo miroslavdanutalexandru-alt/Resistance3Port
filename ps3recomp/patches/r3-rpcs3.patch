@@ -24358,10 +24358,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..86706ca
+index 0000000..7e3758a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,2904 @@
+@@ -0,0 +1,2911 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -25924,17 +25924,24 @@ index 0000000..86706ca
 +		return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
 +	}
 +
-+	// R2_DLSS_FG_BASE_GATE: frame time of the frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped:
-+	// the display refresh, PORT_DISPLAY_HZ)
++	// R?_DLSS_FG_BASE_GATE: the expected frame time of RENDERED (base) frames, per call (the multiplier and the Reflex limit
++	// change at runtime): the game's frame-rate target (r2_fps_target publishes PORT_FPS_EFFECTIVE; 0 = uncapped: the
++	// display refresh, PORT_DISPLAY_HZ), and, while generation was on last present, the caps on PRESENTED frames scaled
++	// by the multiplier: the Reflex frame limit (VRR cap / DLSS_FG_LIMIT_FPS, fg_set_reflex_cap) and display sync's
++	// fixed-refresh pacing (presents at most at the refresh). Warm-up runs with generation off, so it keeps the target.
 +	double fg_target_ms()
 +	{
-+		static double ms = 0.0;
-+		if (ms > 0.0) return ms;
++		const auto& f = g_fg;
 +		double fps = 0.0;
 +		if (const char* e = std::getenv("PORT_FPS_EFFECTIVE")) fps = std::atof(e);
 +		if (!(fps > 1.0)) if (const char* e = std::getenv("PORT_DISPLAY_HZ")) fps = std::atof(e);
-+		if (!(fps > 1.0)) return 1000.0 / 60.0; // not published yet
-+		ms = 1000.0 / fps;
++		double ms = fps > 1.0 ? 1000.0 / fps : 1000.0 / 60.0; // 60: not published yet
++		if (f.prev_on)
++		{
++			const double n = static_cast<double>(std::max<u32>(2, f.mult));
++			if (f.reflex_limit != ~0u && f.reflex_limit) ms = std::max(ms, f.reflex_limit / 1000.0 * n);
++			if (port_pds_fixed() && f.refresh_hz > 1.0) ms = std::max(ms, 1000.0 / f.refresh_hz * n);
++		}
 +		return ms;
 +	}
 +
@@ -35273,7 +35280,7 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..01da33b
+index 0000000..9195195
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 @@ -0,0 +1,13221 @@
@@ -35719,7 +35726,10 @@ index 0000000..01da33b
 +		// any object larger than its own motion confirms the camera there with its own depth (a backpack, a character's
 +		// torso, the weapon while the camera turns): their correct velocity was replaced by the camera motion whenever it
 +		// differed by more than 16 px (weapon on turns, squadmates moving with the player, running enemies) -> FG ghosts.
-+		bool om_trust = true;
++		// R3: OFF and not read from the environment until a consumer exists (no GUARD_FAR, r2_om_guard ignores r2far): it
++		// only cost om_trust_frame_ok() every frame and the negate / depth-key shader variants. RSX_DLSS_OBJMV_GUARD_TRUST,
++		// _GUARD_TRUST_PX and RSX_DLSS_OBJMV_NEAREST_PAIR_MAX (the trust bound) are no-ops in R3.
++		bool om_trust = false;
 +		// RSX_DLSS_OBJMV_GUARD_TRUST_PX=N (render px, default 64, 0 = unbounded): a trusted pixel's velocity more than N px from
 +		// the camera motion is still dropped where the camera motion is confirmed (bounds a pairing no occurrence count can
 +		// expose: one copy leaving the view the frame another copy of the same mesh enters it)
@@ -36184,11 +36194,8 @@ index 0000000..01da33b
 +			r.light_jit = pdq_env_int("RSX_AA_LIGHT_JITTER", 1) != 0;
 +			r.light_smap = pdq_env_int("RSX_AA_LIGHT_SMAP", 1) != 0;
 +			r.capture_reuse = pdq_env_int("RSX_AA_CAPTURE_REUSE", 1) != 0;
-+		r.om_trust = pdq_env_int("RSX_DLSS_OBJMV_GUARD_TRUST", 1) != 0;
-+		r.om_trust_px = std::clamp(pdq_env_float("RSX_DLSS_OBJMV_GUARD_TRUST_PX", 64.f), 0.f, 4096.f);
 +		r.om_skin_xform = pdq_env_int("RSX_DLSS_OBJMV_SKIN_XFORM", 1) != 0;
 +		r.om_np = pdq_env_int("RSX_DLSS_OBJMV_NEAREST_PAIR", 1) != 0;
-+		r.om_np_max = std::clamp(pdq_env_float("RSX_DLSS_OBJMV_NEAREST_PAIR_MAX", 1.f), 0.f, 1000.f);
 +			if (const char* e = std::getenv("RSX_DLSS_MASK_LO")) r.mask_lo = std::fmin(std::fmax(static_cast<float>(std::atof(e)), 0.f), 0.5f);
 +			if (const char* e = std::getenv("RSX_DLSS_MASK_HI")) r.mask_hi = static_cast<float>(std::atof(e));
 +			r.mask_hi = std::fmax(r.mask_hi, r.mask_lo + 0.001f);
