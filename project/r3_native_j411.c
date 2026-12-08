@@ -16,8 +16,8 @@
  * Declines (writes nothing) when $sp is not 16-byte aligned: the routine's
  * cwd($sp) word slot would then not be slot 0.
  * Verified against the lifted function by scratch\nj411\test_mtseed.exe
- * (random seeds / LS / registers). Off by default until checked on game data:
- * R3_NATIVE_JOBS_MTSEED=1 (or R3_NATIVE_JOBS_MASK bit 5). */
+ * (random seeds / LS / registers) and self-checked on game data (no mismatch).
+ * On by default with R3_SPU_FAST; R3_NATIVE_JOBS_MTSEED=0 (or mask bit 5 clear) = off. */
 #include "spu_context.h"
 #include "spu_helpers.h"
 #include "r3_native_jobs.h"

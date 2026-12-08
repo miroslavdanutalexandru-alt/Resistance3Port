@@ -868,12 +868,12 @@ static void register_test_options()
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
                "Off: the old, slower check.",
                "RSX_TEX_EXPIRY_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
-    // r3_native_j411.c (job 411 MT19937 seed; opt-in in the game, on in this test build)
+    // r3_native_j411.c (job 411 MT19937 seed; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_mtseed", "Native random-number job  (performance)",
                "Job 411's random-number seeding runs as native PC code (about 4x faster; saves roughly 50 ms of "
                "processor time per second of play). It checks itself against the original while playing and switches "
                "itself off on any difference. Off: the original (lifted PS3) code.",
-               "R3_NATIVE_JOBS_MTSEED", { {"On", "1"}, {"Off", ""} }, 0);
+               "R3_NATIVE_JOBS_MTSEED", { {"On", ""}, {"Off", "0"} }, 0);
     // r3_native_pgs.c (job 408 physics solver; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_pgs", "Native physics solver loop  (performance)",
                "The inner loop of the physics solver (job 408: contacts and joints) runs as native PC code. A small "
@@ -897,13 +897,21 @@ static void register_test_options()
                "sees them runs as native PC code, 8 triangles at a time. Self-checked like the other native jobs. "
                "Off: the original (lifted PS3) code.",
                "R3_NATIVE_JOBS_CULL", { {"On", "1"}, {"Off", ""} }, 0);
-    // r3_native_fill.c (jobs 403/406 fill loops, kernels 11/12; off by default)
+    // r3_native_fill.c (jobs 403/406 fill loops, kernels 11/12; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_jobfill", "Native job memory fill  (performance)",
                "The two paired processor jobs the game waits on every frame (403 and 406) spend much of their time "
                "filling memory 16 bytes at a time; this runs those fills as one native memory fill instead. "
                "Self-checked like the other native jobs (switches itself off on any difference). "
                "Off: the original (lifted PS3) code.",
-               "R3_NATIVE_JOBS_FILL", { {"Off", ""}, {"On", "1"} }, 0);
+               "R3_NATIVE_JOBS_FILL", { {"On", ""}, {"Off", "0"} }, 0);
+    // r3_native_jobs.c R3_SPU_FAST (default 1): the exact job 411 seed and job 403/406 fill kernels on by default
+    add_option(SEC_PC, "t_spufast", "Native processor jobs for 60 fps  (performance)",
+               "Turns on by default the native PC versions of the processor-job loops that give exactly the same "
+               "results as the PS3 code: job 411's random-number seeding (about 4x faster) and the memory fills of "
+               "jobs 403 and 406, which the game waits on every frame. Self-checked while playing (any difference "
+               "switches that loop back to the original). The two rows above still turn each one off. "
+               "Off: the old default (these loops run the original lifted PS3 code).",
+               "R3_SPU_FAST", { {"On", ""}, {"Off  (old)", "0"} }, 0);
     // spu_channels.c PORT_SPU_LR_SPIN_US (jobs 403/406 hand-off; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_lrspin", "Faster job hand-off  (performance)",
                "Two paired processor jobs (403 and 406) hand work to each other many times per frame. On: a waiting "
@@ -1419,6 +1427,12 @@ static void register_test_options()
                "Writes a [hitch] line to logs\\run.log for every slow frame (and a summary every 5 s), saying where "
                "the time went; frames over 100 ms are always listed. Turn on when you see stutter; Off: nothing is logged.",
                "PORT_HITCH_LOG", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_perf_diag", "Performance diagnostic run (one switch)",
+               "Turns on all the logs needed for a performance report at once: hitch and spike lines with where the "
+               "game waited, SPU job timing, the renderer profiler, GPU time and the frame-time report. Play 3-5 "
+               "minutes in a busy spot, then send logs\\run.log and the frametimes file. Costs a little speed. "
+               "Off: no extra logs.",
+               "PORT_PERF_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_fgdiag", "Frame generation log",
                "Records every presented frame to logs\\fgdiag.txt; press Pause in game to mark a moment with ghosting. "
                "Turn on to report frame-generation ghosting; Off: nothing is recorded.",

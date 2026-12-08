@@ -20,12 +20,12 @@ extern SPU_THREAD_LOCAL uint32_t g_spu_grp_entry;
 
 #define R3NJ_DEFAULT_MASK 0xFu      /* kernels proven byte-exact offline AND on game data (0-3) */
 #define R3NJ_GEOM_BIT (1u << R3NJ_K_GEOM_XFORM4)   /* fuzz-verified only: opt in (R3_NATIVE_JOBS_GEOM=1) */
-#define R3NJ_MTSEED_BIT (1u << R3NJ_K_MT_SEED)     /* fuzz-verified only: opt in (R3_NATIVE_JOBS_MTSEED=1) */
+#define R3NJ_MTSEED_BIT (1u << R3NJ_K_MT_SEED)     /* exact (verified against the lifted 0xD2B0): on with R3_SPU_FAST (default) */
 #define R3NJ_PGS_BIT (1u << R3NJ_K_PGS_ROWS)       /* fuzz-verified only: opt in (R3_NATIVE_JOBS_PGS=1) */
 #define R3NJ_LSCLEAR_BIT (1u << R3NJ_K_LS_CLEAR)   /* trivial, fuzz-verified: on (R3_NATIVE_JOBS_LSCLEAR=0 = off) */
 #define R3NJ_BKMC_BITS ((1u << R3NJ_K_BINK_MC_ADD) | (1u << R3NJ_K_BINK_RES_ADD))   /* opt in (R3_NATIVE_JOBS_BINK_MC=1) */
 #define R3NJ_CULL_BIT (1u << R3NJ_K_GEOM_CULL)     /* fuzz-verified only: opt in (R3_NATIVE_JOBS_CULL=1) */
-#define R3NJ_FILL_BITS ((1u << R3NJ_K_FILL403) | (1u << R3NJ_K_FILL406))   /* opt in (R3_NATIVE_JOBS_FILL=1) */
+#define R3NJ_FILL_BITS ((1u << R3NJ_K_FILL403) | (1u << R3NJ_K_FILL406))   /* exact plain stores: on with R3_SPU_FAST (default) */
 #define R3NJ_BLK_BITS R3NJ_BKMC_BITS   /* block kernels: r3nj_blk_gate only */
 #define R3NJ_FIRST_CHECKS 8u
 /* bit k: the lifted code of this build has kernel k's gate call (CMake scans
@@ -108,15 +108,20 @@ static uint32_t envu(const char* n, uint32_t def)
 }
 /* on/off switches: the [native] line's rules (1/on/true/yes, 0/off/false/no, numbers, else the default) */
 static int envb(const char* n, int def) { return port_native_parse_bool(getenv(n), def); }
+/* R3_SPU_FAST (default 1): the exact integer kernels on the 60 fps critical path (job 411's MT19937 seed,
+ * the 403/406 fills the main thread waits on) run native by default; their own switches still win.
+ * 0 = the old default set (zlib, Bink IDCT, LS clear). */
+static int r3nj_spu_fast(void) { return envb("R3_SPU_FAST", 1); }
 static uint32_t r3nj_default_mask(void)
 {
+    const int fast = r3nj_spu_fast();
     return R3NJ_DEFAULT_MASK | (envb("R3_NATIVE_JOBS_GEOM", 0) ? R3NJ_GEOM_BIT : 0u)
-                             | (envb("R3_NATIVE_JOBS_MTSEED", 0) ? R3NJ_MTSEED_BIT : 0u)
+                             | (envb("R3_NATIVE_JOBS_MTSEED", fast) ? R3NJ_MTSEED_BIT : 0u)
                              | (envb("R3_NATIVE_JOBS_PGS", 0) ? R3NJ_PGS_BIT : 0u)
                              | (envb("R3_NATIVE_JOBS_LSCLEAR", 1) ? R3NJ_LSCLEAR_BIT : 0u)
                              | (envb("R3_NATIVE_JOBS_BINK_MC", 0) ? R3NJ_BKMC_BITS : 0u)
                              | (envb("R3_NATIVE_JOBS_CULL", 0) ? R3NJ_CULL_BIT : 0u)
-                             | (envb("R3_NATIVE_JOBS_FILL", 0) ? R3NJ_FILL_BITS : 0u);
+                             | (envb("R3_NATIVE_JOBS_FILL", fast) ? R3NJ_FILL_BITS : 0u);
 }
 
 static void r3nj_init(void)
@@ -155,11 +160,11 @@ const char* r3nj_kernel_why_off(int k)
     if (!envb("R3_NATIVE_JOBS", 1)) return "R3_NATIVE_JOBS=0";
     if (!((envu("R3_NATIVE_JOBS_MASK", r3nj_default_mask()) >> k) & 1u))
         return k == R3NJ_K_GEOM_XFORM4 ? "off by default (R3_NATIVE_JOBS_GEOM=1)"
-             : k == R3NJ_K_MT_SEED ? "off by default (R3_NATIVE_JOBS_MTSEED=1)"
+             : k == R3NJ_K_MT_SEED ? (r3nj_spu_fast() ? "R3_NATIVE_JOBS_MTSEED=0" : "R3_SPU_FAST=0")
              : k == R3NJ_K_PGS_ROWS ? "off by default (R3_NATIVE_JOBS_PGS=1)"
              : k == R3NJ_K_LS_CLEAR ? "R3_NATIVE_JOBS_LSCLEAR=0"
              : k == R3NJ_K_GEOM_CULL ? "off by default (R3_NATIVE_JOBS_CULL=1)"
-             : ((R3NJ_FILL_BITS >> k) & 1u) ? "off by default (R3_NATIVE_JOBS_FILL=1)"
+             : ((R3NJ_FILL_BITS >> k) & 1u) ? (r3nj_spu_fast() ? "R3_NATIVE_JOBS_FILL=0" : "R3_SPU_FAST=0")
              : ((R3NJ_BKMC_BITS >> k) & 1u) ? "off by default (R3_NATIVE_JOBS_BINK_MC=1)" : "R3_NATIVE_JOBS_MASK";
     if (!((R3NJ_HOOKS >> k) & 1u)) return "hook missing";
     if ((g_r3nj_unbuilt >> k) & 1u) return "needs an AVX2 build";

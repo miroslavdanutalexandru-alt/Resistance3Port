@@ -921,6 +921,18 @@ int main(int argc, char** argv)
         else if (!strcmp(ab, "upstream")) { k = "RSX_DEPTH_EQ_LSB"; v = "off"; }
         if (k) { _putenv_s(k, v); printf("[flicker-ab] %s: %s=%s\n", ab, k, v); }
     }
+    /* PORT_PERF_DIAG=1 (Launcher "Performance diagnostic run", default off; same name and set as R2): every
+     * log a performance report needs, each only where not already set. Before anything reads them. */
+    if (const char* pd = getenv("PORT_PERF_DIAG"); pd && *pd && *pd != '0') {
+        static const char* const k_diag[] = { "PORT_HITCH_LOG", "SPU_JOB_TIMING", "PORT_SPU_SCHED_STATS", "R2_RSX_PROF",
+                                              "RSX_GPU_TIME", "PORT_FRAMETIME", "PORT_SPU_WAIT_STATS",
+                                              "R3_NATIVE_JOBS_STATS", "R3_JOBWAIT_HELP_STATS" };
+        for (const char* k : k_diag)
+            if (!(getenv(k) && *getenv(k))) _putenv_s(k, "1");
+        fprintf(stderr, "[perf-diag] PORT_PERF_DIAG=1: hitch/spike + wait sites, SPU job timing, SPU sched stats, "
+                        "renderer profiler, GPU time, frame-time report (+ R3: SPU wait stats, native-job and "
+                        "job-wait-help counters)\n");
+    }
     port_cpu_profile_init();
     /* [cores]: the physical-core count (PORT_CORE_SCARCE, PORT_CORE_SCARCE_BELOW), reported at start-up
      * as in the Fall of Man port, where it picks the RSX frame clock's idle wait. */
