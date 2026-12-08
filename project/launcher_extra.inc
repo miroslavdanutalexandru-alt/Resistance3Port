@@ -205,6 +205,17 @@ static void register_extra_options()
                "Shifts colours so they are easier to tell apart (daltonization of the final image).",
                LX_ENV("COLORBLIND"), { {"Off", ""}, {"Protanopia  (red)", "1"}, {"Deuteranopia  (green)", "2"},
                                        {"Tritanopia  (blue)", "3"} }, 0, {}, "rpcs3");
+    add_option(SEC_X_FX, "lut", "Colour grading (LUT)",
+               "Remaster option. Off (default) = the PS3 look. Grades the final picture with a 3D colour LUT from the "
+               "luts folder (.cube files from Resolve, Photoshop, OBS packs...): original.cube is an identity LUT (the "
+               "original look, the template to make your own), custom.cube is yours. Applied before the colour-blind "
+               "filter and HDR; the HUD is graded too. No cost when Off.",
+               LX_ENV("LUT"), { {"Off  (PS3 look)", ""}, {"Original (identity)", "original"}, {"Custom (luts\\custom.cube)", "custom"} },
+               0, {}, "rpcs3");
+    add_option(SEC_X_FX, "lutmix", "Colour grading strength",
+               "How much of the LUT is used: 100% = the LUT as made, lower blends it with the original picture. Only "
+               "with Colour grading on.",
+               LX_ENV("LUT_MIX"), { {"100%", ""}, {"75%", "75"}, {"50%", "50"}, {"25%", "25"} }, 0, {}, "rpcs3");
     add_option(SEC_X_FX, "reticle", "Game crosshair",
                "The game's own crosshair (the lines around the screen centre). Off hides it; weapon scopes are not affected. "
                "Also in game: F9 / PC CONTROLS & HUD.",
