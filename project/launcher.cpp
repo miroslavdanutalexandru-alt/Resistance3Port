@@ -1270,6 +1270,13 @@ static void register_test_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R3_DLSS_FG_BASE_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp r2fg_copy_pass flags 1/32: RSX_DLSS_MV_DILATE (ported from R2 ddbc08c / e52d136 / 33bf243)
+    add_option(SEC_PC, "t_fg_mvdilate", "Frame Generation: grass and thin edges ghosting fix  (dilated motion)",
+               "Thin grass blades, branches and object outlines got the motion of the ground or wall behind them at their "
+               "edges, so DLSS Frame Generation smeared them. On: at depth edges the motion of the nearest pixel around is "
+               "used, as NVIDIA's guide recommends (Resistance 2 fix). Every pixel: the same everywhere. Off: old behaviour. "
+               "FSR 3 is not affected. The picture itself is the same.",
+               "RSX_DLSS_MV_DILATE", { {"On  (fix)", ""}, {"Every pixel", "2"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
