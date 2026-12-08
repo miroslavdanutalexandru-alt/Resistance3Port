@@ -204,6 +204,14 @@ static void register_options()
                "the window's shape (Hor+: more on the sides, nothing cut off); 21:9 and 32:9 force those shapes. "
                "The HUD is stretched to the width (Ultrawide HUD keeps it 16:9). Compatible renderer.",
                "R3_ULTRAWIDE", { {"16:9  (PS3 original)", ""}, {"Fit window", "auto"}, {"21:9", "21:9"}, {"32:9", "32:9"} }, 0);
+    // VKR2Upscaler.cpp (patch) r2aa_run: PORT_MBLUR, remaster motion blur from the upscaler's motion vectors
+    add_option(SEC_RENDER_QUALITY, "mblur", "Motion blur (remaster)",
+               "PC remaster option, Off = the PS3 look. Blurs moving parts of the picture along their motion, before "
+               "the HUD is drawn (the HUD and your weapon stay sharp). Needs Anti-aliasing / upscaling set to DLSS, "
+               "DLAA, FSR 3.1 or XeSS (it uses their motion data); with anything else it does nothing. Strength is how "
+               "much of one frame's motion is blurred. Costs GPU time only when on.",
+               "PORT_MBLUR", { {"Off  (PS3 original)", ""}, {"Low  (25%)", "25"}, {"Medium  (50%)", "50"},
+                               {"High  (75%)", "75"}, {"Full  (100%)", "100"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hudfix", "Ultrawide HUD",
                "With an ultrawide aspect ratio, keeps the HUD and menus in a centred 16:9 area instead of stretching "
                "them. Experimental.",
@@ -710,6 +718,20 @@ static void register_test_options()
                "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
                "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
                "PS3_SPU_ACCURATE_XFLOAT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // lv2_register.c lv2_spu_run_fb_sync (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_fpmode", "CPU maths: SPU float mode for SPU code on game threads (as on a PS3)",
+               "Accuracy fix. SPU co-processor maths rounds toward zero and turns extremely small numbers into zero. "
+               "Every SPU thread is set up that way, but SPU code that the port re-runs on a game (PowerPC) thread, "
+               "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
+               "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
+               "PS3_SPU_FP_MODE_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_helpers.h spu__dp_enter (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpnear", "CPU maths: SPU double precision rounds to nearest (as on a PS3)",
+               "Accuracy fix. The SPU co-processors round their rare double-precision maths to nearest, like a PC. "
+               "The port runs SPU code with round-toward-zero (correct for their single-precision maths), which also "
+               "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
+               "Off: truncate, as before.",
+               "PS3_SPU_DP_NEAREST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
@@ -1129,6 +1151,19 @@ static void register_test_options()
                "DLSS / FSR / XeSS the flare could still pulse brighter and dimmer while staying on. On: both checks are "
                "averaged over the same jitter cycle, so the brightness stays steady. Off: the old behaviour.",
                "R3_OCC_FLARE_RATIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r3_hot.cpp occ_nw_step / occ_nw_prev, R3_OCC_NOWAIT + R3_OCC_NOWAIT_LATE (port of R2_OCC_NOWAIT_LATE=glare)
+    add_option(SEC_PC, "t_occnowait", "Occlusion no-wait  (experimental, off)",
+               "When a visibility check comes back late, the game waits for it, which can stall a frame. On: it does not "
+               "wait; late checks reuse each object's last result and lens flares keep their last brightness (or stay off), "
+               "and the next frame catches up once. Glare: every object is drawn and only lights reuse their last result "
+               "(the Resistance 2 setting). Turns the lens flare flicker fix off while on, and saves nothing when the "
+               "graphics card is the bottleneck. Off: the game's own wait (exact).",
+               "R3_OCC_NOWAIT", { {"Off  (exact, default)", ""}, {"On", "1"}, {"On, glare", "glare"} }, 0);
+    // r3_hot.cpp occ_nw_step, R3_OCC_NOWAIT_SLOW_MS (port of R2_OCC_NOWAIT_SLOW_MS)
+    add_option(SEC_PC, "t_occnowaitslow", "Occlusion no-wait auto-off  (needs the option above)",
+               "With occlusion no-wait on, if its catch-up keeps taking 25 ms or more (the graphics card is a whole frame "
+               "behind), it saves nothing, so it turns itself off. Never: it stays on.",
+               "R3_OCC_NOWAIT_SLOW_MS", { {"On  (fix, 25 ms)", ""}, {"Never", "0"} }, 0);
     // VKQueryPool.cpp allocate_query, R3_QUERY_FRESH (port of R2_QUERY_FRESH)
     add_option(SEC_PC, "t_query_fresh", "Flicker fix: fresh visibility-check slots",
                "The graphics code reused a visibility-check slot without clearing it, so a check could read the old "
