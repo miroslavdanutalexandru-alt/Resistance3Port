@@ -615,6 +615,7 @@ int occ_nw_prev(uint32_t obj, int32_t b, uint32_t frame)
         else { st_be32(flags + (idx << 2), fb); nf++; }   /* no exact value: the game's fallback */
     });
     if (ok) nw_lights(b, cap, [&](uint32_t i, uint32_t iv, uint32_t ir) {   /* flare probes, see above */
+        if (g_nw_mgen[iv] != gen || g_nw_mgen[ir] != gen) return;   /* not both list-only entries of this set */
         const NwProbe& p = g_nw_rp[b][i];
         if (p.frame && frame - p.frame <= kNwFlareAge) {
             st_be32(flags + (iv << 2), p.vis); st_be32(flags + (ir << 2), p.ref); lp++;
@@ -948,7 +949,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
         {
             /* default 0 since 2026-11-25: a late set answered without waiting drew lens flares through walls (Haven
              * shed), and the next frame's drain waited 15-35 ms anyway, so the saving was ~nil. 1 = opt-in. */
-            const int nw = env_int("R3_OCC_NOWAIT", 0);
+            const char* nws = getenv("R3_OCC_NOWAIT");   /* "glare" = 1 with R3_OCC_NOWAIT_LATE=glare (Launcher) */
             g_nw_on = (g_occ_block == 1 && !g_sp_on && !g_occ_partial && nw > 0) ? 1 : 0;
             const char* u = getenv("R3_OCC_NOWAIT_US");
             g_nw_us = (u && *u) ? atoll(u) : 2000;
@@ -958,8 +959,8 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
             g_nw_drain_us = dm * 1000;
             {
                 const char* lt = getenv("R3_OCC_NOWAIT_LATE");
-                g_nw_late_prev = !(lt && (!_stricmp(lt, "visible") || !strcmp(lt, "0")));
-                g_nw_glare = lt && !_stricmp(lt, "glare");
+                g_nw_glare = nw_glare || (lt && !_stricmp(lt, "glare"));
+                g_nw_late_prev = g_nw_glare || !(lt && (!_stricmp(lt, "visible") || !strcmp(lt, "0")));
             }
             {
                 const long long sm = env_int("R3_OCC_NOWAIT_SLOW_MS", 25);
