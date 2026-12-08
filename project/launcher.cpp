@@ -1202,6 +1202,26 @@ static void register_test_options()
                "Foliage whose shape the game rewrites only now and then had no previous copy when it started to sway, so it "
                "got the camera's motion and smeared (Resistance 2 fix). Needs Object motion vectors on. Off: old behaviour.",
                "RSX_DLSS_OBJMV_DEFORM_WARM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_classify (indexed branch): RSX_DLSS_OBJMV_SKIN_XFORM (ported from R2 46b55c2)
+    add_option(SEC_PC, "t_objmv_skin_xform", "Frame generation: weapon / character ghosting fix  (own motion)",
+               "The first-person weapon and arms (bob, sway, aim) and characters moved without a new pose that frame got "
+               "the camera's motion, so frame generation left ghosts around them (Resistance 2 fix). On: their own motion. "
+               "Off: old behaviour. The picture itself is the same.",
+               "RSX_DLSS_OBJMV_SKIN_XFORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_nearest_xform: RSX_DLSS_OBJMV_NEAREST_PAIR (ported from R2 ff6c29b / df5a6eb)
+    add_option(SEC_PC, "t_objmv_nearest_pair", "Frame generation: same-type enemy ghosting fix  (nearest copy)",
+               "Enemies of the same type were matched with last frame by the order the game drew them, so one could "
+               "take another's motion. On: each is matched with last frame's copy at its own position when that is "
+               "unambiguous (Resistance 2 fix). Off: old behaviour. The picture itself is the same.",
+               "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_decide / VKR2FrameGenLogic.h pfg_base_step (ported from R2 0b608c7)
+    add_option(SEC_PC, "t_fg_base_gate", "Frame Generation: wait for a steady frame rate after loading",
+               "Right after a checkpoint loads the game runs slowly and hitches for a few seconds. Frame Generation "
+               "made in-between frames from real frames far apart in time, and far-away characters and objects "
+               "could vanish for a moment. On: after a loading screen, Frame Generation waits until the frame rate "
+               "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
+               "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
+               "R3_DLSS_FG_BASE_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
