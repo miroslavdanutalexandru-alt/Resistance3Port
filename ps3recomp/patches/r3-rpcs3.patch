@@ -19736,7 +19736,7 @@ index c9bed75..cb4443c 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..2f9d0e5 100644
+index 4afff84..a2c8515 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -19900,7 +19900,7 @@ index 4afff84..2f9d0e5 100644
  extern atomic_t<recording_mode> g_recording_mode;
  
  namespace
-@@ -37,8 +176,28 @@ namespace
+@@ -37,8 +176,29 @@ namespace
  	}
  }
  
@@ -19908,8 +19908,9 @@ index 4afff84..2f9d0e5 100644
 +// can report it for overlays / toasts / flip-model changes with the window size unchanged, and every rebuild is a
 +// hard GPU sync (a frame hitch). Keep presenting unless the client size differs from the swapchain; a SUBOPTIMAL
 +// that persists for 240 consecutive frames (a real cause such as a colour-space change) still rebuilds once. The
-+// streak counts once per frame (at present; acquire only checks the size) and restarts on any other acquire /
-+// present result and on every swapchain rebuild.
++// streak counts present results only (acquire only checks the size): it grows on each SUBOPTIMAL present and
++// restarts on any other present result and on every swapchain rebuild, so a SUBOPTIMAL reported only by
++// vkQueuePresentKHR (monitor move, flip-model demotion) still rebuilds after 240 frames.
 +static u32 s_port_subopt_streak = 0;
 +static void port_subopt_reset() { s_port_subopt_streak = 0; }
 +static bool port_subopt_rebuild(u32 sw_w, u32 sw_h, u32 cl_w, u32 cl_h, bool at_present)
@@ -19929,7 +19930,7 @@ index 4afff84..2f9d0e5 100644
  	m_swapchain_dims.width = m_frame->client_width();
  	m_swapchain_dims.height = m_frame->client_height();
  
-@@ -55,6 +214,7 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -55,6 +215,7 @@ bool VKGSRender::reinitialize_swapchain()
  	close_and_submit_command_buffer();
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
@@ -19937,7 +19938,7 @@ index 4afff84..2f9d0e5 100644
  
  	for (auto &ctx : m_frame_context_storage)
  	{
-@@ -142,6 +302,7 @@ bool VKGSRender::reinitialize_swapchain()
+@@ -142,6 +303,7 @@ bool VKGSRender::reinitialize_swapchain()
  
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
@@ -19945,7 +19946,7 @@ index 4afff84..2f9d0e5 100644
  
  	swapchain_unavailable = false;
  	should_reinitialize_swapchain = false;
-@@ -158,19 +319,26 @@ void VKGSRender::present(vk::frame_context_t *ctx)
+@@ -158,19 +320,26 @@ void VKGSRender::present(vk::frame_context_t *ctx)
  
  	if (!swapchain_unavailable)
  	{
@@ -19974,7 +19975,7 @@ index 4afff84..2f9d0e5 100644
  			// Other errors not part of rpcs3. This can be caused by 3rd party injectors with bad code, of which we have no control over.
  			// Let the application attempt to recover instead of crashing outright.
  			rsx_log.error("VkPresent returned unexpected error code %lld. Will attempt to recreate the swapchain. Please disable 3rd party injector tools.", static_cast<s64>(error));
-@@ -183,8 +351,59 @@ void VKGSRender::present(vk::frame_context_t *ctx)
+@@ -183,8 +352,59 @@ void VKGSRender::present(vk::frame_context_t *ctx)
  	ctx->present_image = -1;
  }
  
@@ -20034,7 +20035,7 @@ index 4afff84..2f9d0e5 100644
  	// Check all other frames for completion and clear resources
  	check_present_status();
  
-@@ -197,8 +416,13 @@ void VKGSRender::advance_queued_frames()
+@@ -197,8 +417,13 @@ void VKGSRender::advance_queued_frames()
  		// Surface storage is double buffered and should be safe to tag on frame boundary
  		resources->surface_cache.trim(*m_current_command_buffer, vk::vmm_determine_memory_load_severity());
  
@@ -20048,7 +20049,7 @@ index 4afff84..2f9d0e5 100644
  	}
  	m_samplers_dirty.store(true);
  
-@@ -209,6 +433,8 @@ void VKGSRender::advance_queued_frames()
+@@ -209,6 +434,8 @@ void VKGSRender::advance_queued_frames()
  		resources->vertex_cache->purge();
  	}
  	m_current_frame->tag_frame_end();
@@ -20057,7 +20058,7 @@ index 4afff84..2f9d0e5 100644
  
  	m_queued_frames.push_back(m_current_frame);
  	ensure(m_queued_frames.size() <= m_max_async_frames);
-@@ -245,6 +471,8 @@ void VKGSRender::queue_swap_request()
+@@ -245,6 +472,8 @@ void VKGSRender::queue_swap_request()
  	m_current_command_buffer = m_primary_cb_list.next();
  	m_current_command_buffer->reset();
  	m_current_command_buffer->begin();
@@ -20066,7 +20067,7 @@ index 4afff84..2f9d0e5 100644
  
  	// Set up new pointers for the next frame
  	advance_queued_frames();
-@@ -255,11 +483,13 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
+@@ -255,11 +484,13 @@ void VKGSRender::frame_context_cleanup(vk::frame_context_t *ctx)
  	ensure(ctx->swap_command_buffer);
  
  	// Perform hard swap here
@@ -20080,7 +20081,7 @@ index 4afff84..2f9d0e5 100644
  
  	// Resource cleanup.
  	{
-@@ -398,6 +628,7 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -398,6 +629,7 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			flush_command_queue();
  		}
  
@@ -20088,7 +20089,7 @@ index 4afff84..2f9d0e5 100644
  		res()->texture_cache.invalidate_range(*m_current_command_buffer, range, rsx::invalidation_cause::read);
  		image_to_flip = res()->texture_cache.upload_image_simple(*m_current_command_buffer, expected_format, info->address, info->width, info->height, info->pitch);
  	}
-@@ -434,12 +665,26 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -434,12 +666,26 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  
  bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  {
@@ -20115,7 +20116,7 @@ index 4afff84..2f9d0e5 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +701,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +702,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -20124,7 +20125,7 @@ index 4afff84..2f9d0e5 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +731,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +732,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -20142,7 +20143,7 @@ index 4afff84..2f9d0e5 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -605,16 +858,21 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +859,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -20157,14 +20158,10 @@ index 4afff84..2f9d0e5 100644
  
  	u64 timeout = m_swapchain->get_swap_image_count() <= 2? 0ull: 100000000ull;
 +	const u64 hitch_acq_t0 = port_hitch_t0(); // R2PORT: [hitch]
-+	bool port_acq_subopt = false; // R3PORT: R3_SUBOPT_KEEP: the loop ended on a kept SUBOPTIMAL image
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
-+		port_acq_subopt = status == VK_SUBOPTIMAL_KHR;
  		switch (status)
- 		{
- 		case VK_TIMEOUT:
-@@ -633,7 +891,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -633,7 +890,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  			continue;
  		}
  		case VK_SUBOPTIMAL_KHR:
@@ -20174,7 +20171,7 @@ index 4afff84..2f9d0e5 100644
  			break;
  		case VK_ERROR_OUT_OF_DATE_KHR:
  			rsx_log.warning("vkAcquireNextImageKHR failed with VK_ERROR_OUT_OF_DATE_KHR. Flip request ignored until surface is recreated.");
-@@ -646,15 +905,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -646,7 +904,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				return false;
  		}
  
@@ -20183,9 +20180,7 @@ index 4afff84..2f9d0e5 100644
  		{
  			// Image is valid, new swapchain will be generated later
  			break;
- 		}
- 	}
-+	if (!port_acq_subopt) port_subopt_reset(); // R3PORT: R3_SUBOPT_KEEP streak: VK_SUCCESS (or a timeout / out-of-date retry)
+@@ -655,6 +913,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -20193,7 +20188,7 @@ index 4afff84..2f9d0e5 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1108,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1106,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -20212,7 +20207,7 @@ index 4afff84..2f9d0e5 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1158,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1156,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -20229,7 +20224,7 @@ index 4afff84..2f9d0e5 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1176,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1174,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -20243,7 +20238,7 @@ index 4afff84..2f9d0e5 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1271,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1269,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
