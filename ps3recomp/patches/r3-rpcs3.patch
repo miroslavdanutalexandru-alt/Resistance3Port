@@ -24744,10 +24744,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..dc1cb19
+index 0000000..c6d0d4a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,2943 @@
+@@ -0,0 +1,2960 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -24868,6 +24868,10 @@ index 0000000..dc1cb19
 +		// cut, at once: the upscaler keeps its history (RSX_AA_CUT_PARALLAX_GAP) and only resets a real cut after its depth check,
 +		// frames later; frame generation interpolating across a cut is worse than one reset frame on a false one. 1: untrusted only.
 +		int cut_reset = 2;
++		// R3_DLSS_FG_RECREATE_OFF (default 1; 0 = old): DLSS-G mode eOff before a swapchain is created or destroyed (window
++		// resize, fullscreen / HDR switch), as Streamline's DLSS-G guide asks ("set mode eOff when changing resolution or
++		// toggling fullscreen"); the next present turns it on again with the new swapchain's options
++		bool recreate_off = true;
 +		int base_gate = 1; // R3_DLSS_FG_BASE_GATE: steady base after loading, no interpolation across long gaps (pfg_base_step; 0 = old)
 +		int cam_reset = 1;     // R3_DLSS_FG_CAM_RESET: reset on moving frames with an untrusted camera motion (pfg_cam_reset)
 +		bool cam_ident = false; // R2_DLSS_FG_CAM_IDENT=1: identity clipToPrevClip (R1's constants; the vectors carry all motion)
@@ -24922,6 +24926,7 @@ index 0000000..dc1cb19
 +			r.yflip = penv_int("DLSS_FG_YFLIP", 1) != 0;
 +			r.cut_reset = penv_int("DLSS_FG_CUT_RESET", 2);
 +			r.base_gate = penv_int("DLSS_FG_BASE_GATE", 1) != 0 ? 1 : 0;
++			r.recreate_off = penv_int("DLSS_FG_RECREATE_OFF", 1) != 0;
 +			r.cam_reset = std::clamp(penv_int("DLSS_FG_CAM_RESET", 1), 0, 2);
 +			r.gap = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_GAP", 2), 0, 8));
 +			r.scene_hold = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_SCENE_HOLD", static_cast<int>(PFG_SCENE_HOLD)), 0, 600));
@@ -26798,9 +26803,20 @@ index 0000000..dc1cb19
 +		return hz;
 +	}
 +
++	void fg_set_options(bool on, u32 n);
++	// R3_DLSS_FG_RECREATE_OFF: DLSS-G off while the swapchain changes (fg_set_options sends eOff only when it was on)
++	void fg_off_for_swapchain()
++	{
++		auto& f = g_fg;
++		if (!fgcfg().recreate_off || !f.opt_valid || f.opt_key[0] != 1) return;
++		fg_set_options(false, static_cast<u32>(f.opt_key[1]));
++		if (fgcfg().debug) fglog("DLSS-G off for the swapchain change (R3_DLSS_FG_RECREATE_OFF)");
++	}
++
 +	VkResult VKAPI_CALL fg_create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR* info, const VkAllocationCallbacks* alloc, VkSwapchainKHR* sc)
 +	{
 +		auto& f = g_fg;
++		fg_off_for_swapchain();
 +		VkSwapchainCreateInfoKHR ci = *info;
 +		VkSurfaceCapabilitiesKHR caps{};
 +		if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_sl.pdev, ci.surface, &caps) == VK_SUCCESS && (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
@@ -26847,6 +26863,7 @@ index 0000000..dc1cb19
 +
 +	void VKAPI_CALL fg_destroy_swapchain(VkDevice dev, VkSwapchainKHR sc, const VkAllocationCallbacks* alloc)
 +	{
++		fg_off_for_swapchain();
 +		g_fg.sc_new = true;
 +		g_sl.p_destroy_sc(dev, sc, alloc);
 +	}
