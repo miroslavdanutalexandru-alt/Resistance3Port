@@ -1195,8 +1195,8 @@ static void register_test_options()
                "RSX_DLSS_OBJMV_COND", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_fgholdhist", "Frame Generation: own motion for objects moving every other frame",
                "Objects the game animates at 30 Hz (doors, machinery) lost their motion history on their still frames, so "
-               "each move got the camera's motion and ghosted (Resistance 2 fix). Needs Object motion vectors on. "
-               "Off: old behaviour.",
+               "each move got the camera's motion and ghosted (Resistance 2 fix; now also with RSX_AA_OBJMV_DEFER=0). Needs Object "
+               "motion vectors on. Off: old behaviour.",
                "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_fgdeformwarm", "Frame Generation: own motion for swaying foliage",
                "Foliage whose shape the game rewrites only now and then had no previous copy when it started to sway, so it "
