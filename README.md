@@ -153,6 +153,7 @@ All of these are also in game (**F9**, *More PC Options*) and apply at once. The
 | Gyro vertical | **Normal**, Inverted | `PAD_GYRO_INVERT_Y=1` (on top of the game's own invert setting) |
 | Gyro turning axis | **Controller**, Player | `PAD_GYRO_SPACE=local\|player` (player = yaw around gravity, works flat or upright) |
 | Gyro calibration | **On connect**, Off | `PAD_GYRO_CALIBRATE=0` turns off the 1 s still-calibration |
+| Sixaxis motion (remaster) | **Off**, On | `PAD_SIXAXIS=1` sends the pad's real accelerometer / gyro to the game's Sixaxis words (tilt / shake prompts); SDL3 controllers only |
 | Light bar | **Player colour**, Off | `PAD_LIGHTBAR=0` |
 | Nintendo button layout | **By position**, Nintendo style | `PAD_NINTENDO_SWAP=1` |
 | Vibration | **100 %**, 75 %, 50 %, 25 %, Off | `PAD_RUMBLE=<0..100>` (`off` = 0): both motors scaled; Off also tells the game rumble is off (system setting). Also in the game's Options (*PC SETTINGS*) |
