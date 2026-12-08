@@ -540,6 +540,13 @@ static void register_test_options()
                "right after, and that copy forced extra work on the graphics card. On: no early copy then; the game still "
                "gets the real depth image whenever it reads it. Off: the old behaviour.",
                "R3_LAZY_READBACK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // ps3recomp/libs/input/pad_sdl3.c padx_steam_ignore_lift: PAD_STEAM_IGNORE
+    add_option(SEC_PC, "t_padsteam", "PlayStation controllers when started from Steam  (issue #55)",
+               "Steam tells the games it starts to hide every PlayStation and Nintendo controller, expecting its own "
+               "virtual controller to stand in. When it does not (DSX / DS4Windows running, the controller hidden from "
+               "Steam, Steam Input off), a DualSense or DSX's DualShock 4 mode gave no input and only an Xbox pad worked. "
+               "On: such a controller is used unless Steam's virtual controller is there for it. Off: Steam's list as is.",
+               "PAD_STEAM_IGNORE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // Emu/RSX/port_strict.h: RSX_STRICT
     add_option(SEC_PC, "t_acc_strict", "Strict rendering  (RPCS3 accuracy)",
                "The accuracy parts of RPCS3's Strict Rendering Mode: exact texture reads of render targets, no "
