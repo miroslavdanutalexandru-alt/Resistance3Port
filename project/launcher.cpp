@@ -533,6 +533,18 @@ static void register_test_options()
                "game reads the real depth image back. Costs frame rate (more copies between graphics card and memory). "
                "Off: the old faster settings.",
                "RSX_ACC_BUFFERS", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "0"} }, 0, {}, "rpcs3");
+    // RSXZCULL.cpp r3_occ_aa_samples: RSX_OCC_AA_SAMPLES
+    add_option(SEC_PC, "t_occ_aa_samples", "Exact visibility counts without MSAA  (RPCS3 accuracy)",
+               "The PS3 counts visibility tests in anti-aliasing samples (2 or 4 per pixel). With DLSS / FSR / XeSS "
+               "(or MSAA off) the counts came out at half or a quarter of the PS3's, so light flares faded and small "
+               "objects were hidden too early. On: counts in PS3 samples. Off: the old counts.",
+               "RSX_OCC_AA_SAMPLES", { {"On  (accurate, default)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKDraw.cpp r3_lod_exact: RSX_LOD_EXACT
+    add_option(SEC_PC, "t_lod_exact", "Exact texture detail levels  (RPCS3 accuracy)",
+               "The PS3 sets a texture's detail-level bias in 1/256 steps. RPCS3's Vulkan renderer rounded it to "
+               "half steps, and a texture without detail levels drawn smaller than its size always used its "
+               "close-up filter. On: the PS3's bias steps and filters. Off: the old rounding.",
+               "RSX_LOD_EXACT", { {"On  (accurate, default)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKGSRender.cpp prepare_rtts depth_rebound_unchanged: R3_LAZY_READBACK
     add_option(SEC_PC, "t_lazyrb", "Fewer depth readbacks  (accurate render-target memory)",
                "With accurate render-target memory the depth image is written back to memory for the game. When the game "
