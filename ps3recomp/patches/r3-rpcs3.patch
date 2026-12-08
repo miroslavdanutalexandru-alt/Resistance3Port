@@ -7885,10 +7885,18 @@ index 8044044..dd1ab5d 100644
  		std::vector<u32> constant_offsets;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
-index 37bbff0..4cddb3d 100644
+index 37bbff0..2315c66 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.cpp
-@@ -163,8 +163,53 @@ namespace glsl
+@@ -6,6 +6,7 @@
+ #include "Emu/RSX/Utils/color_utils.hpp"
+ #include "Emu/RSX/gcm_enums.h"
+ #include "Utilities/StrFmt.h"
++#include "Emu/system_config.h" // R3PORT #48 RSX_EQ_MSAA_SAMPLEZ
+ 
+ namespace program_common
+ {
+@@ -163,8 +164,53 @@ namespace glsl
  			;
  	}
  
@@ -7943,7 +7951,7 @@ index 37bbff0..4cddb3d 100644
  		OS <<
  			#include "GLSLSnippets/RSXProg/RSXROPEpilogue.glsl"
  			;
-@@ -216,6 +261,7 @@ namespace glsl
+@@ -216,6 +262,7 @@ namespace glsl
  				{ "FRAG_DEPTH_24_BIT           ", rsx::ROP_control_bits::FRAG_DEPTH_24_BIT },
  				{ "FRAG_DEPTH_FLOAT_BIT        ", rsx::ROP_control_bits::FRAG_DEPTH_FLOAT_BIT },
  				{ "DEPTH_CLAMP_ENABLE_BIT      ", rsx::ROP_control_bits::DEPTH_CLAMP_ENABLE_BIT },
@@ -7951,7 +7959,7 @@ index 37bbff0..4cddb3d 100644
  				{ "MRT_CHANNEL_REMAP_OFFSET    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET },
  				{ "MRT_CHANNEL_REMAP_LENGTH    ", rsx::ROP_control_bits::MRT_CHANNEL_REMAP_NUM_BITS },
  				{ "MRT_BLEND_TARGETS_OFFSET    ", rsx::ROP_control_bits::MRT_BLEND_TARGETS_OFFSET },
-@@ -223,6 +269,36 @@ namespace glsl
+@@ -223,6 +270,42 @@ namespace glsl
  				{ "ROP_CMD_MASK                ", rsx::ROP_control_bits::ROP_CMD_MASK }
  			});
  
@@ -7973,6 +7981,12 @@ index 37bbff0..4cddb3d 100644
 +			{
 +				OS << "#define R3_EQ_MSAA_SLOPE (float(" << rsx::r3_eq_msaa_slope_permille() << ") * 0.001)\n";
 +			}
++			// R3PORT #48: ...and its source depth is taken at the sample like RSX (see rsx::r3_eq_msaa_samplez)
++			if (props.emulate_depth_compare && props.ROP_output_multisampled && rsx::r3_eq_msaa_samplez() &&
++				g_cfg.video.antialiasing_level != msaa_level::none)
++			{
++				OS << "#define R3_EQ_MSAA_SAMPLEZ " << rsx::r3_eq_msaa_samplez_location << "\n";
++			}
 +			// R3PORT #43: nearer-accept window of skinned EQUAL draws (rop_control bit 28, see rsx::r3_depth_eq_skin_permille);
 +			// depth-EQUAL-emulating programs only, every other fragment program is unchanged
 +			if (props.emulate_depth_compare && rsx::r3_depth_eq_skin_permille() != 0)
@@ -7988,7 +8002,7 @@ index 37bbff0..4cddb3d 100644
  			if (props.ROP_channel_remap)
  			{
  				program_common::define_glsl_constants<rsx::ROP_channel_remap>(OS,
-@@ -739,11 +815,22 @@ namespace glsl
+@@ -739,11 +822,22 @@ namespace glsl
  				(reg.name.starts_with("diff_color"sv) || reg.name.starts_with("spec_color"sv));
  		};
  
@@ -8012,7 +8026,7 @@ index 37bbff0..4cddb3d 100644
  					<< reg.type << " " << reg.name << ";\n";
  			}
  
-@@ -768,6 +855,25 @@ namespace glsl
+@@ -768,6 +862,25 @@ namespace glsl
  			"	const vec4 p20 = v[2] - v[0];\n"
  			"	return v[0] + p10 * $gl_BaryCoord.y + p20 * $gl_BaryCoord.z;\n"
  			"}\n\n";
@@ -8038,7 +8052,7 @@ index 37bbff0..4cddb3d 100644
  		OS << fmt::replace_all(interpolate_function_block, {{ "$gl_BaryCoord", "gl_BaryCoord"s + std::string(ext_flavour) }});
  
  		for (const auto& reg : varying_list)
-@@ -776,6 +882,10 @@ namespace glsl
+@@ -776,6 +889,10 @@ namespace glsl
  			{
  				OS << "vec4 " << reg.name << " = " << reg.name << "_raw[2];\n";
  			}
@@ -8050,7 +8064,7 @@ index 37bbff0..4cddb3d 100644
  			{
  				OS << "vec4 " << reg.name << " = _interpolate_varying3(" << reg.name << "_raw);\n";
 diff --git a/rpcs3/Emu/RSX/Program/GLSLCommon.h b/rpcs3/Emu/RSX/Program/GLSLCommon.h
-index 5d929dc..1fd5323 100644
+index 5d929dc..3c46aa9 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLCommon.h
 +++ b/rpcs3/Emu/RSX/Program/GLSLCommon.h
 @@ -1,4 +1,5 @@
@@ -8076,7 +8090,7 @@ index 5d929dc..1fd5323 100644
  
  		void set_alpha_test_func(uint func) { value |= (func << ROP_control_bits::ALPHA_FUNC_OFFSET); }
  		void set_msaa_control(uint ctrl) { value |= (ctrl << ROP_control_bits::MSAA_SAMPLE_CTRL_OFFSET); }
-@@ -60,6 +64,358 @@ namespace rsx
+@@ -60,6 +64,384 @@ namespace rsx
  		void set_output_remap(uint remap) { value |= (remap << ROP_control_bits::MRT_CHANNEL_REMAP_OFFSET); }
  		void set_blend_target_mask(uint mask) { value |= ((mask & 0xF) << ROP_control_bits::MRT_BLEND_TARGETS_OFFSET); }
  	};
@@ -8231,6 +8245,32 @@ index 5d929dc..1fd5323 100644
 +			return n <= 0 ? 0u : static_cast<u32>(n > 1000 ? 1000 : n);
 +		}();
 +		return pm;
++	}
++
++	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ -- with host MSAA, the emulated depth-EQUAL compare (and the depth it exports) uses
++	// the fragment depth AT THE SAMPLE, as RSX does per sample, instead of trusting gl_FragCoord.z, which a driver may
++	// interpolate at the pixel centre under sample shading (Vulkan-Docs #1544 leaves it open; .xy is the sample). Every
++	// vertex program also outputs final clip z and w (varying r3_eq_msaa_samplez_location) while host MSAA is configured;
++	// the multisampled EQUAL fragment program re-interpolates them at the pixel centre and at the sample (window z = z/w,
++	// viewport depth range [0, 1]). gl_FragCoord.z must match one of the two within 8 Z24 steps; then the compare uses
++	// the sample point (moved there from the centre if that was the match), whichever point the driver chose. No match
++	// (other depth range, clamp, bias, w <= 0, another point) keeps the RSX_EQ_MSAA_SLOPE window. Nothing is inferred
++	// from gl_FragCoord.w. Default on; off/no/none/false/0 = old (slope window only).
++	constexpr int r3_eq_msaa_samplez_location = 19;
++	inline bool r3_eq_msaa_samplez()
++	{
++		static const bool on = []()
++		{
++			const char* e = std::getenv("RSX_EQ_MSAA_SAMPLEZ");
++			if (!e || !*e) return true;
++			char w[8]{};
++			usz len = 0;
++			for (; e[len] && len < sizeof(w) - 1; len++)
++				w[len] = static_cast<char>((e[len] >= 'A' && e[len] <= 'Z') ? e[len] - 'A' + 'a' : e[len]);
++			const std::string_view s(w, len);
++			return !(s == "0" || s == "off" || s == "no" || s == "none" || s == "false");
++		}();
++		return on;
 +	}
 +
 +	// R3PORT #43 RSX_EQ_SKIN_NEAR -- emulated depth-EQUAL draws whose vertex program uses indexed (bone palette)
@@ -8637,13 +8677,18 @@ index 9960bde..dd19659 100644
  }
  )"
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl
-index 8e1587e..b64127f 100644
+index 8e1587e..2b68fd8 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXFragmentPrologue.glsl
-@@ -103,7 +103,61 @@ vec4 fetch_fog_value(const in uint mode)
+@@ -103,7 +103,66 @@ vec4 fetch_fog_value(const in uint mode)
  }
  #endif
  
++#ifdef R3_EQ_MSAA_SAMPLEZ
++// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: clip z and w from the vertex program, re-interpolated at the pixel centre and at the sample
++layout(location=R3_EQ_MSAA_SAMPLEZ) in vec2 r3_clip_zw;
++#endif
++
 +#if defined(_ENABLE_ALPHA_TO_COVERAGE_HASHED) || defined(_R2_ATEST_HASHED)
 +// R2PORT (RSX_AA_A2C=hashed / RSX_AA_ATEST_HASHED, upscaler on; VK/VKR2A2C.h has the CPU mirror): Wyman & McGuire 2017
 +// hashed alpha test on the object-space position (vertex attribute 0, varying 18). Stable on the surface, no frame
@@ -8702,7 +8747,7 @@ index 8e1587e..b64127f 100644
  // Purely stochastic
  bool coverage_test_passes(const in vec4 _sample)
  {
-@@ -111,6 +165,7 @@ bool coverage_test_passes(const in vec4 _sample)
+@@ -111,6 +170,7 @@ bool coverage_test_passes(const in vec4 _sample)
  	return (_sample.a > random_val);
  }
  #endif
@@ -8935,7 +8980,7 @@ index 0cabcf4..b29739c 100644
  #endif
  
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
-index e4b8cec..f8ba56c 100644
+index e4b8cec..9d065c9 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPEpilogue.glsl
 @@ -32,14 +32,48 @@ R"(
@@ -8988,11 +9033,15 @@ index e4b8cec..f8ba56c 100644
  	{
  		discard;
  	}
-@@ -81,10 +115,36 @@ R"(
+@@ -81,10 +115,49 @@ R"(
  	float dstDepth = texelFetch(frag_depth, ivec2(gl_FragCoord.xy), 0).r;
  #endif // _ENABLE_ROP_OUTPUT_MULTISAMPLED
  	float srcDepth = gl_FragCoord.z;
 -	float scale = _test_bit(rop_control, FRAG_DEPTH_24_BIT) ? float(0xffffffu) : float(0xffffu);
++#if defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SAMPLEZ)
++	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: this sample's own depth, as RSX compares and stores it (RSXROPPrologue.glsl)
++	srcDepth += _r3_ms_zfix;
++#endif
 +	// R2PORT: Z24 tolerance is R2_DEPTH_EQ_LSB 24-bit steps (FRAG_DEPTH_24_BIT is set by RSXDrawCommands.cpp)
 +	float scale = _test_bit(rop_control, FRAG_DEPTH_24_BIT) ? (float(0xffffffu) / float(R2_DEPTH_EQ_LSB)) : float(0xffffu);
 +	float eq_tolerance = 1.f / scale;
@@ -9018,7 +9067,16 @@ index e4b8cec..f8ba56c 100644
 +	// R3PORT #48: dstDepth is the pre-pass depth at this sample's position, but gl_FragCoord.z may be interpolated at
 +	// the pixel centre (Vulkan leaves it open under sample shading): up to a sample offset times the depth slope apart,
 +	// far over the Z24 window on sloped surfaces at high resolution (roofs, decks show the pre-pass normals, green)
++#ifdef R3_EQ_MSAA_SAMPLEZ
++	// RSX_EQ_MSAA_SAMPLEZ resolved the sample depth: only float rounding (2 Z24 steps + the match residual) is left; else the slope window
++	if (_r3_ms_zres >= 0.f)
++		eq_tolerance += 2.f / float(0xffffffu) + _r3_ms_zres;
++	else
++#endif
 +	eq_tolerance += min(_r3_ms_zslope * R3_EQ_MSAA_SLOPE, 4096.f / float(0xffffffu));
++#elif defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SAMPLEZ)
++	if (_r3_ms_zres >= 0.f)
++		eq_tolerance += 2.f / float(0xffffffu) + _r3_ms_zres;
 +#endif
  
  	// Quantize and compare
@@ -9028,12 +9086,39 @@ index e4b8cec..f8ba56c 100644
  		gl_FragDepth = dstDepth;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
-index b95169c..81c6d18 100644
+index b95169c..e16a02b 100644
 --- a/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
 +++ b/rpcs3/Emu/RSX/Program/GLSLSnippets/RSXProg/RSXROPPrologue.glsl
-@@ -1,5 +1,10 @@
+@@ -1,5 +1,37 @@
  R"(
  
++#if defined(_ENABLE_DEPTH_COMPARE) && defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SAMPLEZ)
++	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: window z of this primitive at the pixel centre and at this sample, from clip z/w
++	// (viewport depth range [0, 1]). gl_FragCoord.z must match one of them; then move it to the sample. Vulkan does not say
++	// where .z is evaluated under sample shading, so no match (other depth range, clamp, bias, other point) = slope window.
++	float _r3_ms_zfix = 0.f;
++	float _r3_ms_zres = -1.f; // < 0: unresolved
++	{
++		const vec2 _r3_c = interpolateAtOffset(r3_clip_zw, vec2(0.f));
++		const vec2 _r3_s = interpolateAtSample(r3_clip_zw, gl_SampleID);
++		if (_r3_c.y > 0.f && _r3_s.y > 0.f)
++		{
++			const float _r3_zc = _r3_c.x / _r3_c.y, _r3_zs = _r3_s.x / _r3_s.y;
++			const float _r3_dc = abs(gl_FragCoord.z - _r3_zc), _r3_ds = abs(gl_FragCoord.z - _r3_zs);
++			const float _r3_eps = 8.f / float(0xffffffu);
++			if (min(_r3_dc, _r3_ds) <= _r3_eps)
++			{
++				const float _r3_step = _r3_zs - _r3_zc;
++				if (_r3_dc < _r3_ds) _r3_ms_zfix = _r3_step;
++				// residual of the match, the whole step when the two points are too close to tell apart, and the float
++				// rounding of the moved depth (<= 4 Z24 steps + 2e-5 of the step, float32 simulation)
++				_r3_ms_zres = min(_r3_dc, _r3_ds) + (abs(_r3_step) < 2.f * _r3_eps ? abs(_r3_step) : 0.f);
++				if (_r3_ms_zfix != 0.f) _r3_ms_zres += 4.f / float(0xffffffu) + abs(_r3_ms_zfix) * 2.e-5;
++			}
++		}
++	}
++#endif
++
 +#if defined(_ENABLE_DEPTH_COMPARE) && defined(_ENABLE_ROP_OUTPUT_MULTISAMPLED) && defined(R3_EQ_MSAA_SLOPE)
 +	// R3PORT #48 RSX_EQ_MSAA_SLOPE: depth slope per pixel, taken before the stipple test or fs_main can discard
 +	float _r3_ms_zslope = abs(dFdx(gl_FragCoord.z)) + abs(dFdy(gl_FragCoord.z));
@@ -58243,7 +58328,7 @@ index 72342f9..91e6d09 100644
  		vk::clear_status_interrupt(vk::heap_changed);
  	}
 diff --git a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
-index f0d9ebc..e58d837 100644
+index f0d9ebc..d5428a3 100644
 --- a/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKVertexProgram.cpp
 @@ -6,6 +6,9 @@
@@ -58256,13 +58341,21 @@ index f0d9ebc..e58d837 100644
  
  std::string VKVertexDecompilerThread::getFloatTypeName(usz elementCount)
  {
-@@ -17,8 +20,19 @@ std::string VKVertexDecompilerThread::getIntTypeName(usz /*elementCount*/)
+@@ -17,8 +20,27 @@ std::string VKVertexDecompilerThread::getIntTypeName(usz /*elementCount*/)
  	return "ivec4";
  }
  
 +namespace
 +{
 +	thread_local u32 r2_vp_dot_ops = 0; // R2PORT: RSX_VP_PRECISE_DOT ops of the program being decompiled on this thread
++
++	// R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: clip z/w varying for the multisampled depth-EQUAL compare; only while host MSAA is
++	// configured (multisampled surfaces exist only then), so single-sampled setups keep their vertex programs unchanged
++	bool r3_samplez_output(u32 ctrl)
++	{
++		return !(ctrl & RSX_SHADER_CONTROL_INTERPRETER_MODEL) && rsx::r3_eq_msaa_samplez() &&
++			g_cfg.video.antialiasing_level != msaa_level::none;
++	}
 +}
 +
  std::string VKVertexDecompilerThread::getFunction(FUNCTION f)
@@ -58276,7 +58369,7 @@ index f0d9ebc..e58d837 100644
  	return glsl::getFunctionImpl(f);
  }
  
-@@ -342,6 +356,11 @@ void VKVertexDecompilerThread::insertOutputs(std::stringstream& OS, const std::v
+@@ -342,6 +364,16 @@ void VKVertexDecompilerThread::insertOutputs(std::stringstream& OS, const std::v
  	{
  		OS << "layout(location=" << vk::get_varying_register_location("depth_range") << ") out flat vec2 depth_range;\n";
  	}
@@ -58285,10 +58378,15 @@ index f0d9ebc..e58d837 100644
 +	{
 +		OS << "layout(location=" << vk::r2a2c::hashpos_location << ") out vec3 r2_hashpos;\n";
 +	}
++
++	if (r3_samplez_output(m_prog.ctrl)) // R3PORT #48 RSX_EQ_MSAA_SAMPLEZ (GLSLCommon.h)
++	{
++		OS << "layout(location=" << rsx::r3_eq_msaa_samplez_location << ") out vec2 r3_clip_zw;\n";
++	}
  }
  
  void VKVertexDecompilerThread::insertFSExport(std::stringstream& OS)
-@@ -370,10 +389,20 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
+@@ -370,10 +402,20 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
  	properties2.emulate_depth_range = !!(m_prog.ctrl & RSX_SHADER_CONTROL_EMULATE_DEPTH_RANGE);
  
  	glsl::insert_glsl_legacy_function(OS, properties2);
@@ -58309,7 +58407,7 @@ index f0d9ebc..e58d837 100644
  	// Declare global registers with optional initialization
  	std::string registers;
  	if (ParamType *vec4Types = m_parr.SearchParam(PF_PARAM_OUT, "vec4"))
-@@ -383,7 +412,7 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
+@@ -383,7 +425,7 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
  			if (registers.length())
  				registers += ", ";
  			else
@@ -58318,7 +58416,7 @@ index f0d9ebc..e58d837 100644
  
  			registers += PI.name;
  
-@@ -422,7 +451,7 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
+@@ -422,7 +464,7 @@ void VKVertexDecompilerThread::insertMainStart(std::stringstream& OS)
  			if (PI.name.starts_with("dst_reg"))
  				continue;
  
@@ -58327,7 +58425,7 @@ index f0d9ebc..e58d837 100644
  			if (!PI.value.empty())
  				OS << " = " << PI.value;
  
-@@ -462,12 +491,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -462,12 +504,24 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  	// FS payload
  	OS << "write_fs_payload();\n\n";
  
@@ -58352,7 +58450,7 @@ index f0d9ebc..e58d837 100644
  				std::string condition = (!i.cond.empty()) ? "(" + i.cond + ") " : "";
  
  				if (condition.empty() || i.default_val.empty())
-@@ -498,9 +539,54 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+@@ -498,9 +552,54 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
  		}
  	}
  
@@ -58408,7 +58506,19 @@ index f0d9ebc..e58d837 100644
  	{
  		OS << "	gl_Position = apply_zclip_xform(gl_Position, z_near, z_far);\n";
  	}
-@@ -562,3 +648,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
+@@ -511,6 +610,11 @@ void VKVertexDecompilerThread::insertMainEnd(std::stringstream& OS)
+ 			"	gl_Position = apply_depth_range_xform(gl_Position, depth_range);\n";
+ 	}
+ 
++	if (r3_samplez_output(m_prog.ctrl)) // R3PORT #48 RSX_EQ_MSAA_SAMPLEZ: final clip z and w, after every gl_Position transform
++	{
++		OS << "	r3_clip_zw = gl_Position.zw;\n";
++	}
++
+ 	OS << "}\n";
+ }
+ 
+@@ -562,3 +666,15 @@ void VKVertexProgram::SetInputs(std::vector<vk::glsl::program_input>& inputs)
  		uniforms.push_back(it);
  	}
  }
