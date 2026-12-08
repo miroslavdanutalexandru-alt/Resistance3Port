@@ -6,6 +6,7 @@
 #else
 #include "VKR2FrameGenLogic.h"
 #include "VKR2DeformLogic.h"
+#include "VKR2InstancePair.h"
 #endif
 #include <algorithm>
 #include <cctype>
@@ -290,6 +291,42 @@ static void test_scene_hold()
 	CHECK(!pfg_scene_hold_step(&h, 0, 0, 0));
 }
 
+#ifndef PFG_R1
+// R3_DLSS_FG_BASE_GATE: warm-up after a load until the base is steady, resets across long gaps, 0 = old
+static void test_base_gate()
+{
+	const double t = 1000.0 / 60.0;
+	CHECK(pfg_gap_ms(t) == PFG_BASE_GAP_MIN_MS && pfg_gap_ms(1000.0 / 20.0) == 125.0);
+	pfg_base p{};
+	for (int i = 0; i < 20; ++i) CHECK(pfg_base_step(&p, 1, 0, 0, t, t) == PFG_BASE_WARMUP); // loading screen
+	// popping_run.log after the load: ~35 ms frames with 74-230 ms hitches; no generation in the first 3 s
+	int on_at = -1;
+	double ms = 0.0;
+	for (int i = 0; i < 400 && on_at < 0; ++i)
+	{
+		const double dt = (i % 40) == 5 ? 155.0 : 35.0;
+		ms += dt;
+		const int r = pfg_base_step(&p, 1, 1, 1, dt, t);
+		if (r != PFG_BASE_WARMUP) { CHECK(r == PFG_BASE_RESET); on_at = i; }
+	}
+	CHECK(on_at > 0 && ms >= PFG_BASE_WARM_MS); // a low base turns on after the timeout, at a frame without a gap
+	CHECK(pfg_base_step(&p, 1, 1, 1, 35.0, t) == PFG_BASE_ON);
+	CHECK(pfg_base_step(&p, 1, 1, 1, 155.0, t) == PFG_BASE_RESET); // a gap: reset, no interpolation across it
+	CHECK(pfg_base_step(&p, 1, 1, 1, t, t) == PFG_BASE_ON);
+	// short scene-less runs (cutscene frames without a scene, FSR 3) do not restart the warm-up
+	for (int i = 0; i < 50; ++i) pfg_base_step(&p, 1, i % 2, 1, t, t);
+	CHECK(pfg_base_step(&p, 1, 1, 1, t, t) == PFG_BASE_ON);
+	// a steady base at the target resumes after PFG_BASE_STEADY_FRAMES frames
+	for (int i = 0; i < 12; ++i) pfg_base_step(&p, 1, 0, 0, t, t);
+	unsigned n = 0;
+	while (pfg_base_step(&p, 1, 1, 1, t, t) == PFG_BASE_WARMUP) ++n;
+	CHECK(n == PFG_BASE_STEADY_FRAMES - 1);
+	// mode 0: always on
+	pfg_base o{};
+	for (int i = 0; i < 20; ++i) CHECK(pfg_base_step(&o, 0, 0, 0, 500.0, t) == PFG_BASE_ON);
+}
+#endif
+
 // R?_DLSS_FG_REAL_CAMERA: camera from a view-projection P * W (W: world -> view with a known pose)
 static void test_camera_from_vp()
 {
@@ -519,6 +556,69 @@ static void test_pair_nearest()
 }
 #endif
 
+#ifndef PFG_R1
+// RSX_DLSS_OBJMV_NEAREST_PAIR: same-type soldiers (one draw key) paired by their own transform constants, not draw order
+static void test_nearest_copy()
+{
+	// a soldier: its world translation (x, y, z) and yaw row; distance as om_nearest_xform's (L1, largest component)
+	struct sold { double x, y, z, r; };
+	const auto pick = [](const sold& cur, const std::vector<sold>& prev, uint32_t ord)
+	{
+		return r2om_nearest_pick(ord, 32, 4.0, [&](uint32_t k, double& l1, double& li) -> int
+		{
+			if (k >= prev.size()) return -1;
+			const double d[4] = { std::fabs(cur.x - prev[k].x), std::fabs(cur.y - prev[k].y), std::fabs(cur.z - prev[k].z), std::fabs(cur.r - prev[k].r) };
+			for (double v : d) { l1 += v; li = std::max(li, v); }
+			return 1;
+		});
+	};
+	const auto counts = [](int cur, int prev) { return r2om_trust_count_ok(cur - prev); };
+
+	// two soldiers crossing paths, drawn in the other order this frame: each finds its own previous copy
+	const std::vector<sold> prev2 = { { 0, 0, 0, 0.1 }, { 10, 0, 0, 0.9 } };
+	r2om_npick b = pick({ 9.8, 0, 0.1, 0.9 }, prev2, 0); // B drawn first (ordinal 0 = A's previous draw)
+	CHECK(b.clear && b.best == 1 && r2om_nearest_trust(b, 1.0));
+	r2om_npick a = pick({ 0.2, 0, 0.1, 0.1 }, prev2, 1);
+	CHECK(a.clear && a.best == 0 && r2om_nearest_trust(a, 1.0));
+	CHECK(counts(2, 2));
+	// ... at the crossing point (both within 4x of each other): ambiguous, the old pairing and guard
+	const std::vector<sold> prevx = { { 5, 0, 0, 0.5 }, { 5.5, 0, 0, 0.5 } };
+	r2om_npick x = pick({ 5.3, 0, 0, 0.5 }, prevx, 0);
+	CHECK(!x.clear && !r2om_nearest_trust(x, 1.0) && x.n == 2);
+	// identical transforms (no per-instance constants outside the palette): ambiguous
+	r2om_npick s = pick({ 5, 0, 0, 0.5 }, { { 5, 0, 0, 0.5 }, { 5, 0, 0, 0.5 } }, 1);
+	CHECK(!s.clear && s.ties == 2 && s.best == 1);
+	// a clear pair that moved more than physically possible: paired, not trusted
+	r2om_npick t = pick({ 3, 0, 0, 0.1 }, { { 0, 0, 0, 0.1 }, { 40, 0, 0, 0.1 } }, 1);
+	CHECK(t.clear && t.best == 0 && !r2om_nearest_trust(t, 1.0) && r2om_nearest_trust(t, 4.0));
+
+	// a spawn: one soldier last frame, the newcomer drawn first takes the only previous copy by draw order
+	const std::vector<sold> prev1 = { { 0, 0, 0, 0.1 } };
+	r2om_npick n = pick({ 10, 0, 0, 0.9 }, prev1, 0);
+	CHECK(!n.clear && n.n == 1 && !r2om_nearest_trust(n, 1.0)); // one copy: nothing to choose from (old rules)
+	CHECK(!counts(2, 1));                                        // and the frame's trust is revoked
+
+	// a despawn (one culled or switching LOD): the remaining soldier is clearly its own copy and keeps its trust
+	r2om_npick d = pick({ 0.1, 0, 0, 0.1 }, prev2, 0);
+	CHECK(d.clear && d.best == 0 && r2om_nearest_trust(d, 1.0));
+	CHECK(counts(1, 2) && counts(0, 3)); // fewer copies never revoke (no flicker); only a new one does
+	CHECK(!counts(3, 2));
+
+	// incomparable / NaN candidates skipped, an exact copy clear against any other
+	r2om_npick e = r2om_nearest_pick(0, 32, 4.0, [](uint32_t k, double& l1, double& li) -> int
+	{
+		if (k >= 3) return -1;
+		if (k == 0) return 0;
+		l1 = k == 1 ? std::nan("") : 0.0;
+		li = 0;
+		return 1;
+	});
+	CHECK(!e.clear && e.n == 1 && e.best == 2);
+	r2om_npick z = r2om_nearest_pick(2, 32, 4.0, [](uint32_t k, double& l1, double&) -> int { if (k >= 3) return -1; l1 = k == 2 ? 0.0 : 0.01; return 1; });
+	CHECK(z.clear && z.best == 2 && z.bd == 0);
+}
+#endif
+
 int main()
 {
 	test_legacy_equivalence();
@@ -533,6 +633,8 @@ int main()
 	test_deform();
 	test_vp_pick();
 	test_pair_nearest();
+	test_base_gate();
+	test_nearest_copy();
 #endif
 	std::printf("fg_logic_test: %d checks, %d failed\n", g_checks, g_fail);
 	return g_fail ? 1 : 0;
