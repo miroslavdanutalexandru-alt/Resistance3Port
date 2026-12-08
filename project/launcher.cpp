@@ -1339,6 +1339,13 @@ static void register_test_options()
                "take another's motion. On: each is matched with last frame's copy at its own position when that is "
                "unambiguous (Resistance 2 fix). Off: old behaviour. The picture itself is the same.",
                "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om1_make_vs: restore the output registers between the two vertex-program runs (ported from R2 2c670f2)
+    add_option(SEC_PC, "t_objmv_vs_reset", "Moving-object motion fix  (clean second shader run)",
+               "With DLSS / FSR object motion, moving and bending objects (grass, characters) are drawn with a copy of "
+               "their shader that also works out where they were last frame. The real run started with leftovers from "
+               "last frame's run, so values the shader writes only sometimes could be last frame's. On: the real run "
+               "starts clean, as on PS3 (Resistance 2 fix). Off: the old copy.",
+               "R3_OBJMV_VS_RESET", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2FrameGen.cpp fg_decide / VKR2FrameGenLogic.h pfg_base_step (ported from R2 0b608c7)
     add_option(SEC_PC, "t_fg_base_gate", "Frame Generation: wait for a steady frame rate after loading",
                "Right after a checkpoint loads the game runs slowly and hitches for a few seconds. Frame Generation "
