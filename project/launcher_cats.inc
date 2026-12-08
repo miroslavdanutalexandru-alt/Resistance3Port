@@ -15,7 +15,7 @@ static const CatGroup g_cat[] = {
     { P_GRAPHICS, "VIEW",                          "fov" },
     { P_GRAPHICS, "EFFECTS AND ACCESSIBILITY",     "fx_* colorblind" },
     { P_GRAPHICS, "RENDERER",                      "renderer" },
-    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur" },
+    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur lut lutmix texhd" },
     { P_UPSCALE,  "ANTI-ALIASING AND UPSCALING",   "fsr upscale dlsspreset sharpen objmv" },
     { P_UPSCALE,  "FRAME GENERATION AND LATENCY",  "dlss_fg fg_backend reflex latency" },
     { P_PERF,     "PROCESSOR",                     "cpu" },
@@ -24,12 +24,14 @@ static const CatGroup g_cat[] = {
     { P_CONTROLS, "CONTROLLER",                    "padbackend padglyphs nswap enterbtn rumble p1pad lightbar pad_disconnect_pause pad_southpaw" },
     { P_CONTROLS, "GYRO",                          "gyro gyrosens gyroinvy gyrospace gyrocal" },
     { P_CONTROLS, "LOCAL CO-OP",                   "coop p2pad p2kb" },
+    { P_CONTROLS, "PC REMASTER (OFF = PS3 LOOK)",  "sixaxis adtrig" },
     { P_CONTROLS, "CONTROLLER BUTTONS",            "padmap_*" },
     { P_AUDIO,    "SOUND",                         "volume audio_mono speakers audio_channels audio_buffer" },
     { P_AUDIO,    "IN THE BACKGROUND",             "background padbg" },
+    { P_AUDIO,    "PC REMASTER (OFF = PS3 LOOK)",  "spatial fullrange" },
     { P_UI,       "NOTIFICATIONS",                 "trophytoast trophystyle" },
     { P_UI,       "MOVIES",                        "cutscene_skip cutscene_skip_all skiphint" },
-    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
+    { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey benchclock benchwarm" },
     { P_UI,       "PHOTO MODE AND DISCORD",        "photo discord" },
     { P_ADVANCED, "TESTING: NEW FIXES  (ON = FIX, OFF = OLD)",
       "t_acc_buffers t_acc_strict t_acc_shaderprec t_acc_commitflush t_acc_adslate t_acc_avneighbour t_acc_avlazy t_zcull_mode t_zcull_exactfast t_ovlget_fast t_skinid t_skinedge t_sidpreload t_pipenorm t_pipesave t_shaderrecord t_pipedyn t_piperecent t_pipecold t_vpprecise t_skinfar t_msaa t_eqfar t_flickerab t_fxsmap t_fxsmapsurf t_animguard t_j403pop t_zcullapprox t_levelescape t_dofself t_dofdepth t_dofps3fix t_dofrecover t_dofgpukeep t_dofexactmt t_dofps3gate t_texexpiry t_mtseed t_pgs t_lsclear t_binkmc t_cull t_jobfill t_lrspin t_lrspinsite t_jobhelp t_njcheck t_ftexclude t_scalemin t_scalematch t_scenefit t_surftrim t_helperthreads t_reflex_auto t_occ_precise_hot t_zcull_find t_zcull_retire t_pushdesc t_flarehold t_flaresmooth t_flareavg t_query_fresh t_semfixseed t_inheritcycle t_evqdestroy t_locksleep t_sigpoll t_lwmutex t_levelpoll t_mmfast t_avmmexact t_fifochain t_sameskip t_fifodirect t_labelkick t_icallcache t_icall2way t_texrtreuse t_texhashfast t_rebarrings t_aahookfast t_rsxmt t_pushdelta t_split2steal t_nullfs t_fenvmemo t_zcullrecycle t_eqcutout t_eqcutloose t_eqnearowned t_fiforelink t_fxsmapall t_a2csoft t_zcull20198 t_depthdma20181 t_fpflowctrl20173 t_texun3d t_mtdrainidle t_offloadspin t_objmv_cache t_rtrcmpexact t_fgscenehold t_fgcutreset t_fgdoorcond t_fgholdhist t_fgdeformwarm t_objmv_skin_xform t_objmv_nearest_pair t_fg_base_gate t_flareratio t_eqmsaa t_eqmsaa_samplez t_skinidmsaa t_fmadds_fused t_fmas_exact t_farith_exact t_vmx_nj t_vexplog t_spu_xfloat t_waitflush t_subopt_keep t_lazyrb t_spu_fpmode t_spu_dpnear t_occnowait t_occnowaitslow t_padsteam t_tex_slot_memo t_pipe_memo_big t_occ_aa_samples t_lod_exact" },
@@ -97,6 +99,13 @@ static void layout_cat_groups(float x, float& y, float w, int page, bool first =
         if (g.page != page) continue;
         std::vector<int> rows;
         cat_each(g.keys, [&](int i) { rows.push_back(i); });
+        if (page == P_GRAPHICS && !strncmp(g.head, "PC REMASTER", 11)) {
+            // the handheld preset is a button, so this group is shown even when no remaster row exists
+            if (rows.empty()) { if (!first) y += SF(18); first = false; deco(D_H2, RectF(x, y, w, SF(22)), g.head); y += SF(26); }
+            else cat_group(x, y, w, g.head, rows, first);
+            layout_remaster_graphics_buttons(x, y, w);
+            continue;
+        }
         cat_group(x, y, w, g.head, rows, first);
     }
     if (page == P_ADVANCED) {
