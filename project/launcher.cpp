@@ -1235,6 +1235,12 @@ static void register_test_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R3_DLSS_FG_BASE_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R3_DLSS_FG_RECREATE_OFF (R2 parity)
+    add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
+               "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "
+               "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
+               "for the rebuild and back on with the next frame. Off: the old behaviour.",
+               "R3_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
