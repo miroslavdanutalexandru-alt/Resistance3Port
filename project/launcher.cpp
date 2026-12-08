@@ -990,6 +990,12 @@ static void register_test_options()
                "functions it called recently instead of searching the whole function list every time. Same "
                "functions are called; only the search is skipped. Off: search every time (old).",
                "PPU_ICALL_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // ppu_loader.cpp ppu_lookup_icall: 2-way per-thread indirect-call hit cache (PPU_ICALL_2WAY)
+    add_option(SEC_PC, "t_icall2way", "Game function call cache with two slots  (performance)",
+               "Each game thread remembers the functions it called recently. On: every cache slot holds two "
+               "functions, so two often-used functions no longer push each other out and the long search runs "
+               "less often. Same functions are called. Off: one function per slot (old).",
+               "PPU_ICALL_2WAY", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
