@@ -36,7 +36,7 @@ static const CatGroup g_cat[] = {
       "t_frametime t_hitchlog t_fgdiag t_probediag t_animlog t_j403log t_njstats t_waitstat t_vramlog t_gpupass t_vrambudget t_levelend" },
     { P_ADVANCED, "START-UP",                      "skipintro" },
     { P_ADVANCED, "CHEATS (SINGLE PLAYER)",        "cheat_god cheat_ammo cheat_grenades cheat_keys unlock_all" },
-    { P_ADVANCED, "MODS AND TEXTURES",             "mods texpack texdump hdui" },
+    { P_ADVANCED, "MODS AND TEXTURES",             "mods texpack texdump hdui adtrig" },
     { P_ADVANCED, "SAVES",                         "savedir savebackup" },
     { P_ADVANCED, "CPU THREADS",                   "pcores threadprio" },
     { P_ADVANCED, "UPDATES",                       "updates" },
