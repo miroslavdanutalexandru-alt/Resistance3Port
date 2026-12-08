@@ -703,6 +703,13 @@ static void register_test_options()
                "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
                "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
                "PS3_SPU_ACCURATE_XFLOAT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // lv2_register.c lv2_spu_run_fb_sync (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_fpmode", "CPU maths: SPU float mode for SPU code on game threads (as on a PS3)",
+               "Accuracy fix. SPU co-processor maths rounds toward zero and turns extremely small numbers into zero. "
+               "Every SPU thread is set up that way, but SPU code that the port re-runs on a game (PowerPC) thread, "
+               "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
+               "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
+               "PS3_SPU_FP_MODE_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
