@@ -362,6 +362,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Audio › Sound | Audio buffer | **Auto** (100 ms; 150 ms under 12 CPU threads), 80, 100, 150, 200 ms | `PORT_AUDIO_BUFFER_MS` |
 | Audio › Sound | Headphone 3D audio (remaster) | **Off**, On | `PORT_SPATIAL_AUDIO` (`1`): the 7.1 mix through Windows Spatial Sound (choose Windows Sonic / Dolby Atmos / DTS Headphone:X in Windows); falls back to the normal output |
 | Audio › Sound | Full dynamic range (remaster) | **Off**, On | `PORT_AUDIO_FULL_RANGE` (`1`): fixed -6 dB headroom before the port's peak limiter (the game has no compressor), so loud scenes stop pumping; quieter overall |
+| Advanced › Mods and textures | DualSense adaptive triggers (remaster) | **Off**, On | `PAD_ADAPTIVE_TRIGGERS` (`1`): PS5 controller only, R2 resistance wall and light L2 during play; cleared in menus, pause, on disconnect and at exit |
 | Interface & Notifications › Overlays | Performance overlay | **Off (F3 shows it)**, On at start, Disabled | `R2_OVERLAY` (unset / `1` / `0`) |
 | Interface & Notifications › Overlays | Frame-time graph, UI scale | **On**, Off / **Auto**, 75 % … 200 % | `PORT_OVERLAY_GRAPH` (`0`), `PORT_UI_SCALE` |
 | Interface & Notifications › Notifications | Trophy notifications | **On**, Off | `R2_TROPHY_TOAST` (`0` = off) |
