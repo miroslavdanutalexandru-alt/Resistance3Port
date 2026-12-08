@@ -711,6 +711,20 @@ static void register_test_options()
                "still ordinary numbers there. The PC version clamped them to the largest PC float. Now those rare values are "
                "computed exactly as on a PS3 (RPCS3's Accurate xfloat); ordinary maths is unchanged. On: like a PS3. Off: clamp, as before.",
                "PS3_SPU_ACCURATE_XFLOAT", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // lv2_register.c lv2_spu_run_fb_sync (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_fpmode", "CPU maths: SPU float mode for SPU code on game threads (as on a PS3)",
+               "Accuracy fix. SPU co-processor maths rounds toward zero and turns extremely small numbers into zero. "
+               "Every SPU thread is set up that way, but SPU code that the port re-runs on a game (PowerPC) thread, "
+               "e.g. after the game sends a message to an SPU worker that had already finished, used the PC's "
+               "rounding instead. On: SPU rounding there too. Off: PC rounding, as before.",
+               "PS3_SPU_FP_MODE_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_helpers.h spu__dp_enter (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpnear", "CPU maths: SPU double precision rounds to nearest (as on a PS3)",
+               "Accuracy fix. The SPU co-processors round their rare double-precision maths to nearest, like a PC. "
+               "The port runs SPU code with round-toward-zero (correct for their single-precision maths), which also "
+               "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
+               "Off: truncate, as before.",
+               "PS3_SPU_DP_NEAREST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
@@ -998,6 +1012,12 @@ static void register_test_options()
                "functions it called recently instead of searching the whole function list every time. Same "
                "functions are called; only the search is skipped. Off: search every time (old).",
                "PPU_ICALL_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // ppu_loader.cpp ppu_lookup_icall: 2-way per-thread indirect-call hit cache (PPU_ICALL_2WAY)
+    add_option(SEC_PC, "t_icall2way", "Game function call cache with two slots  (performance)",
+               "Each game thread remembers the functions it called recently. On: every cache slot holds two "
+               "functions, so two often-used functions no longer push each other out and the long search runs "
+               "less often. Same functions are called. Off: one function per slot (old).",
+               "PPU_ICALL_2WAY", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // r2rsx_bridge.cpp / rsx_utils.h (RPCS3 #15991): small render targets unscaled above 1x
     // r2rsx_bridge.cpp (#33): approximate ZCULL counts by default on CPUs with fewer than 6 cores
     add_option(SEC_PC, "t_zcullapprox", "Audio stutter fix on 4-core CPUs (#33)",
@@ -1075,6 +1095,13 @@ static void register_test_options()
                "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
                "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
                "RSX_HOSTLABEL_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKPresent.cpp port_subopt_rebuild R3_SUBOPT_KEEP (VK_SUBOPTIMAL_KHR with an unchanged window: no swapchain rebuild)
+    add_option(SEC_PC, "t_subopt_keep", "Keep presenting when a notification or overlay appears",
+               "When Windows shows a notification, the volume overlay or another overlay, the graphics driver can report "
+               "the window picture as no longer ideal although its size has not changed. The renderer then rebuilt the "
+               "window picture, which waits for the graphics card (a hitch). On: it keeps presenting and rebuilds only when "
+               "the window size changed, or if the report lasts 240 frames in a row. Off: the old behaviour (as RPCS3).",
+               "R3_SUBOPT_KEEP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXThread.cpp R2_ZCULL_EXACTFAST (deferred labels with relaxed ZCULL)
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "The renderer tells the game it has finished a batch of drawing only once the visibility results "
@@ -1203,13 +1230,33 @@ static void register_test_options()
                "RSX_DLSS_OBJMV_COND", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_fgholdhist", "Frame Generation: own motion for objects moving every other frame",
                "Objects the game animates at 30 Hz (doors, machinery) lost their motion history on their still frames, so "
-               "each move got the camera's motion and ghosted (Resistance 2 fix). Needs Object motion vectors on. "
-               "Off: old behaviour.",
+               "each move got the camera's motion and ghosted (Resistance 2 fix; now also with RSX_AA_OBJMV_DEFER=0). Needs Object "
+               "motion vectors on. Off: old behaviour.",
                "RSX_AA_OBJMV_DEFER_HOLD_HIST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_fgdeformwarm", "Frame Generation: own motion for swaying foliage",
                "Foliage whose shape the game rewrites only now and then had no previous copy when it started to sway, so it "
                "got the camera's motion and smeared (Resistance 2 fix). Needs Object motion vectors on. Off: old behaviour.",
                "RSX_DLSS_OBJMV_DEFORM_WARM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_classify (indexed branch): RSX_DLSS_OBJMV_SKIN_XFORM (ported from R2 46b55c2)
+    add_option(SEC_PC, "t_objmv_skin_xform", "Frame generation: weapon / character ghosting fix  (own motion)",
+               "The first-person weapon and arms (bob, sway, aim) and characters moved without a new pose that frame got "
+               "the camera's motion, so frame generation left ghosts around them (Resistance 2 fix). On: their own motion. "
+               "Off: old behaviour. The picture itself is the same.",
+               "RSX_DLSS_OBJMV_SKIN_XFORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_nearest_xform: RSX_DLSS_OBJMV_NEAREST_PAIR (ported from R2 ff6c29b / df5a6eb)
+    add_option(SEC_PC, "t_objmv_nearest_pair", "Frame generation: same-type enemy ghosting fix  (nearest copy)",
+               "Enemies of the same type were matched with last frame by the order the game drew them, so one could "
+               "take another's motion. On: each is matched with last frame's copy at its own position when that is "
+               "unambiguous (Resistance 2 fix). Off: old behaviour. The picture itself is the same.",
+               "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_decide / VKR2FrameGenLogic.h pfg_base_step (ported from R2 0b608c7)
+    add_option(SEC_PC, "t_fg_base_gate", "Frame Generation: wait for a steady frame rate after loading",
+               "Right after a checkpoint loads the game runs slowly and hitches for a few seconds. Frame Generation "
+               "made in-between frames from real frames far apart in time, and far-away characters and objects "
+               "could vanish for a moment. On: after a loading screen, Frame Generation waits until the frame rate "
+               "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
+               "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
+               "R3_DLSS_FG_BASE_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
