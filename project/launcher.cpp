@@ -1073,6 +1073,13 @@ static void register_test_options()
                "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
                "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
                "RSX_HOSTLABEL_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKPresent.cpp port_subopt_rebuild R3_SUBOPT_KEEP (VK_SUBOPTIMAL_KHR with an unchanged window: no swapchain rebuild)
+    add_option(SEC_PC, "t_subopt_keep", "Keep presenting when a notification or overlay appears",
+               "When Windows shows a notification, the volume overlay or another overlay, the graphics driver can report "
+               "the window picture as no longer ideal although its size has not changed. The renderer then rebuilt the "
+               "window picture, which waits for the graphics card (a hitch). On: it keeps presenting and rebuilds only when "
+               "the window size changed, or if the report lasts 240 frames in a row. Off: the old behaviour (as RPCS3).",
+               "R3_SUBOPT_KEEP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXThread.cpp R2_ZCULL_EXACTFAST (deferred labels with relaxed ZCULL)
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "The renderer tells the game it has finished a batch of drawing only once the visibility results "
