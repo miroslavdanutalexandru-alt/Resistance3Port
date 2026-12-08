@@ -1360,6 +1360,13 @@ static void register_test_options()
                "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
                "for the rebuild and back on with the next frame. Off: the old behaviour.",
                "R3_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_present + VKPresent.cpp port_subopt_rebuild: R3_DLSS_FG_VSYNC_RECHECK (R2 parity)
+    add_option(SEC_PC, "t_fg_vsync_recheck", "Frame Generation: keep V-Sync when the driver reports it late",
+               "DLSS Frame Generation asked once, at start-up, whether it can run with V-Sync; the driver can answer "
+               "'no' that early, and V-Sync was then replaced by tearing for the whole session. On: it asks again when "
+               "the swapchain is made and once Frame Generation runs, and restores V-Sync if it is available (Resistance 2 fix). "
+               "Off: the old behaviour. FSR 3 is not affected.",
+               "R3_DLSS_FG_VSYNC_RECHECK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
