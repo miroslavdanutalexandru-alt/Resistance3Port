@@ -268,6 +268,13 @@ static void register_options()
                "ghosting and smearing. Cons: a small GPU cost; cloth and other dynamic meshes only get partial motion. "
                "Off uses camera motion only.",
                "RSX_DLSS_OBJMV", { {"Off", "0"}, {"On", "1"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp RSX_FSR_FX_REACTIVE: effect-draw coverage as FSR 3.1's reactive mask (remaster, opt-in)
+    add_option(SEC_RENDER_QUALITY, "fsr_fxreactive", "FSR: steadier smoke and sparks (reactive mask)",
+               "FSR only (Anti-aliasing = AMD FSR). On: smoke, fire, sparks and muzzle flashes are marked in FSR's "
+               "reactive mask, as Resistance 1 does and DLSS already gets, so FSR leans on the current frame there "
+               "instead of dragging them along the surface behind them (less smearing and trailing). In Resistance 3 the effect test also catches some blended decals, which can look less stable. "
+               "Off: as before.",
+               "RSX_FSR_FX_REACTIVE", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "dlsspreset", "DLSS preset",
                "Which DLSS model to use (bundled SDK presets). Auto: the CNN model E on RTX 20/30 cards, NVIDIA's "
                "choice on newer ones. NVIDIA default: K (transformer) for DLAA / Quality / Balanced, M for "

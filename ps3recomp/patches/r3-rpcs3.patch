@@ -35330,10 +35330,10 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..9195195
+index 0000000..8f564fa
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13221 @@
+@@ -0,0 +1,13227 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -35745,6 +35745,11 @@ index 0000000..9195195
 +		// blotches and shimmer under camera motion (regression from the 11-18 default 1; clean with RSX_AA_JITTER=0 or
 +		// DLSS off). 1: opt back in (smoke/dust/spark sprites stop smearing while still). 0: off, no extra GPU work.
 +		bool fx_mask = false;
++		// RSX_FSR_FX_REACTIVE (remaster, opt-in; default 0 = old): the same effect-draw coverage (smoke, fire, sparks,
++		// muzzle flashes; PORT_DLSS_BIAS_MASK_VALUE) also goes to FSR 3.1 as its reactive mask, as R1 hands its FSR the
++		// reactive mask of blended draws; FSR then leans on the current frame there instead of dragging the particles
++		// along the motion of the surface behind them. Independent of PORT_DLSS_BIAS_MASK (which is DLSS's).
++		bool fsr_fx = false;
 +		float fx_value = 0.6f;
 +		float fx_add_value = -1.f; // PORT_DLSS_BIAS_MASK_ADD_VALUE: additive effects (pdq_is_additive); < 0: fx_value
 +		bool fx_dilate = true;     // PORT_DLSS_BIAS_MASK_DILATE (default 1): 3x3 max of the effect coverage (sub-pixel motes)
@@ -36257,6 +36262,7 @@ index 0000000..9195195
 +			unit("RSX_DLSS_BIAS_DYN", r.bias_dyn);
 +			unit("RSX_DLSS_BIAS_NEW", r.bias_new);
 +			r.fx_mask = pdq_env_int("PORT_DLSS_BIAS_MASK", 0) != 0;
++			r.fsr_fx = pdq_env_int("RSX_FSR_FX_REACTIVE", 0) != 0;
 +			unit("PORT_DLSS_BIAS_MASK_VALUE", r.fx_value);
 +			unit("PORT_DLSS_BIAS_MASK_ADD_VALUE", r.fx_add_value);
 +			r.fx_dilate = pdq_env_int("PORT_DLSS_BIAS_MASK_DILATE", 1) != 0;
@@ -41782,7 +41788,7 @@ index 0000000..9195195
 +			if (!st.cur_jit) st.fol_eq_unjit++;
 +		}
 +		if (!st.cur_jit && r2cfg().jit_equal && dtest && regs->depth_func() == rsx::comparison_function::equal) st.cur_jit = true;
-+		if (r2cfg().fx_mask && rt_addr == st.scene_rt && (st.backend == 0 || st.backend == 2) && !st.fx_unsupported)
++		if (((r2cfg().fx_mask && (st.backend == 0 || st.backend == 2)) || (r2cfg().fsr_fx && st.backend == 1)) && rt_addr == st.scene_rt && !st.fx_unsupported)
 +		{
 +			// PORT_DLSS_BIAS_MASK: the same rule as R1's FSR reactive mask, minus depth-writing blends (their camera
 +			// motion comes from the depth); redrawn into the coverage target by r2aa_objmv_after_draw
@@ -44253,7 +44259,7 @@ index 0000000..9195195
 +					"scene pass continued (scene pair rebound first) %u, run at a later bind that failed the checks %u", st.stat_defer, st.stat_defer_run, st.stat_defer_cancel, st.stat_defer_abort);
 +			st.stat_defer = st.stat_defer_run = st.stat_defer_cancel = st.stat_defer_abort = 0;
 +			st.om_repaired = 0;
-+			if (r2cfg().fx_mask)
++			if (r2cfg().fx_mask || r2cfg().fsr_fx)
 +			{
 +				r2log("PORT_DLSS_BIAS_MASK: %llu effect draws redrawn, %llu skipped/pending, mask used in %llu frames",
 +					static_cast<unsigned long long>(st.fx_tot_draws), static_cast<unsigned long long>(st.fx_tot_skipped),
@@ -46662,7 +46668,7 @@ index 0000000..9195195
 +	static const int fsr_reactive = [] { const char* e = std::getenv("RSX_FSR_REACTIVE"); return (e && *e) ? std::atoi(e) : 0; }();
 +	const bool use_mask_old = r2cfg().mask && ((st.backend == 2 && g_dlss.set_mask) || (st.backend == 1 && fsr_reactive > 0));
 +	// PORT_DLSS_BIAS_MASK: this frame's effect draws were redrawn into fx_img (same depth target); max'ed into the mask after prep
-+	const bool fx_used = r2cfg().fx_mask && st.backend == 2 && g_dlss.set_mask && st.fx_img && st.fx_frame == st.frame && st.fx_ds == ds && !reset;
++	const bool fx_used = ((r2cfg().fx_mask && st.backend == 2 && g_dlss.set_mask) || (r2cfg().fsr_fx && st.backend == 1)) && st.fx_img && st.fx_frame == st.frame && st.fx_ds == ds && !reset;
 +	const bool use_mask = use_mask_old || fx_used;
 +	// opts2.x: 0 no mask, 1 + RSX_DLSS_MASK_THIN (neighbours at the same depth a masked pixel needs)
 +	pc[24] = (use_mask_old && st.depth_prev_valid && !reset) ? 1.f + static_cast<float>(r2cfg().mask_thin) : 0.f;
