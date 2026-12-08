@@ -1,0 +1,249 @@
+/*
+ * R3_NATIVE: native-renderer run markers and the word-oracle model of the record runs (tmp NATIVE_RE.md §14; the R3
+ * port of R2's r2_native.cpp, §6.1 / §9).
+ *
+ * Around every record-run callback of the bucket dispatcher 006C28E4 (cb(records, n): kind 2, the OPD at the first
+ * record's +0xC, and kind 1, the bucket's override OPD at renderer + 0xA8 + 0x1C * bucket, which is how the tie
+ * pre-pass 007867A0 of buckets 2 / 4 / 0xD runs) the hooks in tools\hooks\r3.json write two NV4097 NO_OPERATION
+ * packets into the game's own command buffer:
+ *
+ *   begin: 0x40000000 | 5 << 18 | 0x0100, 'NATV', 1 << 31 | cap << 30 | bucket << 16 | run, emitter (the callback's
+ *          address), seq, frame. With R3_FIFO_DIFF capturing this frame cap = 1 and seq / frame are the callback's
+ *          fifodiff_index.csv seq and frame (else 0), so the oracle's passes join the FIFO-diff records.
+ *   end:   0x40000000 | 2 << 18 | 0x0100, 'NATV', 0 << 31 | bucket << 16 | run
+ *
+ * The RSX side (VKR3Native.cpp, R3_NATIVE as well) sees them in FIFO order between the run's draws.
+ *
+ *   R3_NATIVE=0 / unset   off (default): each hook is one predicted branch on g_r3nv_on, nothing is written
+ *   R3_NATIVE=1           markers only
+ *   R3_NATIVE=shadow      markers + the shadow-mode oracle on the RSX side; with R3_FIFO_DIFF capturing, also the
+ *                         word-oracle records <R3_FIFO_DIFF dir>\ncs_f<frame>.txt of the modelled families (table
+ *                         k_families below; checked by tools\diag\word_oracle_r3.py)
+ *   R3_NATIVE_BUCKETS=<list>   optional: only these bucket ids, e.g. "2,4,0x23-0x24" (default all)
+ *   R3_NATIVE_EMIT=1      shadow: also hand the records to the RSX side (r3nv_push_run, r3_native_rec.h)
+ *   R3_NATIVE_RECORD=<dir>     shadow: records for every modelled run (implies R3_NATIVE_EMIT), keyed by an own seq
+ *                         0x80000000 | n that the markers carry (cap = 1) instead of the FIFO-diff seq
+ *
+ * The markers take 36 bytes of the command buffer per run; they are skipped when the room to the buffer's low-water
+ * end [0x012D70A4] is short (the guest's own loops stop at 0x8000 bytes of room). The end marker only follows a
+ * written begin marker.
+ */
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <cstdio>
+#include <mutex>
+#include <atomic>
+#include <string>
+#include <vector>
+#include "ppu_recomp.h"
+#include "r3_native_ncs.h"
+
+extern "C" int g_r3nv_on;
+int g_r3nv_on = 0;
+
+extern "C" int g_r3fd_on;
+extern "C" uint32_t r3fd_cur_seq(uint32_t* frame);   /* r3_fifodiff.cpp */
+extern "C" const char* r3fd_dir(void);               /* r3_fifodiff.cpp: the R3_FIFO_DIFF folder */
+
+using namespace r3nv;
+
+/* the RSX side (VKR3Native.cpp) defines r3nv_push_run; without it the records go nowhere */
+extern "C" void r3nv_push_run_none(uint32_t, const r3nv_ndraw*, uint32_t) {}
+#pragma comment(linker, "/alternatename:r3nv_push_run=r3nv_push_run_none")
+
+namespace {
+
+int g_shadow = 0, g_emit = 0, g_record = 0;
+std::atomic<uint32_t> g_rec_seq{0};
+uint8_t g_buckets[256];
+uint32_t g_run = 0;
+uint32_t g_open_bucket = ~0u, g_open_run = 0;
+
+/* one line per family: the callback's address -> its model */
+struct Family { uint32_t emitter; family_fn fn; };
+const Family k_families[] = {
+    { 0x007867A0u, tie_prepass },   /* tie pre-pass, buckets 2 / 4 / 0xD (r3_native_tie.cpp) */
+};
+
+inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+
+bool emit(const uint32_t* w, uint32_t n)
+{
+    const uint32_t c = ld32(GCTX_PTR);
+    if (!ea_ok(c)) return false;
+    const uint32_t cur = ld32(c + 8), lim = ld32(FIFO_LIMIT);
+    if (!ea_ok(cur) || !ea_ok(lim) || cur + 4 * n + 0x1000 > lim || cur + 4 * n < cur) return false;
+    for (uint32_t i = 0; i < n; i++) st32(cur + 4 * i, w[i]);
+    st32(c + 8, cur + 4 * n);
+    return true;
+}
+
+void parse_buckets(const char* s)
+{
+    memset(g_buckets, 0, sizeof g_buckets);
+    while (s && *s) {
+        char* e = nullptr;
+        unsigned long a = strtoul(s, &e, 0), b = a;
+        if (e == s) break;
+        if (*e == '-') { const char* t = e + 1; b = strtoul(t, &e, 0); if (e == t) b = a; }
+        for (unsigned long i = a; i <= b && i < 256; i++) g_buckets[i] = 1;
+        s = e;
+        while (*s == ',' || *s == ' ' || *s == ';') s++;
+    }
+}
+
+struct Init {
+    Init()
+    {
+        const char* e = getenv("R3_NATIVE");
+        if (!e || !*e || *e == '0' || !_stricmp(e, "off")) return;
+        memset(g_buckets, 1, sizeof g_buckets);
+        if (const char* b = getenv("R3_NATIVE_BUCKETS")) if (*b) parse_buckets(b);
+        g_r3nv_on = 1;
+        g_shadow = !_stricmp(e, "shadow");
+        if (const char* m = getenv("R3_NATIVE_EMIT")) g_emit = g_shadow && *m && *m != '0';
+        if (const char* r = getenv("R3_NATIVE_RECORD")) if (g_shadow && *r) g_record = g_emit = 1;
+    }
+} s_init;
+
+struct NcsFile { FILE* f = nullptr; uint32_t frame = 0xFFFFFFFFu; } g_ncs;
+
+void ncs_open(uint32_t frame)
+{
+    if (g_ncs.frame == frame && g_ncs.f) return;
+    if (g_ncs.f) { fclose(g_ncs.f); g_ncs.f = nullptr; }
+    g_ncs.frame = frame;
+    char path[512];
+    snprintf(path, sizeof path, "%s\\ncs_f%06u.txt", r3fd_dir(), frame);
+    g_ncs.f = fopen(path, "w");
+    if (g_ncs.f) fputs("# R2NCS 1\n# R3 (project/r3_native.cpp)\n", g_ncs.f);
+}
+
+void model(ppu_context* ctx, family_fn fn, uint32_t bucket, uint32_t emitter, uint32_t fseq, uint32_t frame, uint32_t seq)
+{
+    static std::mutex mu;   /* 006C28E4 single-threaded is unverified */
+    std::lock_guard<std::mutex> lk(mu);
+    if (fseq) ncs_open(frame);
+    Ncs s;
+    s.records = g_emit != 0;
+    s.start();
+    fn(ctx, bucket, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], s);
+    s.finish();
+    if (g_emit && !s.unsupported) r3nv_push_run(seq, s.nd.data(), (uint32_t)s.nd.size());
+    if (!fseq || !g_ncs.f) return;
+    fprintf(g_ncs.f, "run seq %u bucket 0x%02X emitter 0x%08X draws %u%s\n%s", fseq, bucket & 0xFF, emitter,
+            (uint32_t)s.draws.size(), s.unsupported ? " unsupported" : "", s.text().c_str());
+    fflush(g_ncs.f);
+}
+
+} // namespace
+
+/* ---- Ncs: draws -> tokens / records ---- */
+namespace r3nv {
+
+static void tok(std::string& s, const char* fmt, uint32_t a, uint32_t b = 0)
+{
+    char t[64];
+    snprintf(t, sizeof t, fmt, a, b);
+    s += ' ';
+    s += t;
+}
+
+void Ncs::draw(uint32_t first, uint32_t cnt, bool deferred)
+{
+    Draw& d = draws.emplace_back();
+    char hb[48];
+    snprintf(hb, sizeof hb, "d %u", (uint32_t)draws.size() - 1);
+    d.tok = hb;
+    for (const auto& [m, v] : reg) tok(d.tok, "%04X=%08X", m, v);
+    if (has_vpw) tok(d.tok, "vpw=%X:%08X", vpw_n, vpw_h);
+    for (const auto& [id, v] : c) {
+        snprintf(hb, sizeof hb, " c%u=%08X,%08X,%08X,%08X", id, v[0], v[1], v[2], v[3]);
+        d.tok += hb;
+    }
+    if (deferred) d.tok += " draw=05:I:?";
+    else {
+        d.tok += " draw=05:I:";
+        if (!cnt) d.tok += "-";
+        for (uint32_t k = 0; k < cnt; k += 256) {
+            snprintf(hb, sizeof hb, "%s%X+%X", k ? "," : "", (first + k) & 0xFFFFFFu, cnt - k < 256 ? cnt - k : 256u);
+            d.tok += hb;
+        }
+    }
+    d.clr.swap(pend_clr);
+    d.unp = unp;
+    unp = false;
+    if (!records) return;
+    r3nv_ndraw& r = nd.emplace_back();
+    memset(&r, 0, sizeof r);
+    auto has = [&](uint32_t m, uint32_t& out) { const auto it = reg.find(m); if (it == reg.end()) return false; out = it->second; return true; };
+    uint32_t dummy = 0;
+    has(0x1738, r.r1738);
+    r.flags = (deferred ? R3NV_D_DEFERRED : 0u) | (d.unp ? R3NV_D_UNP : 0u) |
+              (has(0x1690, r.r1690) ? R3NV_D_HAS1690 : 0u) |
+              (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R3NV_D_HAS181C : 0u) |
+              (has(0x1834, r.r1834) ? R3NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R3NV_D_HAS183C : 0u) |
+              (has(0x1E98, dummy) ? R3NV_D_COND : 0u);
+    r.first = first & 0xFFFFFFu;
+    r.count = cnt;
+    for (const auto& [id, v] : c) {
+        if (r.nc == R3NV_MAX_C) { r.flags |= R3NV_D_COVF; break; }
+        r.cid[r.nc] = (uint16_t)id; memcpy(r.cv[r.nc], v.data(), 16); r.nc++;
+    }
+    for (const auto& [m, v] : reg) {
+        if (r.nw == R3NV_MAX_W) { r.flags |= R3NV_D_WOVF; break; }
+        r.wm[r.nw] = (uint16_t)m; r.wv[r.nw] = v; r.nw++;
+    }
+}
+
+void Ncs::finish()
+{
+    if (!records) return;
+    for (size_t i = 0; i < draws.size() && i < nd.size(); i++) {
+        if (!draws[i].clr.empty()) nd[i].flags |= R3NV_D_CLR;
+        if (!draws[i].rep.empty()) { nd[i].flags |= R3NV_D_REP; nd[i].rep = draws[i].rep.back(); }
+    }
+}
+
+std::string Ncs::text() const
+{
+    std::string out;
+    for (const Draw& d : draws) {
+        out += d.tok;
+        for (uint32_t v : d.clr) tok(out, "clr=%X", v);
+        for (uint32_t v : d.rep) tok(out, "rep=%08X", v);
+        if (d.unp) out += " unp=flags";
+        out += '\n';
+    }
+    return out;
+}
+
+} // namespace r3nv
+
+/* 006C28E4, before / after a record-run callback cb(records, n) (kinds 1 and 2; R_28 the bucket, opd the callback's
+   OPD). The begin hook runs after r3fd_cb, so the FIFO-diff callback seq is known. */
+extern "C" void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd)
+{
+    const uint32_t b = bucket & 0xFF;
+    if (begin) {
+        g_open_bucket = ~0u;
+        if (bucket > 0x3FFF || !g_buckets[b]) return;
+        const uint32_t run = g_run++ & 0xFFFF;
+        const uint32_t emitter = ea_ok(opd) ? ld32(opd) : 0;
+        uint32_t fd_frame = 0;
+        const uint32_t fseq = g_r3fd_on ? r3fd_cur_seq(&fd_frame) : 0;
+        const uint32_t seq = g_record ? 0x80000000u | (g_rec_seq++ & 0x7FFFFFFFu) : fseq;
+        if (g_shadow && seq)
+            for (const Family& f : k_families)
+                if (f.emitter == emitter) { model(ctx, f.fn, bucket, emitter, fseq, fd_frame, seq); break; }
+        const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
+                                emitter, seq, fd_frame };
+        if (emit(w, 6)) { g_open_bucket = bucket; g_open_run = run; }
+    } else {
+        if (g_open_bucket != bucket) return;
+        g_open_bucket = ~0u;
+        const uint32_t w[3] = { 0x40000000u | 2u << 18 | 0x0100u, 0x4E415456u, bucket << 16 | g_open_run };
+        emit(w, 3);
+    }
+}

@@ -1,0 +1,50 @@
+# Offline NCS harness for R3 (NATIVE_RE 14): extract the lifted tie pre-pass, build ncs_harness.exe, run it on the
+# game image + synthetic data, check with word_oracle_r3.py. Nothing here boots the game or touches the build tree;
+# outputs go to tools\diag\ncs_harness_r3\gen\ and out\.
+# usage: run_harness.ps1 [-Elf <EBOOT.elf>] [-NoExtract] [-Src <model source dir>]
+param(
+    [string]$Elf = "",
+    [switch]$NoExtract,
+    [string]$Src = ""   # folder with the r3_native*.cpp / .h model sources (default project\; mut_test.ps1 passes mutated copies)
+)
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$root = (Resolve-Path "$here\..\..\..").Path
+$gen = Join-Path $here 'gen'
+$out = Join-Path $here 'out'
+New-Item -ItemType Directory -Force $gen, $out | Out-Null
+Get-ChildItem $out -File | Remove-Item -Force
+if (-not $Elf) {
+    $Elf = @("$root\game\EBOOT.elf", "D:\Games\Resistance3Port\game\EBOOT.elf") | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
+if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0
+    if ($LASTEXITCODE) { throw 'extract failed' }
+}
+$inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
+$flags = '/nologo /O1 /EHsc -std:c++20 -MD -fno-strict-aliasing -fwrapv /GS- -w -DNDEBUG -DPPU_NO_INLINE_LOADS -DPPU_NO_INLINE_STORES'
+if (-not $Src) { $Src = "$root\project" }
+$bat = Join-Path $gen 'build.bat'
+$lobj = "$gen\lifted.obj"
+$relift = -not (Test-Path $lobj) -or (Get-Item "$gen\lifted.cpp").LastWriteTime -gt (Get-Item $lobj).LastWriteTime
+@"
+@call "$root\tools\toolchain_env.bat" >nul
+cd /d "$gen"
+$(if ($relift) { "clang-cl $flags $inc /c `"$gen\lifted.cpp`" /Fo`"$lobj`" || exit /b 1" })
+clang-cl $flags -I"$Src" $inc /c "$Src\r3_native.cpp" /Fo"$gen\r3_native.obj" || exit /b 1
+clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie.cpp" /Fo"$gen\r3_native_tie.obj" || exit /b 1
+clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+"@ | Set-Content -Encoding ascii $bat
+& $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
+if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
+$env:R3_NATIVE = 'shadow'
+$env:R3_NATIVE_EMIT = '1'
+Remove-Item Env:R3_NATIVE_RECORD, Env:R3_NATIVE_BUCKETS -ErrorAction SilentlyContinue
+& "$gen\ncs_harness.exe" $out $Elf
+$hx = $LASTEXITCODE
+python "$root\tools\diag\word_oracle_r3.py" $out --out "$out\report.txt"
+$ox = $LASTEXITCODE
+"harness exit $hx, word_oracle_r3 exit $ox (report: $out\report.txt)"
+exit ($hx -bor $ox)
