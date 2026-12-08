@@ -153,7 +153,7 @@ All of these are also in game (**F9**, *More PC Options*) and apply at once. The
 | Gyro vertical | **Normal**, Inverted | `PAD_GYRO_INVERT_Y=1` (on top of the game's own invert setting) |
 | Gyro turning axis | **Controller**, Player | `PAD_GYRO_SPACE=local\|player` (player = yaw around gravity, works flat or upright) |
 | Gyro calibration | **On connect**, Off | `PAD_GYRO_CALIBRATE=0` turns off the 1 s still-calibration |
-| Sixaxis motion (remaster) | **Off**, On | `PAD_SIXAXIS=1` sends the pad's real accelerometer / gyro to the game's Sixaxis words (tilt / shake prompts); SDL3 controllers only |
+| Sixaxis motion (remaster; launcher *Controls › PC remaster*) | **Off**, On | `PAD_SIXAXIS=1` sends the pad's real accelerometer / gyro to the game's Sixaxis words (tilt / shake prompts); SDL3 controllers only |
 | Light bar | **Player colour**, Off | `PAD_LIGHTBAR=0` |
 | Nintendo button layout | **By position**, Nintendo style | `PAD_NINTENDO_SWAP=1` |
 | Vibration | **100 %**, 75 %, 50 %, 25 %, Off | `PAD_RUMBLE=<0..100>` (`off` = 0): both motors scaled; Off also tells the game rumble is off (system setting). Also in the game's Options (*PC SETTINGS*) |
@@ -360,15 +360,15 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Controls › Aiming and sticks | Extra crosshair | **Off**, Dot, Cross | `R3_CROSSHAIR` (`dot` / `cross`) |
 | Controls › Controller | Pause when the controller disconnects | **On**, Off | `R3_PAD_DISCONNECT_PAUSE` (`0` = off) |
 | Controls › Controller, Controller buttons | Swap sticks (southpaw), Button A … Right stick click | **Off** / **same button** | `PAD_SOUTHPAW`, `PAD_MAP_<button>=<button>` |
+| Controls › PC remaster | DualSense adaptive triggers (remaster) | **Off**, On | `PAD_ADAPTIVE_TRIGGERS` (`1`): PS5 controller only, R2 resistance wall and light L2 during play; cleared in menus, pause, on disconnect and at exit |
 | Audio › In the background | When the game is in the background | **Pause and mute**, Mute only, Keep running | `R2_BACKGROUND` |
 | Audio › In the background | Controller in the background | **Auto**, On, Off | `PAD_BACKGROUND_INPUT` (`1` / `0`) |
 | Audio › Sound | Master volume, Mono audio | **100 %** … Muted / **Off**, On | `PORT_VOLUME` (`0`–`90`), `PORT_AUDIO_MONO` (`1`) |
 | Audio › Sound | Speaker layout | **Auto** (7.1 on a 7.1 output, else 5.1), 7.1 surround, Stereo, 5.1 surround | `PORT_SPEAKERS` (`8` / `2` / `6`) |
 | Audio › Sound | Audio output | **Auto** (the Windows device's speaker setup), Stereo, 5.1, 7.1 | `PORT_AUDIO_CHANNELS` (`2` / `6` / `8`) |
 | Audio › Sound | Audio buffer | **Auto** (100 ms; 150 ms under 12 CPU threads), 80, 100, 150, 200 ms | `PORT_AUDIO_BUFFER_MS` |
-| Audio › Sound | Headphone 3D audio (remaster) | **Off**, On | `PORT_SPATIAL_AUDIO` (`1`): the 7.1 mix through Windows Spatial Sound (choose Windows Sonic / Dolby Atmos / DTS Headphone:X in Windows); falls back to the normal output |
-| Audio › Sound | Full dynamic range (remaster) | **Off**, On | `PORT_AUDIO_FULL_RANGE` (`1`): fixed -6 dB headroom before the port's peak limiter (the game has no compressor), so loud scenes stop pumping; quieter overall |
-| Advanced › Mods and textures | DualSense adaptive triggers (remaster) | **Off**, On | `PAD_ADAPTIVE_TRIGGERS` (`1`): PS5 controller only, R2 resistance wall and light L2 during play; cleared in menus, pause, on disconnect and at exit |
+| Audio › PC remaster | Headphone 3D audio (remaster) | **Off**, On | `PORT_SPATIAL_AUDIO` (`1`): the 7.1 mix through Windows Spatial Sound (choose Windows Sonic / Dolby Atmos / DTS Headphone:X in Windows); falls back to the normal output |
+| Audio › PC remaster | Full dynamic range (remaster) | **Off**, On | `PORT_AUDIO_FULL_RANGE` (`1`): fixed -6 dB headroom before the port's peak limiter (the game has no compressor), so loud scenes stop pumping; quieter overall |
 | Interface & Notifications › Overlays | Performance overlay | **Off (F3 shows it)**, On at start, Disabled | `R2_OVERLAY` (unset / `1` / `0`) |
 | Interface & Notifications › Overlays | Frame-time graph, UI scale | **On**, Off / **Auto**, 75 % … 200 % | `PORT_OVERLAY_GRAPH` (`0`), `PORT_UI_SCALE` |
 | Interface & Notifications › Notifications | Trophy notifications | **On**, Off | `R2_TROPHY_TOAST` (`0` = off) |
@@ -950,7 +950,7 @@ What the port does under Proton:
 
 - The launcher detects Proton and the Deck (its hardware line says `Steam Deck` or `Wine / Proton`). On the Deck, **Auto-detect** picks a Deck preset: PS3 resolution, FSR 1 scaling to a 1280x800 window, 30 fps.
 - **Preset: Steam Deck** (launcher, the *Recommended for your PC* panel): battery-friendly handheld settings on any PC — the Deck recommendation (PS3 resolution, FSR), **40 fps** (set the Deck's screen to 40 Hz), 30 fps menus, a 1280 x 800 window, 150 % UI scale and Xbox button prompts. The Deck is detected by `SteamDeck=1` (set by Steam), the APU name, or (Windows on a Deck) the SMBIOS board name `Jupiter` / `Galileo`; there the 40 fps / 1280 x 800 choices appear and 1280 x 800, 150 % UI and Xbox prompts become the defaults.
-- **Preset: Handheld 800p** (remaster preset; launcher, the *Recommended for your PC* panel, next to the Deck preset): for any handheld PC — the Deck preset's 1280 x 800 window, low quality tier, 150% UI and Xbox prompts, plus **FSR 3.1 Quality** at the 720p render resolution and a choice of **60 fps** (60 Hz screen) or **40 fps** (40 Hz mode). It only sets existing options; *Auto-detect* undoes it.
+- **Preset: Handheld 800p** (remaster preset; launcher *Graphics › PC remaster*): for any handheld PC — the Deck preset's 1280 x 800 window, low quality tier, 150% UI and Xbox prompts, plus **FSR 3.1 Quality** at the 720p render resolution and a choice of **60 fps** (60 Hz screen) or **40 fps** (40 Hz mode). It only sets existing options; *Auto-detect* undoes it.
 - The frame rate list gets a **40** option. Set the Deck's screen to 40 Hz (Quick Access → Performance) to match it. The window list gets **1280 x 800** (the Deck's screen).
 - DLSS is not used under Proton; choose FSR instead. The Vulkan renderer runs on the Deck's own Vulkan driver.
 - In the launcher, the controller's **A** or **Start** button starts the game. In game, Steam Input presents the Deck's controls as an Xbox controller.

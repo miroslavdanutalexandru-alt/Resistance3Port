@@ -1871,10 +1871,11 @@ static int r3ml_hero_on_kbm(uint32_t hero)
     return pad < 0 || pad == cellpad_kbm_guest_port();
 }
 extern "C" void r3_cheats_hero(uint32_t hero, int local);   /* r3_cheats.cpp */
-extern "C" volatile unsigned long long g_port_play_ms;   /* cellPad.c: PAD_ADAPTIVE_TRIGGERS */
+extern "C" volatile unsigned long long g_padx_trig_play_ms;   /* pad_sdl3.c: PAD_ADAPTIVE_TRIGGERS */
+extern "C" int padx_trig_enabled(void);
 extern "C" void r3_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t sp)
 {
-    g_port_play_ms = GetTickCount64();
+    if (padx_trig_enabled()) g_padx_trig_play_ms = GetTickCount64();
     (void)ctx;
     s_r3ml_hero = 0;
     if (hero) { g_r2_look_ms = GetTickCount64();   /* gameplay is running (PORT_MENU_FPS) */
