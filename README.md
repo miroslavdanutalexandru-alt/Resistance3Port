@@ -980,7 +980,7 @@ If you hit a problem, let me know how to reproduce it, and if you can, send the 
 - **DLSS is experimental.** Some textures can still shuffle or shimmer, and dark patches can appear on some surfaces. If they bother you, use AMD FSR 3.1.
 - **Aiming down sights and some heavy fights can slow down** (the game is CPU-bound there). Please send `logs\run.log` if you see it.
 - **Frame Generation is experimental and barely tested** (DLSS on RTX 40/50, FSR 3 elsewhere; off by default). Expect ghosting, jitter on grass / vegetation and around doors and entrances, and HUD or menu artifacts; fixes are coming in an upcoming hot patch, and reports are welcome.
-- **Changing Frame Generation in-game** can double the sound and then leave constant static. Change it in the launcher, or restart the game after changing it.
+- **Changing Frame Generation in-game** takes effect the next time the game starts (the menu row is marked so); nothing changes mid-game. The doubled sound and constant static reported after changing it in 0.2.0 came from the PC menu pausing the game, not from Frame Generation, and are fixed since 0.3.0 (`PORT_AUDIO_PAUSE_FREEZE`, `PORT_AUDIO_FOCUS_REPRIME`). If you still hear it, please report it with `logs\run.log`.
 - **Occasional microstutter**, even with a complete shader cache. The `[hitch]` lines in `logs\run.log` help.
 - Ultrawide (21:9 / 32:9), the shadow-safe FOV and LOD distance are new and untested in game; ultrawide needs the Compatible renderer. Report black bands, missing shadows at the screen edges or a wrong aim zoom.
 - 60 fps and above change the game's timing; if something (physics, a scripted sequence) looks wrong, try 30 fps in the launcher. 120 fps and above are less tested than 60.
