@@ -865,7 +865,7 @@ Not done, and why:
 **PGO in the normal build:** when `pgo\r3.profdata` exists (it is committed once the maintainer has recorded it), `build.bat` optimises the renderer, the runtime, the hand-written and the lifted SPU code with it automatically and prints `PGO: optimising with pgo\r3.profdata`. The profile is LLVM indexed profile format 13, so it needs **LLVM (clang-cl) 22 or newer**: Setup installs or updates LLVM to that, and `build.bat` stops with a clear message on an older clang-cl (`build.bat nopgo` builds without the profile). Opt out with `set PORT_PGO=0` or `build.bat nopgo`. A profile older than the sources is fine: functions that changed since it was recorded are built without profile data (the out-of-date/unprofiled warnings are switched off), the rest keeps the gain. The profile keys do not depend on the folder the port is in, except for C++ functions in anonymous namespaces (about 1% of the profiled run time), which only get profile data when the port is built at the same path as the training build. To record or refresh it: run steps 1–3 above (`scripts\pgo_build_instrumented.ps1`, `tools\pgo_train.bat`, `scripts\pgo_merge_and_build.ps1`), then commit `pgo\r3.profdata`.
 
 
-The CMake options behind these are `PORT_ARCH`, `PORT_CPU_CHECK`, `PORT_LTO`, `PORT_LTO_PPU`, `PORT_PGO`, `PORT_PGO_PROFILE`, `PORT_PGO_PPU`, `PORT_PPU_PREBUILT_OBJ_DIR`, `PORT_SPU_INLINE_CH`, `PORT_TRACY` and `PORT_TRACY_DIR`.
+The CMake options behind these are `PORT_ARCH`, `PORT_CPU_CHECK`, `PORT_LTO`, `PORT_LTO_PPU`, `PORT_PGO`, `PORT_PGO_PROFILE`, `PORT_PGO_PPU`, `PORT_PPU_PREBUILT_OBJ_DIR`, `PORT_SPU_INLINE_CH`, `PORT_SEGMENT_HEAP` (Windows segment heap for the exe; OFF = old), `PORT_TRACY` and `PORT_TRACY_DIR`.
 
 ### ps3recomp upstream fixes (unreleased)
 
