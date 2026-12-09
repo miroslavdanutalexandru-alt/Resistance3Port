@@ -630,6 +630,13 @@ if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app.rc")
     target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app.rc")
 endif()
 
+# Segment heap (segment_heap.manifest, merged into the exe manifest by the linker; upstream RPCS3 06d05fc).
+# Build-time only: -DPORT_SEGMENT_HEAP=OFF builds the old NT-heap exe for an A/B.
+option(PORT_SEGMENT_HEAP "Opt the game exe into the Windows segment heap" ON)
+if(WIN32 AND PORT_SEGMENT_HEAP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/segment_heap.manifest")
+    target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/segment_heap.manifest")
+endif()
+
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${RECOMP_DIR}"                            # the generated ppu_recomp.h
     "${PS3RECOMP_DIR}/include"

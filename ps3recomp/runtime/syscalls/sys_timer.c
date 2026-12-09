@@ -836,7 +836,7 @@ int64_t sys_timer_usleep(ppu_context* ctx)
         }
         if (ws) { LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
                   ws->long_n++; ws->long_qpc += (unsigned long long)(t1.QuadPart - ws_t0.QuadPart);
-                  port_hitch_guest_wait((uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
+                  port_hitch_guest_wait_ctx(ctx, (uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
     } else if (usec > 0) {
         /* Sub-millisecond sleep. Sleep()/waitable timers round up to the
          * ~0.5-1 ms scheduler quantum, far too coarse for a guest that relies
@@ -953,7 +953,7 @@ int64_t sys_timer_usleep(ppu_context* ctx)
         }
         if (ws) { LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
                   ws->short_n++; ws->short_qpc += (unsigned long long)(t1.QuadPart - ws_t0.QuadPart);
-                  port_hitch_guest_wait((uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
+                  port_hitch_guest_wait_ctx(ctx, (uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
     }
 #else
     if (usec > 0) {
