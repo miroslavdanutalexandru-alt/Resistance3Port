@@ -9884,7 +9884,7 @@ index fa7671f..1063ce7 100644
  			break;
  		}
 diff --git a/rpcs3/Emu/RSX/RSXFIFO.cpp b/rpcs3/Emu/RSX/RSXFIFO.cpp
-index 107f5b2..ff9822f 100644
+index 107f5b2..19fd48e 100644
 --- a/rpcs3/Emu/RSX/RSXFIFO.cpp
 +++ b/rpcs3/Emu/RSX/RSXFIFO.cpp
 @@ -1,4 +1,5 @@
@@ -9893,7 +9893,7 @@ index 107f5b2..ff9822f 100644
  
  #include "Emu/System.h"
  #include "RSXFIFO.h"
-@@ -8,18 +9,173 @@
+@@ -8,18 +9,177 @@
  #include "Emu/Memory/vm_reservation.h"
  #include "Emu/Cell/lv2/sys_rsx.h"
  #include "NV47/HW/context.h"
@@ -9961,7 +9961,7 @@ index 107f5b2..ff9822f 100644
 +	return !(e && e[0] == '0');
 +}();
 +
-+// RSX_FIFO_DIRECT (default off, 1 = on; R3_FIFO_DIRECT alias): R3 sends ~68k packets a frame of ~1.5 methods, and
++// RSX_FIFO_DIRECT (default on, 0 = off; R3_FIFO_DIRECT alias): R3 sends ~68k packets a frame of ~1.5 methods, and
 +// most methods only store a register (no handler) or rewrite an unchanged value (RSX_METHOD_SAME_SKIP). A packet made
 +// only of those is written straight from the fetch cache into the registers (port_fifo_direct.h), with the
 +// puller state read() + read_unsafe() would leave, instead of read() -> header checks -> per-method hook tests ->
@@ -9970,14 +9970,18 @@ index 107f5b2..ff9822f 100644
 +// a FIFO that is not running) takes the normal path.
 +// RSX_FIFO_DIRECT_CHECK=1 (needs RSX_FIFO_DIRECT=1): every direct packet is also run through the normal path and
 +// the results (registers, latch, dirty flags, puller state, method count) are compared; mismatches go to run.log.
++// RSX_FIFO_DIRECT_GUARD (default on, 0 = off): one direct packet in 256 gets that comparison; on a mismatch the direct
++// path turns itself off for the session (one run.log line), so a missed case falls back to the normal path.
 +static int r3_env_flag(const char* a, const char* b, int def)
 +{
 +	const char* e = std::getenv(a);
 +	if (!e && b) e = std::getenv(b);
 +	return e && *e ? (*e != '0') : def;
 +}
-+static const bool s_r3_fifo_direct = r3_env_flag("RSX_FIFO_DIRECT", "R3_FIFO_DIRECT", 0);
++static const bool s_r3_fifo_direct = r3_env_flag("RSX_FIFO_DIRECT", "R3_FIFO_DIRECT", 1);
 +static const bool s_r3_fifo_direct_check = s_r3_fifo_direct && r3_env_flag("RSX_FIFO_DIRECT_CHECK", "R3_FIFO_DIRECT_CHECK", 0);
++static const bool s_r3_fifo_direct_guard = s_r3_fifo_direct && !s_r3_fifo_direct_check && r3_env_flag("RSX_FIFO_DIRECT_GUARD", nullptr, 1);
++static bool s_r3_fifo_direct_off = false; // RSX_FIFO_DIRECT_GUARD tripped (RSX thread only)
 +
 +namespace
 +{
@@ -10067,7 +10071,7 @@ index 107f5b2..ff9822f 100644
  	namespace FIFO
  	{
  		FIFO_control::FIFO_control(::rsx::thread* pctrl)
-@@ -27,6 +183,19 @@ namespace rsx
+@@ -27,6 +187,19 @@ namespace rsx
  			m_thread = pctrl;
  			m_ctrl = pctrl->ctrl;
  			m_iotable = &pctrl->iomap_table;
@@ -10087,7 +10091,7 @@ index 107f5b2..ff9822f 100644
  		}
  
  		u32 FIFO_control::translate_address(u32 address) const
-@@ -34,17 +203,168 @@ namespace rsx
+@@ -34,19 +207,170 @@ namespace rsx
  			return m_iotable->get_addr(address);
  		}
  
@@ -10147,9 +10151,9 @@ index 107f5b2..ff9822f 100644
  			{
 -				m_ctrl->get.release(m_fifo_pos);
 +				publish_get(m_fifo_pos, 's');
-+			}
-+		}
-+
+ 			}
+ 		}
+ 
 +		// RSX_FIFO_RETURN_CAPTURE: every GET publication goes through here. The guest may move PUT and reuse the segment end
 +		// as soon as it sees GET == PUT, so the word at PUT is captured before that GET becomes visible.
 +		// RSX_FIFO_GET_DEDUP (default 1, 0 = always store): run_FIFO ends with sync_get, ~60k times a frame, and while the
@@ -10253,13 +10257,15 @@ index 107f5b2..ff9822f 100644
 +			if (ea == umax)
 +			{
 +				return;
- 			}
++			}
 +
 +			port_rc_note(m_rc_entry, addr, vm::read32(ea), &m_rc_addr, &m_rc_word);
- 		}
- 
++		}
++
  		void FIFO_control::restore_state(u32 cmd, u32 count, u32 position)
-@@ -61,6 +381,10 @@ namespace rsx
+ 		{
+ 			m_cmd = cmd;
+@@ -61,6 +385,10 @@ namespace rsx
  		void FIFO_control::set_channel(RsxDmaControl* ctrl)
  		{
  			invalidate_cache();
@@ -10270,7 +10276,7 @@ index 107f5b2..ff9822f 100644
  
  			m_ctrl = ctrl;
  			m_memwatch_addr = 0;
-@@ -105,6 +429,28 @@ namespace rsx
+@@ -105,6 +433,28 @@ namespace rsx
  			}
  		}
  
@@ -10299,7 +10305,7 @@ index 107f5b2..ff9822f 100644
  		std::pair<bool, u32> FIFO_control::fetch_u32(u32 addr)
  		{
  			if (addr - m_cache_addr >= m_cache_size)
-@@ -113,9 +459,91 @@ namespace rsx
+@@ -113,9 +463,91 @@ namespace rsx
  
  				if (put == addr)
  				{
@@ -10391,7 +10397,7 @@ index 107f5b2..ff9822f 100644
  				m_cache_addr = addr & -128;
  
  				const u32 addr1 = m_iotable->get_addr(m_cache_addr);
-@@ -134,6 +562,7 @@ namespace rsx
+@@ -134,6 +566,7 @@ namespace rsx
  					 	// No GET update here
  					 	m_cache_addr = addr;
  					 	m_cache_size = 4;
@@ -10399,7 +10405,7 @@ index 107f5b2..ff9822f 100644
  					 	return {true, cmd};
  					 }
  				}
-@@ -168,9 +597,21 @@ namespace rsx
+@@ -168,9 +601,21 @@ namespace rsx
  
  				u64 start_time = 0;
  				u32 bytes_read = 0;
@@ -10422,7 +10428,7 @@ index 107f5b2..ff9822f 100644
  
  				// Find the next set bit after every iteration
  				for (int i = 0;; i = (std::countr_zero<u32>(std::rotl<u8>(to_fetch, 0 - i - 1)) + i + 1) % 8)
-@@ -216,6 +657,7 @@ namespace rsx
+@@ -216,6 +661,7 @@ namespace rsx
  								{
  									// Cache trimmed due to FIFO control command
  									m_cache_size = std::max<u32>(fifo_code_path, addr + 4) - m_cache_addr;
@@ -10430,7 +10436,7 @@ index 107f5b2..ff9822f 100644
  									break;
  								}
  							}
-@@ -252,10 +694,12 @@ namespace rsx
+@@ -252,10 +698,12 @@ namespace rsx
  						}
  
  						m_thread->cpu_wait({});
@@ -10443,7 +10449,7 @@ index 107f5b2..ff9822f 100644
  					}
  					else
  					{
-@@ -268,6 +712,9 @@ namespace rsx
+@@ -268,6 +716,9 @@ namespace rsx
  					}
  				}
  
@@ -10453,7 +10459,7 @@ index 107f5b2..ff9822f 100644
  				// Update FIFO GET
  				sync_get();
  				atomic_fence_seq_cst();
-@@ -278,23 +725,170 @@ namespace rsx
+@@ -278,23 +729,170 @@ namespace rsx
  			return {true, ret};
  		}
  
@@ -10624,7 +10630,7 @@ index 107f5b2..ff9822f 100644
  			m_remaining_commands = 0;
  		}
  
-@@ -355,7 +949,7 @@ namespace rsx
+@@ -355,7 +953,7 @@ namespace rsx
  
  				if (g_cfg.core.rsx_fifo_accuracy) [[ unlikely ]]
  				{
@@ -10633,7 +10639,7 @@ index 107f5b2..ff9822f 100644
  
  					if (!ok)
  					{
-@@ -391,6 +985,16 @@ namespace rsx
+@@ -391,6 +989,16 @@ namespace rsx
  				return true;
  			}
  
@@ -10650,7 +10656,7 @@ index 107f5b2..ff9822f 100644
  			m_fifo_pos += 4;
  			return false;
  		}
-@@ -416,10 +1020,57 @@ namespace rsx
+@@ -416,10 +1024,57 @@ namespace rsx
  		void FIFO_control::abort()
  		{
  			m_remaining_commands = 0;
@@ -10708,7 +10714,7 @@ index 107f5b2..ff9822f 100644
  			if (m_remaining_commands)
  			{
  				// Previous block aborted to wait for PUT pointer
-@@ -474,7 +1125,7 @@ namespace rsx
+@@ -474,7 +1129,7 @@ namespace rsx
  			}
  			else
  			{
@@ -10717,7 +10723,7 @@ index 107f5b2..ff9822f 100644
  				{
  					m_cmd = arg;
  				}
-@@ -529,7 +1180,7 @@ namespace rsx
+@@ -529,7 +1184,7 @@ namespace rsx
  			{
  				m_fifo_pos += 4;
  
@@ -10726,7 +10732,7 @@ index 107f5b2..ff9822f 100644
  
  				if (!ok)
  				{
-@@ -588,8 +1239,62 @@ namespace rsx
+@@ -588,8 +1243,62 @@ namespace rsx
  			}
  		}
  
@@ -10789,7 +10795,7 @@ index 107f5b2..ff9822f 100644
  			if (!enabled)
  			{
  				if (fifo_hint == optimization_hint::application_not_compatible)
-@@ -598,7 +1303,7 @@ namespace rsx
+@@ -598,7 +1307,7 @@ namespace rsx
  					return;
  				}
  
@@ -10798,7 +10804,7 @@ index 107f5b2..ff9822f 100644
  				{
  					// Low draw call pressure
  					fifo_hint = optimization_hint::load_low;
-@@ -615,7 +1320,7 @@ namespace rsx
+@@ -615,7 +1324,7 @@ namespace rsx
  			if (enabled)
  			{
  				// Currently activated. Check if there is any benefit
@@ -10807,7 +10813,7 @@ index 107f5b2..ff9822f 100644
  				{
  					// Not worth it, disable
  					enabled = false;
-@@ -623,7 +1328,7 @@ namespace rsx
+@@ -623,7 +1332,7 @@ namespace rsx
  				}
  
  				u32 real_total = total_draw_count + num_collapsed;
@@ -10816,7 +10822,7 @@ index 107f5b2..ff9822f 100644
  				{
  					// Low total number of draws submitted, no need to keep trying for now
  					enabled = false;
-@@ -635,7 +1340,7 @@ namespace rsx
+@@ -635,7 +1344,7 @@ namespace rsx
  			else
  			{
  				// Not enabled, check if we should try enabling
@@ -10825,7 +10831,7 @@ index 107f5b2..ff9822f 100644
  				if (fifo_hint != load_unoptimizable)
  				{
  					// If its set to unoptimizable, we already tried and it did not work
-@@ -736,6 +1441,104 @@ namespace rsx
+@@ -736,6 +1445,114 @@ namespace rsx
  
  	void thread::run_FIFO()
  	{
@@ -10836,7 +10842,7 @@ index 107f5b2..ff9822f 100644
 +			return !state && !external_interrupt_lock && !sync_point_request && (m_cycles_counter & 63) != 0 && !eng_interrupt_mask;
 +		};
 +	r3_chain: // RSX_FIFO_CHAIN
-+		if (s_r3_fifo_direct) [[unlikely]]
++		if (s_r3_fifo_direct && !s_r3_fifo_direct_off)
 +		{
 +			if (s_r3_direct_chk.armed) [[unlikely]]
 +			{
@@ -10846,9 +10852,10 @@ index 107f5b2..ff9822f 100644
 +
 +			u32 dcmd = 0, dcount = 0;
 +			const unsigned char* p = nullptr;
++			// R2_RSX_PROF counters are kept below, so a diagnostic run measures this path too; its census still needs the loop
 +			if (performance_counters.state == FIFO::state::running &&
 +				(s_r2_hooks_fast && ((static_cast<u32>(g_r2_drawlog_open) | static_cast<u32>(capture_current_frame) | static_cast<u32>(m_flattener.is_enabled()) |
-+				static_cast<u32>(r2prof::enabled) | static_cast<u32>(g_rsx_featcov_active) | rsx::g_r3nv_fifo) == 0)) &&
++				static_cast<u32>(r2prof::census_on) | static_cast<u32>(g_rsx_featcov_active) | rsx::g_r3nv_fifo) == 0)) &&
 +				(p = fifo_ctrl->direct_peek(dcmd, dcount)) != nullptr)
 +			{
 +				auto& rs = *m_ctx->register_state;
@@ -10858,7 +10865,9 @@ index 107f5b2..ff9822f 100644
 +				if (port_fifo_direct::eligible(dcmd, dcount, p + 4, rs.registers, has_handler, same_skip))
 +				{
 +					auto& chk = s_r3_direct_chk;
-+					if (s_r3_fifo_direct_check) [[unlikely]]
++					// RSX_FIFO_DIRECT_GUARD: every 256th direct packet is compared like RSX_FIFO_DIRECT_CHECK
++					const bool chk_this = s_r3_fifo_direct_check || (s_r3_fifo_direct_guard && (chk.packets & 255) == 0);
++					if (chk_this) [[unlikely]]
 +					{
 +						chk.pre.clear();
 +						for (u32 i = 0; i < dcount; i++)
@@ -10873,12 +10882,19 @@ index 107f5b2..ff9822f 100644
 +						chk.methods0 = g_r2_fifo_methods;
 +					}
 +
-+					g_r2_fifo_methods += port_fifo_direct::apply(dcmd, dcount, p + 4, rs.registers, rs.latch, has_handler, [this](u32 reg, bool no_handler)
++					u32 dchanged = 0;
++					g_r2_fifo_methods += port_fifo_direct::apply(dcmd, dcount, p + 4, rs.registers, rs.latch, has_handler, [this, &dchanged](u32 reg, bool no_handler)
 +					{
++						dchanged++;
 +						m_ctx->draw_state.pending |= draw_state_signals[reg];
 +						if (no_handler) m_ctx->graphics_state |= state_signals[reg];
 +					});
 +					fifo_ctrl->direct_commit(dcmd, dcount);
++					if (r2prof::enabled && !chk_this) [[unlikely]] // the normal path counts a compared packet again
++					{
++						r2prof::addx_st(r2prof::fifo_methods, dcount);
++						r2prof::addx_st(r2prof::fifo_same, dcount - dchanged);
++					}
 +					if ((++s_r3_direct_chk.packets & 65535) == 0 && port_diag()) // PORT_DIAG=1: 5 s [fifo-direct] line
 +					{
 +						static u64 s_last_us = 0, s_last_p = 0, s_last_n = 0;
@@ -10893,7 +10909,7 @@ index 107f5b2..ff9822f 100644
 +						}
 +					}
 +
-+					if (!s_r3_fifo_direct_check) [[likely]]
++					if (!chk_this) [[likely]]
 +					{
 +						fifo_ctrl->sync_get();
 +
@@ -10930,7 +10946,7 @@ index 107f5b2..ff9822f 100644
  		FIFO::register_pair command;
  		fifo_ctrl->read(command);
  		const auto cmd = command.reg;
-@@ -749,10 +1552,40 @@ namespace rsx
+@@ -749,10 +1566,40 @@ namespace rsx
  			{
  				if (performance_counters.state == FIFO::state::running)
  				{
@@ -10972,7 +10988,7 @@ index 107f5b2..ff9822f 100644
  				return;
  			}
  			case FIFO::FIFO_EMPTY:
-@@ -760,11 +1593,24 @@ namespace rsx
+@@ -760,11 +1607,24 @@ namespace rsx
  				if (performance_counters.state == FIFO::state::running)
  				{
  					performance_counters.FIFO_idle_timestamp = get_system_time();
@@ -10998,7 +11014,7 @@ index 107f5b2..ff9822f 100644
  				}
  
  				return;
-@@ -777,7 +1623,85 @@ namespace rsx
+@@ -777,7 +1637,85 @@ namespace rsx
  			case FIFO::FIFO_ERROR:
  			{
  				rsx_log.error("FIFO error: possible desync event (last cmd = 0x%x)", get_fifo_cmd());
@@ -11085,7 +11101,7 @@ index 107f5b2..ff9822f 100644
  				return;
  			}
  			}
-@@ -797,12 +1721,20 @@ namespace rsx
+@@ -797,12 +1735,20 @@ namespace rsx
  						performance_counters.FIFO_idle_timestamp = get_system_time();
  						sync_point_request.release(true);
  					}
@@ -11106,7 +11122,7 @@ index 107f5b2..ff9822f 100644
  				}
  
  				//rsx_log.warning("rsx jump(0x%x) #addr=0x%x, cmd=0x%x, get=0x%x, put=0x%x", offs, m_ioAddress + get, cmd, get, put);
-@@ -820,6 +1752,8 @@ namespace rsx
+@@ -820,6 +1766,8 @@ namespace rsx
  				}
  
  				const u32 offs = cmd & RSX_METHOD_CALL_OFFSET_MASK;
@@ -11115,7 +11131,7 @@ index 107f5b2..ff9822f 100644
  				fifo_ret_addr = fifo_ctrl->get_pos() + 4;
  				fifo_ctrl->set_get(offs);
  				last_known_code_start = offs;
-@@ -834,6 +1768,8 @@ namespace rsx
+@@ -834,6 +1782,8 @@ namespace rsx
  					return;
  				}
  
@@ -11124,7 +11140,7 @@ index 107f5b2..ff9822f 100644
  				// Optimize returning to another CALL
  				if ((ctrl->put & ~3) != fifo_ret_addr)
  				{
-@@ -875,122 +1811,188 @@ namespace rsx
+@@ -875,122 +1825,188 @@ namespace rsx
  			}
  
  			// Update performance counters with time spent in idle mode
@@ -11159,7 +11175,10 @@ index 107f5b2..ff9822f 100644
 -
 -				if (!(reg == NV406E_SET_REFERENCE || reg == NV406E_SEMAPHORE_RELEASE || reg == NV406E_SEMAPHORE_ACQUIRE))
 +				if (r2prof::census_on) [[unlikely]]
-+				{
+ 				{
+-					// todo: handle nv406e methods better?, do we care about call/jumps?
+-					rsx::frame_capture_data::replay_command replay_cmd;
+-					replay_cmd.rsx_command = std::make_pair((reg << 2) | (1u << 18), value);
 +					if (g_r2_drawlog_open) r2prof::census_inc(r2prof::census.hook_drawlog);
 +					if (capture_current_frame) r2prof::census_inc(r2prof::census.hook_capture);
 +					if (m_flattener.is_enabled()) r2prof::census_inc(r2prof::census.hook_flat);
@@ -11167,10 +11186,7 @@ index 107f5b2..ff9822f 100644
 +				}
 +				if (g_r2_drawlog_open) [[unlikely]] r2_drawlog_method(command.reg, command.value);
 +				if (capture_current_frame) [[unlikely]]
- 				{
--					// todo: handle nv406e methods better?, do we care about call/jumps?
--					rsx::frame_capture_data::replay_command replay_cmd;
--					replay_cmd.rsx_command = std::make_pair((reg << 2) | (1u << 18), value);
++				{
 +					const u32 reg = (command.reg & 0xfffc) >> 2;
 +					const u32 value = command.value;
  
@@ -11179,7 +11195,8 @@ index 107f5b2..ff9822f 100644
 +					frame_debug.command_queue.emplace_back(reg, value);
  
 -					switch (reg)
--					{
++					if (!(reg == NV406E_SET_REFERENCE || reg == NV406E_SEMAPHORE_RELEASE || reg == NV406E_SEMAPHORE_ACQUIRE))
+ 					{
 -					case NV3089_IMAGE_IN:
 -						capture::capture_image_in(this, commands.back());
 -						break;
@@ -11187,8 +11204,7 @@ index 107f5b2..ff9822f 100644
 -						capture::capture_buffer_notify(this, commands.back());
 -						break;
 -					default:
-+					if (!(reg == NV406E_SET_REFERENCE || reg == NV406E_SEMAPHORE_RELEASE || reg == NV406E_SEMAPHORE_ACQUIRE))
- 					{
+-					{
 -						static constexpr std::array<std::pair<u32, u32>, 3> ranges
 -						{{
 -							{NV308A_COLOR, 0x700},
@@ -11198,16 +11214,15 @@ index 107f5b2..ff9822f 100644
 +						// todo: handle nv406e methods better?, do we care about call/jumps?
 +						rsx::frame_capture_data::replay_command replay_cmd;
 +						replay_cmd.rsx_command = std::make_pair((reg << 2) | (1u << 18), value);
-+
-+						auto& commands = frame_capture.replay_commands;
-+						commands.push_back(replay_cmd);
  
 -						// Use legacy logic - enqueue leading command with count
 -						// Then enqueue each command arg alone with a no-op command
 -						for (const auto& range : ranges)
++						auto& commands = frame_capture.replay_commands;
++						commands.push_back(replay_cmd);
++
 +						switch (reg)
- 						{
--							if (reg >= range.first && reg < range.first + range.second)
++						{
 +						case NV3089_IMAGE_IN:
 +							capture::capture_image_in(this, commands.back());
 +							break;
@@ -11215,7 +11230,8 @@ index 107f5b2..ff9822f 100644
 +							capture::capture_buffer_notify(this, commands.back());
 +							break;
 +						default:
-+						{
+ 						{
+-							if (reg >= range.first && reg < range.first + range.second)
 +							static constexpr std::array<std::pair<u32, u32>, 3> ranges
 +							{{
 +								{NV308A_COLOR, 0x700},
@@ -11269,7 +11285,8 @@ index 107f5b2..ff9822f 100644
 -				switch(m_flattener.test(command))
 -				{
 -				case FIFO::NOTHING:
--				{
++				if (rsx::g_r3nv_fifo) [[unlikely]] // R3PORT: R3_NATIVE=shadow guest draw count (VKR3Native.cpp)
+ 				{
 -					break;
 -				}
 -				case FIFO::EMIT_END:
@@ -11287,8 +11304,7 @@ index 107f5b2..ff9822f 100644
 -					break;
 -				}
 -				default:
-+				if (rsx::g_r3nv_fifo) [[unlikely]] // R3PORT: R3_NATIVE=shadow guest draw count (VKR3Native.cpp)
- 				{
+-				{
 -					fmt::throw_exception("Unreachable");
 -				}
 +					if ((command.reg & 0xfffc) == (NV4097_SET_BEGIN_END << 2) && command.value == 0) rsx::g_r3nv_guest_ends++;
@@ -11369,12 +11385,12 @@ index 107f5b2..ff9822f 100644
  
 -			if (auto method = methods[reg])
 +			if (!value_changed && s_r3_same_skip && r3_same_skip[reg]) [[unlikely]]
- 			{
--				method(m_ctx, reg, value);
++			{
 +				// RSX_METHOD_SAME_SKIP: the handler would return without doing anything
 +			}
 +			else if (auto method = methods[reg])
-+			{
+ 			{
+-				method(m_ctx, reg, value);
 +				const int64_t r3_meth0 = port_rmeth_begin(); // R3PORT: PORT_HITCH_RSX_SPLIT decode by method
 +				if (r2_hooks && r2prof::census_on) [[unlikely]]
 +				{
@@ -11390,7 +11406,7 @@ index 107f5b2..ff9822f 100644
  
  				if (state & cpu_flag::again)
  				{
-@@ -1007,5 +2009,48 @@ namespace rsx
+@@ -1007,5 +2023,54 @@ namespace rsx
  		while (fifo_ctrl->read_unsafe(command));
  
  		fifo_ctrl->sync_get();
@@ -11417,12 +11433,18 @@ index 107f5b2..ff9822f 100644
 +					chk.fifo1.pos, f.pos, chk.fifo1.reg, f.reg, chk.fifo1.inc, f.inc, chk.fifo1.remaining, f.remaining,
 +					chk.fifo1.cmd, f.cmd, chk.fifo1.next, f.next, int{chk.fifo1.aborted}, int{f.aborted});
 +			}
++			if (!diff.empty() && !s_r3_fifo_direct_check && !s_r3_fifo_direct_off)
++			{
++				s_r3_fifo_direct_off = true; // RSX_FIFO_DIRECT_GUARD: normal path from here on
++				std::fprintf(stderr, "[fifo-direct] RSX_FIFO_DIRECT_GUARD: a sampled packet differed from the normal path; direct path off for this session (please report)\n");
++				rsx_log.error("[fifo-direct] RSX_FIFO_DIRECT_GUARD: mismatch, direct path off for this session");
++			}
 +			if (!diff.empty() && ++chk.bad <= 32)
 +			{
 +				std::fprintf(stderr, "[fifo-direct] CHECK MISMATCH #%llu packet 0x%08x (direct/normal):%s\n", static_cast<unsigned long long>(chk.bad), chk.cmd, diff.c_str());
 +				rsx_log.error("[fifo-direct] CHECK MISMATCH packet 0x%08x (direct/normal):%s", chk.cmd, diff);
 +			}
-+			if (chk.checked == 1000 || chk.checked % 1000000 == 0)
++			if ((s_r3_fifo_direct_check || port_diag()) && (chk.checked == 1000 || chk.checked % 1000000 == 0))
 +			{
 +				std::fprintf(stderr, "[fifo-direct] RSX_FIFO_DIRECT_CHECK: %llu packets compared, %llu mismatches, %llu not finished; %llu NOPs chained\n",
 +					static_cast<unsigned long long>(chk.checked), static_cast<unsigned long long>(chk.bad), static_cast<unsigned long long>(chk.lost),

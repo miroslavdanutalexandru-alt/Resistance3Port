@@ -1133,12 +1133,14 @@ static void register_test_options()
                "frame. On: that memory is kept and reused. Same reports, same picture. Off: freed and requested every time (old).",
                "RSX_ZCULL_RECYCLE", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (RSX_FIFO_DIRECT)
-    add_option(SEC_PC, "t_fifodirect", "Direct renderer command path  (performance, test)",
+    // default on since wip/r3-rsx-state (new key: a saved t_fifodirect= was the old default Off); RSX_FIFO_DIRECT_GUARD self-check
+    add_option(SEC_PC, "t_fifodirect2", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
                "straight into the renderer's state in one step, and filler (NOP) words no longer send the renderer "
-               "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
+               "back to its main loop. Every other command takes the normal path, and one packet in 256 is checked "
+               "against it (the direct path turns itself off if they ever differ). Off: every packet goes through "
                "the full command reader (old).",
-               "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+               "RSX_FIFO_DIRECT", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // port_guest_kick.h: RSX label / report / REF / flip / GET-reached-PUT writes wake parked guest polls (RSX_LABEL_KICK,
     // default on since r3-rsx-wake; load_settings migrates files without labelkick_default=)
     add_option(SEC_PC, "t_labelkick", "Wake the game when the renderer signals  (performance, test)",
