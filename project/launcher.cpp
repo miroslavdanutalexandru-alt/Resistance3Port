@@ -1174,6 +1174,13 @@ static void register_test_options()
                "visibility counts are estimated instead of waiting for the graphics card each frame (no effect on "
                "6+ cores). Off: exact counts on every CPU, as before.",
                "PORT_SCARCE_ZCULL_APPROX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r2rsx_bridge.cpp: RSX_ZCULL_COUNT=approx on every CPU (RPCS3 "ZCULL Accuracy: Approximate", #15928); A/B test, default off
+    add_option(SEC_PC, "t_zcullcount", "Approximate visibility counts on every CPU (test)",
+               "Test switch for a speed comparison. On: light / flare / object visibility counts are \"any pixel visible\" "
+               "instead of exact pixel counts on every CPU, as RPCS3's ZCULL Accuracy: Approximate (relaxed order kept). "
+               "Not exact: flares can show at full strength through wall gaps and fewer hidden objects are skipped. "
+               "Off (default): exact counts.",
+               "RSX_ZCULL_COUNT", { {"Off  (exact, default)", ""}, {"On  (approximate, test)", "approx"} }, 0, {}, "rpcs3");
     // stubs.cpp (#33): chapter-end fios wait escape (func_00922304 hook)
     // spu_channels.c spu_overlay_note_get: a small SPU DMA read looks up its source address instead of checking all 33 code entries (SPU_OVL_GET_FAST)
     add_option(SEC_PC, "t_ovlget_fast", "Faster SPU memory reads  (performance, test)",

@@ -420,6 +420,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Advanced › Testing: new fixes | Fight crash fix (animation tree) | **On**, Off | `R3_ANIM_BLEND_GUARD` (`0` = old) |
 | Advanced › Testing: new fixes | Ladder / Haven freeze fix (job 403) | **On**, Off | `SPU_J403_POP_FIX` (`0` = old) |
 | Advanced › Testing: new fixes | Audio stutter fix on 4-core CPUs (#33) | **On**, Off | `PORT_SCARCE_ZCULL_APPROX` (`0` = exact ZCULL counts even on CPUs with fewer than 6 cores) |
+| Advanced › Testing: new fixes | Approximate visibility counts on every CPU (test) | **Off**, On | `RSX_ZCULL_COUNT` (`approx` = approximate ZCULL counts on every CPU for an A/B speed test; not exact: flares through wall gaps, fewer hidden objects skipped) |
 | Advanced › Testing: new fixes | Mississippi freeze escape (#33) | **On** (10 s), Off | `R3_LEVELEND_ESCAPE` (seconds; `0` = old: wait forever) |
 | Advanced › Testing: new fixes | Vehicle bounce speed fix (above 30 fps) | **On**, Off | `R3_CAR_DT_FIX` (`0` = old: path-following vehicles integrate their body bounce/sway with a fixed 1/30 s step per frame, 2x real time at 60 fps; no effect at 30 fps) |
 | Advanced › Testing: new fixes | Debris physics speed fix (above 30 fps) | **On**, Off | `R3_PHYS_DT_FIX` (`0` = old: the SPU debris/destruction solver steps a fixed 1/30 s per frame, 2x real time at 60 fps; no effect at 30 fps) |

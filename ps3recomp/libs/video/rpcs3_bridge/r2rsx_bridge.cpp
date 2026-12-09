@@ -950,6 +950,48 @@ namespace
 				dx(r2prof::od_fl_emu_ns) / ms, dx(r2prof::od_flip_ns) / ms,
 				dx(r2prof::zc_read_ready) / fr, dx(r2prof::zc_read_wait) / fr, dx(r2prof::zc_read_wait_ns) / ms,
 				dx(r2prof::zc_read_wait_ns) / 1000.0 / zrw, dx(r2prof::zc_read_update) / fr, dx(r2prof::zc_read_forced) / fr);
+			// R3PORT label-latency diag: how GCM labels reach guest memory, top labels by total delay
+			{
+				static uint64_t s_prev[256][5];
+				struct row_t { int idx; double imm, imm_us, def, land_us, max_us, flips; };
+				std::vector<row_t> rows;
+				for (int i = 0; i < 256; i++)
+				{
+					auto& s = r2prof::labels[i];
+					const uint64_t cur[5] = { s.imm.load(), s.imm_ns.load(), s.def.load(), s.land_us.load(), s.tag_flips.load() };
+					const double d_imm = double(cur[0] - s_prev[i][0]), d_ins = double(cur[1] - s_prev[i][1]);
+					const double d_def = double(cur[2] - s_prev[i][2]), d_lus = double(cur[3] - s_prev[i][3]), d_fl = double(cur[4] - s_prev[i][4]);
+					std::memcpy(s_prev[i], cur, sizeof cur);
+					const double mx = double(s.land_max_us.exchange(0));
+					if (d_imm + d_def > 0) rows.push_back({ i, d_imm / fr, d_ins / 1000.0 / std::max(d_imm, 1.0), d_def / fr, d_lus / std::max(d_def, 1.0), mx, d_fl / fr });
+				}
+				std::sort(rows.begin(), rows.end(), [](const row_t& a, const row_t& b) { return a.imm * a.imm_us + a.def * a.land_us > b.imm * b.imm_us + b.def * b.land_us; });
+				const double ln = std::max(dx(r2prof::lb_land_n), 1.0);
+				std::string top;
+				char buf[192];
+				for (size_t k = 0; k < rows.size() && k < 5; k++)
+				{
+					const auto& r = rows[k];
+					std::snprintf(buf, sizeof buf, " | #%d: at decode %.1f/f (%.0f us each), deferred %.1f/f (land %.0f us avg, %.0f max), tag flips %.1f/f",
+						r.idx, r.imm, r.imm_us, r.def, r.land_us, r.max_us, r.flips);
+					top += buf;
+				}
+				static bool s_ring_once = false;
+				if (!s_ring_once && vm::check_addr(0x012D6F6C, vm::page_readable, 8))
+				{
+					// R3: func_0073439C's frame fence ring (cellGcmGetLabelAddress(0) and the label stride)
+					const u32 base = vm::_ref<be_t<u32>>(0x012D6F6C), stride = vm::_ref<be_t<u32>>(0x012D6F70);
+					auto* rthr = rsx::get_current_renderer();
+					if (base && rthr && rthr->get_context())
+					{
+						s_ring_once = true;
+						bp("[r2rsx-prof]   R3 frame-fence ring: base 0x%08X stride 0x%X (label area 0x%08X)\n", base, stride, rthr->get_context()->fw.label_addr);
+					}
+				}
+				bp("[r2rsx-prof]   labels: at decode %.1f/f (%.2f ms/f incl. syncs), deferred landed %.1f/f (%.0f us avg decode->land, %.0f max)%s\n",
+					dx(r2prof::lb_imm_n) / fr, dx(r2prof::lb_imm_ns) / ms, dx(r2prof::lb_land_n) / fr, dx(r2prof::lb_land_us) / ln,
+					double(r2prof::g.x[r2prof::lb_land_max_us].exchange(0)), top.c_str());
+			}
 			// Round-7: draw window split and lock-phase internals
 			{
 				const double drw = std::max(dr, 1.0);

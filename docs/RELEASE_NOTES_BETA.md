@@ -383,6 +383,7 @@ Performance and stability update. Items marked *untested* or *not yet tested in 
 - Steadier sound: clock-drift correction (`PORT_AUDIO_DRIFT`), silence instead of looping sound while paused or stalled (`PORT_AUDIO_PAUSE_FREEZE`, `PORT_AUDIO_STALL_FREEZE_MS`), a fresh restart after alt-tab or the PC menu (`PORT_AUDIO_FOCUS_REPRIME`) and sound coming back after the audio device changes (`PORT_AUDIO_REOPEN`); all on by default.
 
 ### Performance
+- **Test switch: approximate visibility counts on every CPU** (Launcher › Advanced › Testing: *Approximate visibility counts on every CPU (test)*, `RSX_ZCULL_COUNT=approx`, default off). For a speed A/B against the exact counts; not exact (flares can show through wall gaps).
 - **Optimised build**: `build.bat` uses the included profile (`pgo\r3.profdata`) for a faster game (`PORT_PGO=0` or `build.bat nopgo` opts out). It needs **LLVM (clang-cl) 22 or newer**; Setup updates an older LLVM, and `build.bat` stops with a clear message if it finds one.
 - Native PC versions of the depth-of-field blur and other game jobs (`R3_NATIVE_DOF=1`, `R3_NATIVE_JOBS=1`, both default on), including the Bink movie decoder's IDCT (part of `R3_NATIVE_JOBS`).
 - **Native audio**: the game's audio mixing jobs run as native PC code (`R3_NATIVE_AUDIO_JOB=1`, default; `0` = the recompiled SPU code). The aim blur uses a fast PC approximation (`R3_DOF_GPU_APPROX=1`, default until the accuracy-first change; `0` is the exact PS3 result).
