@@ -1079,6 +1079,14 @@ static void register_test_options()
                "textures per draw' keeps its own list of the textures changed since the last hand-over, so nothing "
                "else can clear it and leave a stale texture on a draw. Same picture. Off: the old checks.",
                "RSX_TEXFLICKER_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // vkutils/device.cpp + memory.cpp RSX_MEM_PRIORITY (VK_EXT_memory_priority: render targets in high-priority VRAM blocks; port of R2)
+    add_option(SEC_PC, "t_mem_priority", "Fewer hitches when video memory is full",
+               "When the game needs more video memory than the card has, Windows moves some of it to system memory and "
+               "could pick the render targets drawn into every frame, so the frame stalled while they came back. On: "
+               "render targets, depth buffers and the upscaler / frame-generation images are kept in high-priority video "
+               "memory, so Windows moves textures first. Same picture. Does nothing on GPUs without VK_EXT_memory_priority. "
+               "Off: all video memory at the same priority (old).",
+               "RSX_MEM_PRIORITY", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
