@@ -505,6 +505,7 @@ add_executable(${PROJECT_NAME}
     r3_fifodiff.cpp   # R3_FIFO_DIFF: per-callback FIFO capture (diagnostic, off by default)
     r3_native.cpp     # R3_NATIVE (experimental, off by default): native-renderer run markers + word-oracle model
     r3_native_tie.cpp # R3_NATIVE: tie pre-pass family 007867A0
+    r3_native_tie_main.cpp # R3_NATIVE: tie main pass families 00788678 / 0078BCCC
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
     ${RECOMP_SOURCES}
