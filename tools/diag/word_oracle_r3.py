@@ -358,7 +358,7 @@ def check_draw(k, nd, fd, f0, late=True, unp=False):
                 continue
             if deferred and m in (INDEX_ADDR, INDEX_DMA):
                 continue
-            if nd['vpw'] is not None and VP_BASE <= m < VP_END:
+            if nd['vpw'] is not None and (VP_BASE <= m < VP_END or m == VP_LOAD):
                 continue
             if unp and unpredicted_reg(m):
                 unpred += 1
@@ -368,7 +368,7 @@ def check_draw(k, nd, fd, f0, late=True, unp=False):
         for c in sorted(fd.consts):
             for i in range(4):
                 b = fd.consts[c][i]
-                if b is not None and (c not in nd['consts'] or nd['consts'][c][i] is None):
+                if b is not None and c not in nd['consts']:             # '*' components count as described
                     return (f'cover: c[{c}].{"xyzw"[i]} is written before draw 0 ({b[0]:08X}, {ea_s(b[1])}) '
                             f'but the descriptor has no token for it', inherited, unpred)
     if f0 is not None and f0 is not fd:
@@ -577,8 +577,8 @@ def selftest():
     assert 'FAIL draw 2: state: 0x1738 SET_VERTEX_DATA_BASE_OFFSET: ncs 00002004, fifo 00002000' in t, t
     # FRONT_FACE changes at draw 1 but the descriptor leaves it out -> coverage failure
     rc, t = run_case([ncs_line(k, **{'1834': ''}) for k in range(3)])
-    assert 'FAIL draw 1: cover: 0x1834 SET_FRONT_FACE changes inside the run' in t, t
-    rc, t = run_case([ncs_line(k, c27='') for k in range(3)])
+    assert 'FAIL draw 0: cover: 0x1834 SET_FRONT_FACE is written before draw 0' in t, t   # draw-0 completeness fires first
+    rc, t = run_case([ncs_line(0)] + [ncs_line(k, c27='') for k in (1, 2)])
     assert 'FAIL draw 1: cover: c[27].x changes inside the run (draw 0 3F800008, here 3F800108' in t, t
     # report argument and draw-count mismatches
     bad = list(good)
