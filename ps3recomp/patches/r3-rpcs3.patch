@@ -37684,7 +37684,7 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..cb69c3b
+index 0000000..ece1b01
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 @@ -0,0 +1,13583 @@
@@ -46816,7 +46816,7 @@ index 0000000..cb69c3b
 +			}
 +			if (const int dm = r2aamemo::mode())
 +			{
-+				r2log("draw memo (RSX_AA_DRAW_MEMO=%d%s): vertex program by tag hit %u miss %u; exact-ref camera rows hit %u miss %u; jittered-content lists hit %u miss %u; prev-frame finds reused %u; 				link memo first %u; verify mismatches %u (vp %u, ref %u, texreads %u, finds %u); vertex program unchanged since the last lookup %llu, reloaded %llu (RSX_AA_VP_GEN_MEMO)",
++				r2log("draw memo (RSX_AA_DRAW_MEMO=%d%s): vertex program by tag hit %u miss %u; exact-ref camera rows hit %u miss %u; jittered-content lists hit %u miss %u; prev-frame finds reused %u; link memo first %u; verify mismatches %u (vp %u, ref %u, texreads %u, finds %u); vertex program unchanged since the last lookup %llu, reloaded %llu (RSX_AA_VP_GEN_MEMO)",
 +					dm, dm == 2 ? " verify" : "", g_dm.vp.hit, g_dm.vp.miss, g_dm.xref.hit, g_dm.xref.miss, g_dm.jd.hit, g_dm.jd.miss, g_dm.finds.hit, g_dm.link_first,
 +									g_dm.vp.bad + g_dm.xref.bad + g_dm.jd.bad + g_dm.finds.bad, g_dm.vp.bad, g_dm.xref.bad, g_dm.jd.bad, g_dm.finds.bad,
 +									static_cast<unsigned long long>(g_vpm.hits), static_cast<unsigned long long>(g_vpm.misses));
