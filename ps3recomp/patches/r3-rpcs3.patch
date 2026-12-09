@@ -25738,10 +25738,10 @@ index 0000000..d9b6d17
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
 new file mode 100644
-index 0000000..0790bb9
+index 0000000..3733c6f
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGen.cpp
-@@ -0,0 +1,3003 @@
+@@ -0,0 +1,3018 @@
 +// R2PORT: Resistance 2/3 port addition (not upstream RPCS3).
 +// Frame generation, two backends:
 +//  * NVIDIA DLSS Frame Generation through Streamline (manual hooking): sl.interposer.dll is loaded at run time
@@ -25809,10 +25809,14 @@ index 0000000..0790bb9
 +	int r2fg_local_players_default(void) { return 1; }
 +	volatile int r2fg_int_default = 0;
 +	volatile unsigned long long r2fg_u64_default = 0;
++	// project/r3_pcfeat.cpp: on-screen toast (queued); builds without it link the no-op default
++	void r2pf_toast(const char* title, const char* text, char badge);
++	void r2fg_toast_default(const char*, const char*, char) {}
 +	// project/r?_pcextra.cpp: photo-mode HUD hide, 0 off / 1 enabled / 2 enabled and photo mode on
 +	extern volatile int g_port_photo_hud;
 +}
 +#ifdef _WIN32
++#pragma comment(linker, "/alternatename:r2pf_toast=r2fg_toast_default")
 +#pragma comment(linker, "/alternatename:g_port_photo_hud=r2fg_int_default")
 +#pragma comment(linker, "/alternatename:g_r2_look_ms=r2fg_look_ms_default")
 +#pragma comment(linker, "/alternatename:g_r2pc_paused=r2fg_paused_default")
@@ -25866,6 +25870,8 @@ index 0000000..0790bb9
 +		// resize, fullscreen / HDR switch), as Streamline's DLSS-G guide asks ("set mode eOff when changing resolution or
 +		// toggling fullscreen"); the next present turns it on again with the new swapchain's options
 +		bool recreate_off = true;
++		// FG_LOWBASE_NOTICE (default 1; 0 = off): one toast when the base frame rate stays under 45 fps with frame generation on (pfg_lowbase_step)
++		bool lowbase_notice = true;
 +		int base_gate = 1; // R3_DLSS_FG_BASE_GATE: steady base after loading, no interpolation across long gaps (pfg_base_step; 0 = old)
 +		int cam_reset = 1;     // R3_DLSS_FG_CAM_RESET: reset on moving frames with an untrusted camera motion (pfg_cam_reset)
 +		bool cam_ident = false; // R2_DLSS_FG_CAM_IDENT=1: identity clipToPrevClip (R1's constants; the vectors carry all motion)
@@ -25921,6 +25927,8 @@ index 0000000..0790bb9
 +			r.cut_reset = penv_int("DLSS_FG_CUT_RESET", 2);
 +			r.base_gate = penv_int("DLSS_FG_BASE_GATE", 1) != 0 ? 1 : 0;
 +			r.recreate_off = penv_int("DLSS_FG_RECREATE_OFF", 1) != 0;
++			if (const char* e = std::getenv("FG_LOWBASE_NOTICE"); e && *e) r.lowbase_notice = std::atoi(e) != 0;
++			else r.lowbase_notice = penv_int("FG_LOWBASE_NOTICE", 1) != 0;
 +			r.cam_reset = std::clamp(penv_int("DLSS_FG_CAM_RESET", 1), 0, 2);
 +			r.gap = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_GAP", 2), 0, 8));
 +			r.scene_hold = static_cast<unsigned>(std::clamp(penv_int("DLSS_FG_SCENE_HOLD", static_cast<int>(PFG_SCENE_HOLD)), 0, 600));
@@ -27090,6 +27098,7 @@ index 0000000..0790bb9
 +		u32 held_total = 0;
 +		// R2_DLSS_FG_BASE_GATE (pfg_base_step): warm-up after loading, reset after a long gap between rendered frames
 +		pfg_base base{};
++		pfg_lowbase lowbase{}; // FG_LOWBASE_NOTICE
 +		bool base_reset = false;
 +		std::chrono::steady_clock::time_point base_t{};
 +		u32 bad_status_frames = 0;
@@ -27417,7 +27426,7 @@ index 0000000..0790bb9
 +				fglog("frame generation: %u-frame scene gap bridged without the warm-up (%u so far; R3_DLSS_FG_GAP=0 restores it)", gap_was, bridged);
 +		}
 +		if (f.bad_status_frames) f.bad_status_frames--;
-+		if (!fg_usable()) return;
++		if (!fg_usable()) { pfg_lowbase_clear(&f.lowbase); return; }
 +		f.mult = fx_usable() ? 2u : std::min<u32>(fgcfg().want, g_sl.max_mult);
 +
 +		// menu detection: no look input, play tick, camera movement or mouse / right-stick input for 1.5 s. The look tick alone
@@ -27449,7 +27458,8 @@ index 0000000..0790bb9
 +		g.streak = f.streak;
 +		std::string why;
 +		const int gate = pfg_gate(&g);
-+		const int base = pfg_base_step(&f.base, fgcfg().base_gate, g.scene, gate == PFG_GATE_ON, base_dt, fg_target_ms());
++		const double target_ms = fg_target_ms();
++		const int base = pfg_base_step(&f.base, fgcfg().base_gate, g.scene, gate == PFG_GATE_ON, base_dt, target_ms);
 +		switch (gate)
 +		{
 +		case PFG_GATE_NO_SCENE: why = "no 3D scene this frame (menu, movie or loading screen)"; break;
@@ -27462,11 +27472,16 @@ index 0000000..0790bb9
 +#endif
 +		case PFG_GATE_MENU: why = "in a menu (R2_DLSS_FG_MENU_OFF=0 keeps it on)"; break;
 +		case PFG_GATE_BAD_STATUS: why = f.reason.empty() ? std::string("DLSS-G reported a problem") : f.reason; break;
-+		case PFG_GATE_WARMUP: return; // warm-up after a menu: silent
++		case PFG_GATE_WARMUP: pfg_lowbase_clear(&f.lowbase); return; // warm-up after a menu: silent
 +		default: break;
 +		}
 +		set_reason(why);
 +		f.want_on = why.empty() && base != PFG_BASE_WARMUP; // base warm-up after loading: silent, like PFG_GATE_WARMUP
++		if (fgcfg().lowbase_notice && pfg_lowbase_step(&f.lowbase, f.want_on, base_dt, target_ms, now_ms()))
++		{
++			if (fgcfg().debug) fglog("base frame rate under %.0f fps for %.0f s with frame generation on: notice shown (FG_LOWBASE_NOTICE=0 turns it off)", PFG_LOWBASE_FPS, PFG_LOWBASE_HOLD_MS / 1000.0);
++			r2pf_toast("Frame generation", "Frame generation works best above 45 fps; try a lower preset", '!');
++		}
 +		f.base_reset = f.want_on && base == PFG_BASE_RESET;
 +		if (f.scene) pfg_scene_hold_step(&f.scene_hold, 1, f.want_on, hold_max);
 +		else if (hold && !f.want_on) f.scene_hold = 0; // paused / menu / error: no holding on
@@ -28833,10 +28848,10 @@ index 0000000..9e52f7b
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
 new file mode 100644
-index 0000000..cd6dafd
+index 0000000..2a4aabb
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2FrameGenLogic.h
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,371 @@
 +/* R2PORT: Resistance 1/2/3 port addition (not upstream RPCS3).
 + * Frame generation decisions without any graphics API: the PORT_FG / PORT_FG_HUDLESS / PORT_FG_PACE selectors,
 + * the FSR 3 present pacer, the Reflex frame cap, the FSR 3 enable hold and the per-frame on/off gate.
@@ -29102,6 +29117,43 @@ index 0000000..cd6dafd
 +        return PFG_BASE_RESET;
 +    }
 +    return gap ? PFG_BASE_RESET : PFG_BASE_ON;
++}
++
++/* FG_LOWBASE_NOTICE (default 1; 0 = off): frame generation looks worse and adds more latency when the rendered (base)
++   frame rate is low. While generation is on, a rolling PFG_LOWBASE_N-frame average of the base frame time (no
++   allocation: a fixed ring) that stays slower than PFG_LOWBASE_FPS for PFG_LOWBASE_HOLD_MS asks for one notice, at
++   most once per PFG_LOWBASE_REPEAT_MS. Frame generation itself is never changed. Not counted (the low time restarts):
++   frames with generation off, and a frame-rate target / cap that itself keeps the base under PFG_LOWBASE_FPS (e.g. a
++   30 fps target, or 2x on a 60 Hz screen), since a lower preset would not help there. Each sample and its share of the
++   hold time are capped at PFG_LOWBASE_DT_CAP_MS so one load hitch cannot fill the hold time.
++   on: generation runs this frame; dt_ms: time since the previous rendered frame (<= 0: unknown, skipped);
++   target_ms: the base frame-rate target's frame time; now_ms: a monotonic clock. Returns 1: show the notice now. */
++#define PFG_LOWBASE_N 16u
++#define PFG_LOWBASE_FPS 45.0
++#define PFG_LOWBASE_HOLD_MS 3000.0
++#define PFG_LOWBASE_REPEAT_MS 300000ull
++#define PFG_LOWBASE_DT_CAP_MS 250.0
++typedef struct { double ring[PFG_LOWBASE_N], sum, low_ms; unsigned n, i; int told; unsigned long long told_ms; } pfg_lowbase;
++static inline void pfg_lowbase_clear(pfg_lowbase* p) { p->sum = 0.0; p->low_ms = 0.0; p->n = 0; p->i = 0; }
++static inline int pfg_lowbase_step(pfg_lowbase* p, int on, double dt_ms, double target_ms, unsigned long long now_ms)
++{
++    const double lim = 1000.0 / PFG_LOWBASE_FPS;
++    if (!on || !(target_ms < lim)) { pfg_lowbase_clear(p); return 0; }
++    if (!(dt_ms > 0.0)) return 0;
++    const double d = dt_ms < PFG_LOWBASE_DT_CAP_MS ? dt_ms : PFG_LOWBASE_DT_CAP_MS;
++    if (p->n == PFG_LOWBASE_N) p->sum -= p->ring[p->i];
++    else p->n++;
++    p->ring[p->i] = d;
++    p->sum += d;
++    p->i = (p->i + 1u) % PFG_LOWBASE_N;
++    if (p->n < PFG_LOWBASE_N || !(p->sum / PFG_LOWBASE_N > lim)) { p->low_ms = 0.0; return 0; }
++    p->low_ms += d;
++    if (p->low_ms < PFG_LOWBASE_HOLD_MS) return 0;
++    p->low_ms = 0.0;
++    if (p->told && now_ms - p->told_ms < PFG_LOWBASE_REPEAT_MS) return 0;
++    p->told = 1;
++    p->told_ms = now_ms;
++    return 1;
 +}
 +
 +/* R?_DLSS_FG_REAL_CAMERA: Streamline's camera constants (cameraPos / Right / Up / Fwd, FOV, aspect) from a
