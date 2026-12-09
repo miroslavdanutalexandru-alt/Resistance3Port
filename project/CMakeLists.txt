@@ -517,6 +517,7 @@ add_executable(${PROJECT_NAME}
     r3_native_guppy.cpp # R3_NATIVE: guppy sorted family 00727C5C
     r3_native_rt.cpp # R3_NATIVE: the RT pass, bucket 0x19 (00778978)
     r3_native_occl.cpp # R3_NATIVE: occlusion proxies 0074ED10 (buckets 0x16 / 0x29)
+    r3_native_squery.cpp # R3_NATIVE: screen pixel-count queries 0073F32C (bucket 0x5A)
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
     ${RECOMP_SOURCES}
