@@ -351,6 +351,26 @@ def check_draw(k, nd, fd, f0, late=True, unp=False):
         return ('events: GET_REPORT ncs ' + ','.join(f'{x:08X}' for x in nd['rep']) +
                 ', fifo ' + ','.join(f'{x:08X}' for x in fd.rep)), inherited, 0
     unpred = 0
+    if f0 is not None and f0 is fd:
+        # draw 0: every register / constant the run wrote before it must be described (or be UNPREDICTED)
+        for m in sorted(fd.regs):
+            if m in SKIP or m == TC_LOAD or m in nd['regs']:
+                continue
+            if deferred and m in (INDEX_ADDR, INDEX_DMA):
+                continue
+            if nd['vpw'] is not None and VP_BASE <= m < VP_END:
+                continue
+            if unp and unpredicted_reg(m):
+                unpred += 1
+                continue
+            return (f'cover: 0x{m:04X} {mname(m)} is written before draw 0 ({fd.regs[m][0]:08X}, {ea_s(fd.regs[m][1])}) '
+                    f'but the descriptor has no token for it', inherited, unpred)
+        for c in sorted(fd.consts):
+            for i in range(4):
+                b = fd.consts[c][i]
+                if b is not None and (c not in nd['consts'] or nd['consts'][c][i] is None):
+                    return (f'cover: c[{c}].{"xyzw"[i]} is written before draw 0 ({b[0]:08X}, {ea_s(b[1])}) '
+                            f'but the descriptor has no token for it', inherited, unpred)
     if f0 is not None and f0 is not fd:
         for m in sorted(set(fd.regs) | set(f0.regs)):
             if m in SKIP or m == TC_LOAD or m in nd['regs']:

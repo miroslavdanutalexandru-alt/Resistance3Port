@@ -33,7 +33,11 @@ $muts = @(
     @('r3_native_shrub.cpp', 'uf(sy) ^ ld32(0x0078D8E4u)', 'uf(sy)', 'viewport y scale flip'),
     @('r3_native_shrub.cpp', 's.reg[0x0398] = 0x3F800000u;', 's.reg[0x0398] = 0x3F000000u;', 'CLIP_MAX'),
     @('r3_native_shrub.cpp', 's.reg[0x0A38] = uf(fu(one) - fu(mz));', 's.reg[0x0A38] = one;', 'viewport z scale'),
-    @('r3_native_shrub.cpp', 'idx < rep_n ? rep_base + idx : 0', 'rep_base + idx', 'report index range check')
+    @('r3_native_shrub.cpp', 'idx < rep_n ? rep_base + idx : 0', 'rep_base + idx', 'report index range check'),
+    @('r3_native_shrub.cpp', 's.reg[0x168C] = 0x80000010u; s.reg[0x1690] = 0x80000014u;', 's.reg[0x168C] = 0x80000010u;', 'omit prologue 1690'),
+    @('r3_native_shrub.cpp', 'for (uint32_t j = 0; j < 3; j++) s.cst_ea(25 + j', 'for (uint32_t j = 0; j < 2; j++) s.cst_ea(25 + j', 'omit c27'),
+    @('r3_native_shrub.cpp', 's.reg[0x0A70] = 1; s.reg[0x0A74] = 1;', 's.reg[0x0A70] = 1;', 'omit 0A74'),
+    @('r3_native_shrub.cpp', 's.reg[0x0A3C] = 0;', '', 'omit viewport 0A3C')
 )
 $caught = 0; $total = 0; $rows = @()
 for ($k = 0; $k -lt $muts.Count; $k++) {
