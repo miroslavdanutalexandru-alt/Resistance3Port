@@ -367,6 +367,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
 #include "ncs_harness_shrubmain.inc"
 #include "ncs_harness_shrub3.inc"
 #include "ncs_harness_moby.inc"
+#include "ncs_harness_rt.inc"
 
 int main(int argc, char** argv)
 {
@@ -992,6 +993,7 @@ int main(int argc, char** argv)
     shrubmain_frames(fresh, main_setup, ok);
     shrub3_frames(fresh, main_setup, ok);
     moby_frames(fresh, ok);
+    rt_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;
