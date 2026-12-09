@@ -50,6 +50,8 @@ struct Ncs {
     std::vector<uint32_t> pend_clr;
     std::vector<Draw> draws;
     std::vector<r3nv_ndraw> nd;
+    uint32_t cload = 0, pcache = ~0u;     /* the RSX's transform-constant load cursor (1EFC); 007E8A0C's packet cache */
+    bool cload_ok = false;
 
     /* the gcm context's caches as the callback starts (it updates them; the model tracks its own copy) */
     void start()
@@ -62,7 +64,7 @@ struct Ncs {
         pl_cur = ld32(0x012B2E98u);
         pl_end = ld32(0x012B2E9Cu);
     }
-    void cst(uint32_t id, uint32_t a, uint32_t b, uint32_t x, uint32_t d) { c[id] = {a, b, x, d}; }
+    void cst(uint32_t id, uint32_t a, uint32_t b, uint32_t x, uint32_t d) { c[id] = {a, b, x, d}; cload = id + 1; cload_ok = true; }
     void cst_ea(uint32_t id, uint32_t ea) { cst(id, ld32(ea), ld32(ea + 4), ld32(ea + 8), ld32(ea + 12)); }
 
     /* 00B7DDA4(gctx, unit, tex): 1A00 + 0x20 * unit (8 words) and 1840 + 4 * unit when the cache differs; not predicted */
@@ -131,6 +133,69 @@ struct Ncs {
         for (uint32_t j = 0; j < 10; j++, a >>= 1, b >>= 1) reg[0x0B40 + 4 * j] = (a & 1) | (b & 0x10);
     }
 
+    /* words the guest makes the RSX execute from a prebuilt block (a CALL target up to its RETURN, or 007E8A0C's 7-word
+       packet), as the RSX takes them: constants by the 1EFC cursor, VP ucode after 1E9C. Jumps / calls / other
+       subchannels / a packet past the end / a partial constant: the rest is unpredicted */
+    void words(uint32_t ea, uint32_t max, bool until_return)
+    {
+        std::vector<uint32_t> vpw;
+        bool vp_on = false;
+        uint32_t i = 0;
+        while (i < max) {
+            const uint32_t h = ld32(ea + 4 * i);
+            if ((h & 0xFFFF0003u) == 0x00020000u) { if (!until_return) unp = true; break; }   /* RETURN */
+            if ((h & 3) || (h & 0xA003E000u)) { unp = true; break; }
+            const uint32_t m0 = h & 0x1FFCu, cnt = (h >> 18) & 0x7FFu;
+            const bool ni = (h & 0x40000000u) != 0;
+            i++;
+            if (i + cnt > max) { unp = true; break; }
+            uint32_t cw = 0;
+            for (uint32_t j = 0; j < cnt; j++) {
+                const uint32_t m = ni ? m0 : m0 + 4 * j, v = ld32(ea + 4 * (i + j));
+                if (m == 0x0100) continue;
+                if (m == 0x1EFC) { cload = v; cload_ok = true; continue; }
+                if (m >= 0x1F00 && m < 0x1F80) {
+                    if (!cload_ok) { unp = true; continue; }
+                    const uint32_t x = cload * 4 + (m - 0x1F00) / 4;
+                    c[x / 4][x % 4] = v;
+                    cw++;
+                    continue;
+                }
+                if (m == 0x1E9C) { reg[m] = v; vpw.clear(); vp_on = true; continue; }
+                if (m >= 0x0B80 && m < 0x0C00) { if (vp_on) vpw.push_back(v); continue; }
+                reg[m] = v;
+            }
+            if (cw & 3) unp = true;
+            cload += cw / 4;
+            i += cnt;
+        }
+        if (until_return && i >= max) unp = true;
+        if (vp_on) {
+            uint32_t h = 2166136261u;
+            for (uint32_t v : vpw)
+                for (int b = 3; b >= 0; b--) { h ^= (v >> (8 * b)) & 0xFF; h *= 16777619u; }
+            vpw_n = (uint32_t)vpw.size() / 4; vpw_h = h; has_vpw = true;
+        }
+    }
+
+    /* 007E8938(i): CALL the prebuilt block i of the table 0x012D81C0 (VP + its state); the entry becomes the context's
+       +0x60 and the packet cache (0x00FE886C) resets */
+    void call(uint32_t i)
+    {
+        const uint32_t entry = 0x012D81C0u + 8 * i;
+        vp_cur = entry;
+        pcache = ~0u;
+        words(ld32(entry) + 4 * (uint32_t)ld16(entry + 4), 4096, true);
+    }
+
+    /* 007E8A0C(k): the 7 words of packet k of the current block, when it is not the cached one */
+    void packet(uint32_t k)
+    {
+        if (k == pcache) return;
+        words(ld32(vp_cur) + k * 0x20, 7, false);
+        pcache = k;
+    }
+
     void clr(uint32_t v) { pend_clr.push_back(v); }
     /* GET_REPORT after the last draw so far (no draw yet: nothing in the FIFO to attach it to either) */
     void rep(uint32_t v) { if (!draws.empty()) draws.back().rep.push_back(v); }
@@ -144,7 +209,14 @@ struct Ncs {
 /* a family: models the callback for one record run; false = stop (s.unsupported says whether it is judged) */
 typedef bool (*family_fn)(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 
+/* r3_native_tie.cpp: a pure lifted leaf run on a copy of ctx, r3 = scratch below r1 (rows x 4 words out); the draw
+   leaf 007840D0 */
+void leaf_out(ppu_context* ctx, void (*fn)(ppu_context*), uint32_t r4, uint32_t r5, uint32_t rows, uint32_t* out);
+void leaf(Ncs& s, uint32_t mesh, uint32_t lod, uint32_t inst);
+
 bool tie_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie.cpp */
 bool moby_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_moby.cpp */
+bool tie_main_23(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie_main.cpp */
+bool tie_main_24(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 
 } // namespace r3nv

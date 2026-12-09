@@ -16,8 +16,6 @@ void func_007BC720(ppu_context* ctx);   /* out[3][4] (r3) = r4 3x4 rows by r5 3x
 
 namespace r3nv {
 
-namespace {
-
 void leaf_out(ppu_context* ctx, void (*fn)(ppu_context*), uint32_t r4, uint32_t r5, uint32_t rows, uint32_t* out)
 {
     const uint32_t r1 = (uint32_t)ctx->gpr[1];
@@ -49,8 +47,6 @@ void leaf(Ncs& s, uint32_t mesh, uint32_t lod, uint32_t inst)
     s.reg[0x1820] = ib >> 31 | 0x10u;
     s.draw(ld32(mesh) + off, cnt, false);
 }
-
-} // namespace
 
 bool tie_prepass(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
 {
