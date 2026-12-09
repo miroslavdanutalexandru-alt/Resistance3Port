@@ -508,6 +508,7 @@ add_executable(${PROJECT_NAME}
     r3_native_tie_main.cpp # R3_NATIVE: tie main pass families 00788678 / 0078BCCC
     r3_native_tie_far.cpp # R3_NATIVE: far-range tie wrappers 0078D8E8 / 0078E028 / 0078DC88
     r3_native_shrub.cpp # R3_NATIVE: shrub family 00792D40 / 00799248
+    r3_native_shrub_main.cpp # R3_NATIVE: shrub main 007949F0 / 00797198 / 00799988 / 007995E8
     r3_native_shrub2.cpp # R3_NATIVE: shrub buckets 0x2E / 0x38 / 0x39 / 0x3E
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
@@ -630,6 +631,13 @@ endif()
 # link error, it is a "no rule to make" for a file nothing can consume.
 if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app.rc")
     target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app.rc")
+endif()
+
+# Segment heap (segment_heap.manifest, merged into the exe manifest by the linker; upstream RPCS3 06d05fc).
+# Build-time only: -DPORT_SEGMENT_HEAP=OFF builds the old NT-heap exe for an A/B.
+option(PORT_SEGMENT_HEAP "Opt the game exe into the Windows segment heap" ON)
+if(WIN32 AND PORT_SEGMENT_HEAP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/segment_heap.manifest")
+    target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/segment_heap.manifest")
 endif()
 
 target_include_directories(${PROJECT_NAME} PRIVATE
