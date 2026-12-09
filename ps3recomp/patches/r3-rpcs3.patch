@@ -36132,7 +36132,7 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..261419e
+index 0000000..3a81073
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 @@ -0,0 +1,13385 @@
@@ -49175,7 +49175,7 @@ index 0000000..261419e
 +				if (const VkPipelineLayout layout = om1_layout(*m_device, l0, l1))
 +				{
 +					bool pending = false;
-+					if (!om1_variant(layout, pending) && pending)
++					if (!om1_variant(layout, pending) && pending && r2cfg().debug)
 +					{
 +						static bool once = false;
 +						if (!once)
