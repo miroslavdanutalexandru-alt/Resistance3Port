@@ -738,7 +738,7 @@ static void register_test_options()
     add_option(SEC_PC, "t_spu_dpdenorm", "CPU maths: SPU double precision keeps tiny results (as on a PS3)",
                "Accuracy fix. The SPU co-processors produce very small (denormal) double-precision results, and only treat such "
                "tiny numbers as zero when they are inputs. The port flushed the results to zero as well. "
-               "On: keep tiny results, as on a PS3 and in RPCS3. Off: flush them to zero, as before.",
+               "On: keep tiny results, as on a PS3 (RPCS3 flushes them to zero). Off: flush them to zero, as before.",
                "PS3_SPU_DP_DENORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
