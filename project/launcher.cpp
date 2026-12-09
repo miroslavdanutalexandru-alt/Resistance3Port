@@ -1147,13 +1147,13 @@ static void register_test_options()
                "Off: all video memory at the same priority (old).",
                "RSX_MEM_PRIORITY", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
-    add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
+    add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
                "again right after almost every draw, so the renderer mostly sat waiting for the helper to wake up and "
                "copy. On: the renderer copies whatever the helper has not started yet itself and only waits for the "
                "one copy already under way. Same data, same picture. Off: always wait for the helper (old). "
                "Does nothing with Renderer helper threads Off.",
-               "RSX_SPLIT2_STEAL", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+               "RSX_SPLIT2_STEAL", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // RSXGraphEngine.cpp null_fs_eligible: shared null fragment program for draws that write no colour (RSX_NULL_FS, RPCS3 PR #19786 idea)
     add_option(SEC_PC, "t_nullfs", "Skip pixel shading in shadow and depth-only passes  (performance, test)",
                "Shadow maps, the depth pre-pass and stencil light volumes are drawn with colour writes switched off, but "

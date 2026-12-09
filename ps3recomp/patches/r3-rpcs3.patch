@@ -57292,7 +57292,7 @@ index 19f3ce9..ddbc2d2 100644
  		if (compiler_options & COMPILER_OPT_ENABLE_PACKING)
 diff --git a/rpcs3/Emu/RSX/VK/VKSplit2.h b/rpcs3/Emu/RSX/VK/VKSplit2.h
 new file mode 100644
-index 0000000..e830fdf
+index 0000000..326a9f4
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKSplit2.h
 @@ -0,0 +1,397 @@
@@ -57315,7 +57315,7 @@ index 0000000..e830fdf
 +// RSX_SPLIT2=0 (default) off, 1 on, 2 validate (rsx::thread hashes the bytes the inline path would write at the kick,
 +// the worker hashes what it wrote; mismatches are counted and logged). RSX_SPLIT2_SPIN_US: worker spin before sleeping.
 +//
-+// RSX_SPLIT2_STEAL=1 (default 0): a join no longer waits for the worker to wake up and copy. Jobs are claimed one by one
++// RSX_SPLIT2_STEAL (default 1, 0 = old wait-for-worker): a join no longer waits for the worker to wake up and copy. Jobs are claimed one by one
 +// (CAS on 'claim'); the joining rsx::thread claims and copies every job the worker has not started itself, then waits
 +// only for the one the worker may be copying. 'done' stays the contiguous completion mark (per-slot 'fin' flags), so
 +// ring-full checks and foreign joins are unchanged. Same bytes, same destinations, same order of visibility before submit.
@@ -57460,7 +57460,7 @@ index 0000000..e830fdf
 +
 +	inline bool steal()
 +	{
-+		static const bool on = [] { const char* e = std::getenv("RSX_SPLIT2_STEAL"); return e && *e && *e != '0'; }();
++		static const bool on = [] { const char* e = std::getenv("RSX_SPLIT2_STEAL"); return !(e && *e == '0'); }();
 +		return on;
 +	}
 +
