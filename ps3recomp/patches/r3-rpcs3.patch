@@ -11989,7 +11989,7 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..364ac75 100644
+index a572df4..ed339c3 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
 @@ -1,6 +1,10 @@
@@ -12370,7 +12370,7 @@ index a572df4..364ac75 100644
  		// Fragment constants may have been updated
  		m_ctx->graphics_state |= rsx::pipeline_state::fragment_constants_dirty;
  
-@@ -1632,12 +1808,310 @@ namespace rsx
+@@ -1632,12 +1808,328 @@ namespace rsx
  		//ensure(async_tasks_pending.load() == 0);
  	}
  
@@ -12664,9 +12664,22 @@ index a572df4..364ac75 100644
 +			return;
 +		}
 +
++		// R3PORT: RSX_HK_ZCULL_FAST (default on, 0 = off; port of R2). Due needs now >= oldest + delay and now >= last + delay.
++		// Claim times are fresh clock reads taken in queue order and skipped entries stay skipped, so the oldest unhinted
++		// claim time never goes back; until the earliest time it can be due, the scan and the clock read are skipped.
++		// update() read the clock just before (it always does while the front write is claimed, which any due claim
++		// needs); a stale value only defers the check to the next housekeeping run. Same reports, same values: only
++		// submit timing can move by us.
++		const bool fast = r2memo::g_hk_zcull_fast;
++		if (fast && zcull_ctrl->r2_last_tsc() < m_r2_crit_next_us)
++		{
++			return;
++		}
++
 +		const u64 oldest = zcull_ctrl->r2_oldest_unhinted_ts();
 +		if (!oldest)
 +		{
++			m_r2_crit_next_us = m_r2_crit_flush_us + delay;
 +			return;
 +		}
 +
@@ -12674,14 +12687,19 @@ index a572df4..364ac75 100644
 +		if (r2memo::zcull_crit_flush_due(delay, true, true, now, oldest, m_r2_crit_flush_us))
 +		{
 +			m_r2_crit_flush_us = now;
++			m_r2_crit_next_us = now + delay;
 +			zcull_ctrl->r2_hint_newest(this);
++		}
++		else
++		{
++			m_r2_crit_next_us = std::max(oldest, m_r2_crit_flush_us) + delay;
 +		}
 +	}
 +
  	bool thread::is_fifo_idle(const context* ctx) const
  	{
  		const auto channel = ctx->fifo.ctrl;
-@@ -1761,8 +2235,42 @@ namespace rsx
+@@ -1761,8 +2253,42 @@ namespace rsx
  
  		if (kill_itself)
  		{
@@ -12726,7 +12744,7 @@ index a572df4..364ac75 100644
  		}
  
  		// Error. Should reset the queue
-@@ -1770,6 +2278,7 @@ namespace rsx
+@@ -1770,6 +2296,7 @@ namespace rsx
  		fifo_ret_addr = saved_fifo_ret;
  		std::this_thread::sleep_for(2ms);
  		fifo_ctrl->abort();
@@ -12734,7 +12752,7 @@ index a572df4..364ac75 100644
  
  		if (std::exchange(m_ctx->in_begin_end, false) && !REGS(m_ctx)->current_draw_clause.empty())
  		{
-@@ -2095,7 +2604,7 @@ namespace rsx
+@@ -2095,7 +2622,7 @@ namespace rsx
  		switch (request_code)
  		{
  		case rsx::mm_backend_ctrl::cmd_mm_flush:
@@ -12743,7 +12761,7 @@ index a572df4..364ac75 100644
  			break;
  		default:
  			if (!m_renderer->on_renderctl(request_code, args))
-@@ -2168,6 +2677,26 @@ namespace rsx
+@@ -2168,6 +2695,26 @@ namespace rsx
  
  	void thread::on_frame_end(context* ctx, u32 buffer, bool forced)
  	{
@@ -12770,7 +12788,7 @@ index a572df4..364ac75 100644
  		bool pause_emulator = false;
  
  		// MM sync. This is a pre-emptive operation, so we can use a deferred request.
-@@ -2192,7 +2721,7 @@ namespace rsx
+@@ -2192,7 +2739,7 @@ namespace rsx
  			frame_capture.replay_commands.push_back(std::move(replay_cmd));
  			capture::capture_display_tile_state(this, frame_capture.replay_commands.back());
  		}
@@ -12779,7 +12797,7 @@ index a572df4..364ac75 100644
  		{
  			capture_current_frame = false;
  
-@@ -2226,7 +2755,29 @@ namespace rsx
+@@ -2226,7 +2773,29 @@ namespace rsx
  			}
  		}
  
@@ -12810,7 +12828,7 @@ index a572df4..364ac75 100644
  		{
  			// NOTE: This is a workaround for buggy games.
  			// Some applications leave the zpass/stats gathering active but don't use the information.
-@@ -2277,9 +2828,29 @@ namespace rsx
+@@ -2277,9 +2846,29 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  
@@ -12842,7 +12860,7 @@ index a572df4..364ac75 100644
  
  	void thread::request_renderer_update()
 diff --git a/rpcs3/Emu/RSX/RSXThread.h b/rpcs3/Emu/RSX/RSXThread.h
-index 7f134af..b846b1b 100644
+index 7f134af..3755027 100644
 --- a/rpcs3/Emu/RSX/RSXThread.h
 +++ b/rpcs3/Emu/RSX/RSXThread.h
 @@ -129,6 +129,16 @@ namespace rsx
@@ -12880,7 +12898,7 @@ index 7f134af..b846b1b 100644
  		core_renderer& core() { return m_ctx->core; }
  		display_output& display() { return m_display_out; }
  		display_engine& display_ctrl() { return m_display; }
-@@ -325,6 +339,20 @@ namespace rsx
+@@ -325,6 +339,21 @@ namespace rsx
  		flags32_t read_barrier(u32 memory_address, u32 memory_range, bool unconditional);
  		void sync_hint(FIFO::interrupt_hint hint, reports::sync_hint_payload_t payload);
  
@@ -12897,6 +12915,7 @@ index 7f134af..b846b1b 100644
 +		void r2_zcull_idle_flush(); // R2PORT: RSX_ZCULL_IDLE_FLUSH
 +		void r2_zcull_crit_flush(); // R2PORT: RSX_ZCULL_CRIT_FLUSH_US
 +		u64 m_r2_crit_flush_us = 0; // R2PORT: last RSX_ZCULL_CRIT_FLUSH_US submit (system time us)
++		u64 m_r2_crit_next_us = 0; // R3PORT: RSX_HK_ZCULL_FAST, earliest time the crit flush can be due
 +
  		// id
  		std::string_view renderer_info() const { return m_renderer_info; }
@@ -13700,7 +13719,7 @@ index 8f61814..526c978 100644
  		// Conditional rendering helpers
  		void conditional_render_eval::reset()
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..d42f88e 100644
+index d262cec..d8c164a 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
 @@ -9,8 +9,10 @@
@@ -13872,7 +13891,7 @@ index d262cec..d42f88e 100644
  
  			// Forcefully flushes all
  			void sync(class ::rsx::thread* ptimer);
-@@ -222,6 +334,69 @@ namespace rsx
+@@ -222,6 +334,70 @@ namespace rsx
  			// Check for pending writes
  			bool has_pending() const { return !m_pending_writes.empty(); }
  
@@ -13885,6 +13904,7 @@ index d262cec..d42f88e 100644
 +				return n;
 +			}
 +			bool r2_has_critical() const { return m_critical_reports_in_flight != 0; }
++			u64 r2_last_tsc() const { return m_tsc; } // R3PORT: RSX_HK_ZCULL_FAST (clock read by the last update())
 +			// Submits the newest claimed query to the GPU so that the reports retire without a later hard sync
 +			void r2_hint_newest(class ::rsx::thread* ptimer);
 +			// R2PORT: R2_ZCULL_EXACTFAST. Blocking read of the oldest claimed reports until m_r2_retired >= target (only the
@@ -13942,7 +13962,7 @@ index d262cec..d42f88e 100644
  			// Check if queries are currently active
  			bool has_active_queries() const { return host_queries_active; }
  
-@@ -239,6 +414,8 @@ namespace rsx
+@@ -239,6 +415,8 @@ namespace rsx
  
  			// Check paging issues
  			bool on_access_violation(u32 address);
@@ -28954,10 +28974,10 @@ index 0000000..cd6dafd
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..353ce51
+index 0000000..5810f2c
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3439 @@
+@@ -0,0 +1,3446 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -28973,6 +28993,7 @@ index 0000000..353ce51
 +#include "VKR2DlssQuality.h" // RSX_SSAO_NOISE (pdq_ssao_*)
 +#include "VKR2Cacao.h" // R3_AO_MODE=cacao (FidelityFX CACAO port)
 +#include "Emu/RSX/port_diag.h" // PORT: PORT_DIAG statistics lines
++#include "Emu/RSX/port_r2memo.h" // R3PORT: RSX_GX_DIAG_FAST
 +#include "VKCompute.h"
 +#include "VKHelpers.h"
 +#include "VKRenderPass.h"
@@ -30261,6 +30282,11 @@ index 0000000..353ce51
 +int VKGSRender::r2gx_on_draw()
 +{
 +	auto& st = g_gx;
++	// RSX_GX_DIAG_FAST: the three blocks below only log; skip them unless one of their switches is set
++	static const bool s_diag_any = dbcfg().log || [] { const char* e = std::getenv("RSX_SHADOW_DIAG"); return e && *e && std::atoi(e) > 0; }() ||
++		[] { const char* e = std::getenv("RSX_DEPTH_DIAG"); return e && *e && std::atoi(e) > 0; }();
++	if (s_diag_any || !r2memo::g_gx_diag_fast) [[unlikely]]
++	{
 +	if (const auto& d = dbcfg(); d.log)
 +	{
 +		static u32 logged = 0;
@@ -30345,6 +30371,7 @@ index 0000000..353ce51
 +			}
 +		}
 +	}
++	} // RSX_GX_DIAG_FAST
 +	const auto& c = gxcfg();
 +	if (!c.any) return 0;
 +	if (st.cur_scene && REGS(m_ctx)->depth_test_enabled()) st.cur_draws++;
@@ -64795,10 +64822,10 @@ index 0000000..e2e8596
 +}
 diff --git a/rpcs3/Emu/RSX/port_r2memo.h b/rpcs3/Emu/RSX/port_r2memo.h
 new file mode 100644
-index 0000000..6083c33
+index 0000000..11689a2
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_r2memo.h
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,397 @@
 +#pragma once
 +
 +// R2PORT round 8: upload memos for the Vulkan renderer (pure logic, unit tested in scratch\enginetest).
@@ -64892,6 +64919,13 @@ index 0000000..6083c33
 +		if (!v || !v[0]) return def;
 +		return v[0] != '0';
 +	}
++
++	// RSX thread switches (port of R2's housekeeping trims; rsx::thread only, read per use).
++	// RSX_HK_ZCULL_FAST (default on, 0 = off): see thread::r2_zcull_crit_flush.
++	inline bool g_hk_zcull_fast = env_switch("RSX_HK_ZCULL_FAST", true);
++	// RSX_GX_DIAG_FAST (default on, 0 = off): r2gx_on_draw skips its three diagnostic blocks when none of
++	// RSX_DLSS_DEPTH_BIAS_LOG / RSX_SHADOW_DIAG / RSX_DEPTH_DIAG is set (they only log)
++	inline bool g_gx_diag_fast = env_switch("RSX_GX_DIAG_FAST", true);
 +
 +	// Persistent VkPipelineCache blob: only handed back to the driver when its VkPipelineCacheHeaderVersionOne
 +	// (header size >= 32, version 1, vendor, device, pipelineCacheUUID) names this exact GPU and driver build.
