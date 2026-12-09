@@ -32,9 +32,13 @@
 //                          r3_move_start_hook in func_001B0EC0, see below.
 //   R3_CAR_DT_FIX=0        path-following vehicles' fixed 1/30 s body-bounce step
 //                          (pool 0x005F43D8), see r3_car_dt_tick below.
+//   R3_PHYS_DT_FIX=0       destruction/debris SPU solver's fixed 1/30 s step (job
+//                          igPhysDestruction, hooks/spu/igjob_00D70E00.json), see
+//                          r3_phys_dt_tick below.
 //   R3_NO_LOADSHED=0       restores the game's GPU-time governor (LOD x0.75 and the
 //                          960x640 drop on "slow" frames); default: off (no shedding).
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include "ps3emu/ps3types.h"
@@ -449,6 +453,16 @@ extern "C" void r3_anim_blend_guard(ppu_context* ctx)
  * (2x at 60). With the fix the pool's h is the frame's game-clock step (unscaled, clamped to at
  * most 1/30 like the original), written once per frame by the limiter; at the PS3's own 30 fps
  * limiter the constant stays 1/30. */
+/* The frame's game-clock step (0x012DAE0C dt / 0x012DAE08 scale: unscaled by slow motion),
+ * clamped to [1/500, 1/30] like the fixed steps it replaces. */
+static double r3_frame_step(void)
+{
+    const double dt = (double)u2f(vm_read32(0x012DAE0Cu)), sc = (double)u2f(vm_read32(0x012DAE08u));
+    double h = sc > 1e-4 ? dt / sc : 1.0 / 30.0;
+    if (!(h > 0.0) || h > 1.0 / 30.0) h = 1.0 / 30.0;
+    if (h < 1.0 / 500.0) h = 1.0 / 500.0;
+    return h;
+}
 extern "C" void r3_car_dt_tick(int above30)
 {
     static int on = -1;
@@ -461,13 +475,38 @@ extern "C" void r3_car_dt_tick(int above30)
     const uint32_t cur = vm_read32(ea);
     if (cur != orig && cur != written) return;   /* not EBOOT 1.00 */
     uint32_t want = orig;
-    if (on && above30) {
-        const double dt = (double)u2f(vm_read32(0x012DAE0Cu)), sc = (double)u2f(vm_read32(0x012DAE08u));
-        double h = sc > 1e-4 ? dt / sc : 1.0 / 30.0;
-        if (!(h > 0.0) || h > 1.0 / 30.0) h = 1.0 / 30.0;
-        if (h < 1.0 / 500.0) h = 1.0 / 500.0;
-        want = f2u((float)h);
-    }
+    if (on && above30) want = f2u((float)r3_frame_step());
     if (cur != want) vm_write32(ea, want);
     written = want;
+}
+
+/* R3_PHYS_DT_FIX (default on; 0 = the game's fixed step). The destruction/debris rigid-body
+ * solver, SPU job "igPhysDestruction" (image 0x00D70E00, kicked once per frame by func_008A2C88
+ * from the physics frame func_0089A42C, with no dt in its parameters), steps its bodies with
+ * constants built in its code at LS 0x57C4 / 0x5C90: h = 1/30 (0x3D088888), 1/h = 30, a
+ * per-step decay 0.9125 of each body's +0x20 activity value (asleep below 1e-4), and the
+ * per-step gravity velocity (0,-19.6/30,0) from its data at LS 0x80B0. Above 30 fps debris
+ * flew, fell and settled faster than real time (2x at 60). The hooks in
+ * tools/hooks/spu/igjob_00D70E00.json read these four words per job run: h, 1/h, 0.9125^(30h)
+ * and the gravity-step scale 30h. At the PS3's own 30 fps limiter (or with the switch off)
+ * they are the game's own constants bit for bit. */
+extern "C" volatile uint32_t r3_phys_dt_k[4] = { 0x3D088888u, 0x41F00000u, 0x3F699999u, 0x3F800000u };
+extern "C" uint32_t r3_phys_dt(void* /*spu ctx*/, int k) { return r3_phys_dt_k[k & 3]; }
+extern "C" void r3_phys_dt_tick(int above30)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = env_flag("R3_PHYS_DT_FIX") != 0;
+        fprintf(stderr, "[patch] debris physics step (R3_PHYS_DT_FIX): %s\n", on ? "on" : "off");
+    }
+    if (!on || !above30) {
+        r3_phys_dt_k[0] = 0x3D088888u; r3_phys_dt_k[1] = 0x41F00000u;
+        r3_phys_dt_k[2] = 0x3F699999u; r3_phys_dt_k[3] = 0x3F800000u;
+        return;
+    }
+    const double h = r3_frame_step(), r = 30.0 * h;
+    r3_phys_dt_k[0] = f2u((float)h);
+    r3_phys_dt_k[1] = f2u((float)(1.0 / h));
+    r3_phys_dt_k[2] = f2u((float)std::pow((double)u2f(0x3F699999u), r));
+    r3_phys_dt_k[3] = f2u((float)r);
 }

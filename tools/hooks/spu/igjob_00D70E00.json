@@ -1,0 +1,119 @@
+{
+ "pre": {},
+ "post": {
+  "igjob_00D70E00_spu_func_00004320": [
+   {
+    "at": 1540,
+    "ctx": "        ctx->gpr[46] = S_46 = spu_iohl(S_46, 0x8888);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[46] = S_46 = spu_splat_u32(r3_phys_dt(ctx, 0));   /* R3_PHYS_DT_FIX: h (1/30) */"
+    ]
+   },
+   {
+    "at": 1544,
+    "ctx": "        ctx->gpr[28] = S_28 = spu_iohl(S_28, 0x9999);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[28] = S_28 = spu_splat_u32(r3_phys_dt(ctx, 2));   /* R3_PHYS_DT_FIX: decay 0.9125^(30h) */"
+    ]
+   },
+   {
+    "at": 1547,
+    "ctx": "        ctx->gpr[26] = S_26 = spu_ilhu(0x41F0);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[26] = S_26 = spu_splat_u32(r3_phys_dt(ctx, 1));   /* R3_PHYS_DT_FIX: 1/h (30) */"
+    ]
+   },
+   {
+    "at": 1848,
+    "ctx": "        ctx->gpr[26] = S_26 = spu_ilhu(0x41F0);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[26] = S_26 = spu_splat_u32(r3_phys_dt(ctx, 1));   /* R3_PHYS_DT_FIX: 1/h (30) */"
+    ]
+   },
+   {
+    "at": 1850,
+    "ctx": "        ctx->gpr[46] = S_46 = spu_iohl(S_46, 0x8888);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[46] = S_46 = spu_splat_u32(r3_phys_dt(ctx, 0));   /* R3_PHYS_DT_FIX: h (1/30) */"
+    ]
+   },
+   {
+    "at": 3114,
+    "ctx": "        ctx->gpr[26] = S_26 = spu_ls_read128(ctx, 0x80B0);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[26] = S_26 = spu_fm(S_26, spu_splat_u32(r3_phys_dt(ctx, 3)));   /* R3_PHYS_DT_FIX: gravity step x 30h */"
+    ]
+   }
+  ],
+  "igjob_00D70E00_spu_func_000057C4": [
+   {
+    "at": 38,
+    "ctx": "        ctx->gpr[46] = S_46 = spu_iohl(S_46, 0x8888);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[46] = S_46 = spu_splat_u32(r3_phys_dt(ctx, 0));   /* R3_PHYS_DT_FIX: h (1/30) */"
+    ]
+   },
+   {
+    "at": 42,
+    "ctx": "        ctx->gpr[28] = S_28 = spu_iohl(S_28, 0x9999);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[28] = S_28 = spu_splat_u32(r3_phys_dt(ctx, 2));   /* R3_PHYS_DT_FIX: decay 0.9125^(30h) */"
+    ]
+   },
+   {
+    "at": 45,
+    "ctx": "        ctx->gpr[26] = S_26 = spu_ilhu(0x41F0);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[26] = S_26 = spu_splat_u32(r3_phys_dt(ctx, 1));   /* R3_PHYS_DT_FIX: 1/h (30) */"
+    ]
+   }
+  ],
+  "igjob_00D70E00_spu_func_00005C90": [
+   {
+    "at": 11,
+    "ctx": "        ctx->gpr[26] = S_26 = spu_ilhu(0x41F0);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[26] = S_26 = spu_splat_u32(r3_phys_dt(ctx, 1));   /* R3_PHYS_DT_FIX: 1/h (30) */"
+    ]
+   },
+   {
+    "at": 13,
+    "ctx": "        ctx->gpr[46] = S_46 = spu_iohl(S_46, 0x8888);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[46] = S_46 = spu_splat_u32(r3_phys_dt(ctx, 0));   /* R3_PHYS_DT_FIX: h (1/30) */"
+    ]
+   }
+  ],
+  "igjob_00D70E00_spu_func_00006F88": [
+   {
+    "at": 70,
+    "ctx": "        ctx->gpr[26] = S_26 = spu_ls_read128(ctx, 0x80B0);",
+    "rm": [],
+    "add": [
+     "        ctx->gpr[26] = S_26 = spu_fm(S_26, spu_splat_u32(r3_phys_dt(ctx, 3)));   /* R3_PHYS_DT_FIX: gravity step x 30h */"
+    ]
+   }
+  ]
+ },
+ "preamble": [
+  {
+   "at": 4,
+   "ctx": "#include \"spu_helpers.h\"",
+   "rm": [],
+   "add": [
+    "extern unsigned r3_phys_dt(void* ctx, int k);   /* r3_patches.cpp: R3_PHYS_DT_FIX (h, 1/h, decay, gravity-step scale) */"
+   ]
+  }
+ ]
+}
