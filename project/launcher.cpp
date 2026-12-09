@@ -1224,6 +1224,21 @@ static void register_test_options()
                "re-protected since, the earlier answer is reused. Same textures, same picture. Off: the full lookup "
                "every time (old).",
                "RSX_TEX_SLOT_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_cs_prewarm_begin (RSX_CS_PREWARM): texture-path compute programs built on a worker at start-up
+    add_option(SEC_PC, "t_cs_prewarm", "Prepare texture converters at start-up  (smoothness)",
+               "The renderer converts some textures and depth buffers on the graphics card with small helper programs. "
+               "Each one was prepared the first time it was needed, in the middle of a frame, which added up to about "
+               "10-30 ms to that frame. On: all of them are prepared in the background while the game starts. Same "
+               "programs, same picture. Off: prepared on first use (old).",
+               "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_prewarm_compute (RSX_PASS_PREWARM): SSAO / CACAO, upscaler helper, pre-filter, bloom, FG, aim-blur passes and overlay shaders built on a worker
+    add_option(SEC_PC, "t_pass_prewarm", "Prepare effect passes at start-up  (smoothness)",
+               "Ambient occlusion, the upscaler's helper passes (effect mask, motion blur, stability checks), the downsample "
+               "pre-filter, native bloom, frame generation, aim blur (PC fast) and the overlay shaders run "
+               "small programs on the graphics card. Each one was prepared the first time it ran, usually on the first "
+               "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
+               "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
+               "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
     // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
     add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
                "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "
