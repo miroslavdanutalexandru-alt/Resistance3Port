@@ -1058,6 +1058,13 @@ static void register_test_options()
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
                "RSX_PUSH_DELTA", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (RSX_COND_BATCH, port of R2_COND_BATCH)
+    add_option(SEC_PC, "t_cond_batch", "Fewer render passes for hidden-object checks  (performance)",
+               "Many objects are drawn only if an earlier visibility check passed. For each one the renderer copied that "
+               "check's result for the GPU, which ended the scene's render pass. The results of all finished checks are "
+               "now copied together, each to its own slot, in one break. Same values, same picture. Off: one copy and "
+               "pass break per object, as before.",
+               "RSX_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
