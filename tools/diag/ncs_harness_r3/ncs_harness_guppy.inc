@@ -258,5 +258,18 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 2, 0}, {MA, 0, WB, 2, 0}, {MA, 0, WA, 2, 0}});
         ok &= mb_run(k++, 0x56, 6, GP_OPD, func_00727C5C);
     }
+    /* 815: four one-record groups WA | WB | WA | WA (WA binds unit 7, WB has no t20; f30 / f3c at the cache default so
+       only a fresh 007CFAB8 cache re-binds). Group 2's draw sees group 1's release (1AEC = 0, unit 7 not re-bound);
+       group 4's first record is cache-equal to group 3's and re-binds unit 7 only because each group starts with fresh caches */
+    {
+        Opt o; fresh(o); mb_common(); gp_common();
+        const uint32_t MA = gp_mesh(0, 0, 0, false, 0, 1, 0x24, 0, 0);
+        const uint32_t IA = mb_inst(0, true, false);
+        GpObj a{IA}, b{IA};
+        a.t20 = true;
+        const uint32_t WA = gp_obj(0, a), WB = gp_obj(1, b);
+        gp_pairs({{MA, 0, WA, 2, 0}, {MA, 0, WB, 2, 0, GP_OPD2}, {MA, 0, WA, 2, 0}, {MA, 0, WA, 2, 0, GP_OPD2}});
+        ok &= mb_run(k++, 0x56, 8, GP_OPD, func_00727C5C);
+    }
     g_icall = nullptr;
 }
