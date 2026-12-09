@@ -1030,11 +1030,11 @@ static void register_test_options()
                "those logs are on. Same picture; slightly less work per frame. Off: read on every draw (old).",
                "RSX_AA_QUIET_TIMERS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (RSX_AA_HOOK_FAST)
-    add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
+    add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
                "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
                "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
-               "RSX_AA_HOOK_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+               "RSX_AA_HOOK_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // vkutils/data_heap.cpp: Resizable BAR placement of the per-draw heaps (RSX_REBAR_RINGS)
     add_option(SEC_PC, "t_rebarrings", "Resizable BAR for per-draw data  (performance, test)",
                "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
@@ -1058,6 +1058,20 @@ static void register_test_options()
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
                "RSX_PUSH_DELTA", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (RSX_COND_BATCH, port of R2_COND_BATCH)
+    add_option(SEC_PC, "t_cond_batch", "Fewer render passes for hidden-object checks  (performance)",
+               "Many objects are drawn only if an earlier visibility check passed. For each one the renderer copied that "
+               "check's result for the GPU, which ended the scene's render pass. The results of all finished checks are "
+               "now copied together, each to its own slot, in one break. Same values, same picture. Off: one copy and "
+               "pass break per object, as before.",
+               "RSX_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
+    add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
+               "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
+               "a multisampled image, whose full lookup brings in the newly drawn samples first. 'Send only changed "
+               "textures per draw' keeps its own list of the textures changed since the last hand-over, so nothing "
+               "else can clear it and leave a stale texture on a draw. Same picture. Off: the old checks.",
+               "RSX_TEXFLICKER_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
