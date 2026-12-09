@@ -7466,18 +7466,16 @@ index e6f0a4b..b40b2eb 100644
  				util::write_gcm_label<true, true>(ctx, reg, addr, arg);
  			}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-index 11910b8..41ce1fa 100644
+index 11910b8..eff0d05 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-@@ -3,9 +3,33 @@
+@@ -3,9 +3,31 @@
  #include "util/types.hpp"
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/Host/MM.h"
 +#include "Emu/RSX/port_prof.h" // R2PORT
 +#include "Emu/RSX/port_rsx_mt.h" // R3PORT R3_RSX_MT
 +#include "Emu/RSX/port_guest_kick.h" // PORT RSX_LABEL_KICK
-+#include <cstdio> // R3PORT R3_FRAME_LABEL_FAST
-+#include <cstdlib>
  
  #include "context_accessors.define.h"
  
@@ -7503,7 +7501,7 @@ index 11910b8..41ce1fa 100644
  namespace rsx
  {
  	namespace util
-@@ -14,22 +38,78 @@ namespace rsx
+@@ -14,16 +36,55 @@ namespace rsx
  		static void write_gcm_label(context* ctx, u32 type, u32 address, u32 data)
  		{
  			// Ensure atomic seq-cst memory ordering for FIFO GET updates
@@ -7560,31 +7558,7 @@ index 11910b8..41ce1fa 100644
  					// It's a no-op to write the same value (although there is a delay in real-hw so it's more accurate to allow GPU label in this case)
  					// There is no possible way for the guest to know that the label has been processed so we can skip MM sync here.
  					return;
- 				}
- 
--				if constexpr (FlushDMA || FlushPipe)
-+				// R3PORT R3_FRAME_LABEL_FAST=1 (test, default off): the NV406E releases of the frame-kick labels 0x40/0x41
-+				// land at decode, as the front end writes them on real hardware: no deferral behind ZCULL reports and no
-+				// sync(). Only when no deferred label is queued, so label order is kept.
-+				bool r3_fast = false;
-+				if constexpr (FlushPipe && !FlushDMA)
-+				{
-+					static const bool s_on = [] { const char* e = std::getenv("R3_FRAME_LABEL_FAST"); const bool on = e && *e && *e != '0';
-+						if (on) std::printf("[r2rsx] R3_FRAME_LABEL_FAST=1: labels 0x40/0x41 written at decode (test)\n"); return on; }();
-+					const u32 off = address - ctx->fw.label_addr;
-+					r3_fast = s_on && !handled && !r2_queued && (off == 0x400 || off == 0x410);
-+				}
-+
-+				if (r3_fast)
-+				{
-+					rsx::mm_flush();
-+					ctx->graphics_state |= rsx::pipeline_state::fragment_program_needs_rehash;
-+				}
-+				else if constexpr (FlushDMA || FlushPipe)
- 				{
- 					if constexpr (FlushDMA)
- 					{
-@@ -41,6 +121,20 @@ namespace rsx
+@@ -41,6 +102,20 @@ namespace rsx
  						g_fxo->get<rsx::dma_manager>().sync();
  					}
  
@@ -7605,7 +7579,7 @@ index 11910b8..41ce1fa 100644
  					if constexpr (FlushPipe)
  					{
  						// Syncronization point, may be associated with memory changes without actually changing addresses
-@@ -58,8 +152,18 @@ namespace rsx
+@@ -58,8 +133,18 @@ namespace rsx
  					return;
  				}
  			}
