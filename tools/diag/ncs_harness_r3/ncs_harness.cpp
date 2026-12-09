@@ -339,6 +339,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
 }
 
 #include "ncs_harness_shrub.inc"
+#include "ncs_harness_shrubmain.inc"
 
 int main(int argc, char** argv)
 {
@@ -637,6 +638,7 @@ int main(int argc, char** argv)
         ok &= run(k++, 0x3B, 4, 0x00EF7BF0, func_0078C500);
     }
     shrub_frames(fresh, ok);
+    shrubmain_frames(fresh, main_setup, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }
