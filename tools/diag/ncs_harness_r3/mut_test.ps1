@@ -75,7 +75,25 @@ $muts = @(
     @('r3_native_misc.cpp', 'if (gate) { s.reg[0x0A6C] = 0x202; s.reg[0x0A70] = 0; }', 'if (gate) { s.reg[0x0A6C] = 0x202; s.reg[0x0A70] = 1; }', 'fixed: 0x40 gated 0A70'),
     @('r3_native_misc.cpp', 's.formats(ld32(0x00CF58D4u), ld32(0x00CF58D0u), ~0u);', 's.formats(ld32(0x00CF58D4u), ld32(0x00CF58D0u), 3);', 'fixed: 0x40 vertex-array mask'),
     @('r3_native_misc.cpp', 's.cst_ea(51, out);', 's.cst_ea(51, out + 0x10);', 'fixed: 0x40 c51 = the first output'),
-    @('r3_native_misc.cpp', 'k0 += ni;', 'k0 += ni - 1;', 'fixed: report index k0 accumulation')
+    @('r3_native_misc.cpp', 'k0 += ni;', 'k0 += ni - 1;', 'fixed: report index k0 accumulation'),
+    @('r3_native_misc.cpp', 's.reg[0x030C] = 0x80;', 's.reg[0x030C] = 0x81;', 'list: 030C prologue'),
+    @('r3_native_misc.cpp', 's.reg[0x1684] = vb + 6;', 's.reg[0x1684] = vb + 4;', 'list: 1684 offset'),
+    @('r3_native_misc.cpp', 's.reg[0x1FF8] = ld8(mat + 0x24);', 's.reg[0x1FF8] = ld8(mat + 0x25);', 'list: 1FF8 = mat.b24'),
+    @('r3_native_misc.cpp', 's.cst_ea(80 + j, obj + 16 * j);', 's.cst_ea(80 + j, obj + 16 * j + 4);', 'list: c80..82 source'),
+    @('r3_native_misc.cpp', 's.cst_ea(88 + j, dat + 0x60 + 16 * j);', 's.cst_ea(88 + j, dat + 0x50 + 16 * j);', 'list: c88..92 source'),
+    @('r3_native_misc.cpp', 'b25 == 0x7F || b25 == 0x80 || (', 'b25 == 0x7F || (', 'list: static rows for b25 0x80'),
+    @('r3_native_misc.cpp', 's.reg[0x1688] = vb + 0xA;', 's.reg[0x1688] = vb + 0xC;', 'list: 1688 offset'),
+    @('r3_native_misc.cpp', 'ld32(obj + 0x3C) == frame)', 'ld32(obj + 0x3C) != frame)', 'list: frame stamp check'),
+    @('r3_native_misc.cpp', '((cnt & 0xFF) - 1) << 24', '(cnt & 0xFF) << 24', 'list: draw remainder count'),
+    @('r3_native_misc.cpp', 's.reg[0x168C] = ld32(obj + 0x54);', 's.reg[0x168C] = ld32(obj + 0x50);', 'list: 168C = obj[0x54]'),
+    @('r3_native_misc.cpp', 'f_fma((double)(int64_t)i, f25, f23)', 'f_fma((double)(int64_t)i, f23, f25)', 'list: wave phase fma'),
+    @('r3_native_misc.cpp', 'f_rsp(f_rsp(f3) >= 0.0 ? f23 : f1)', 'f_rsp(f_rsp(f3) >= 0.0 ? f1 : f23)', 'list: wave fsel clamp'),
+    @('r3_native_misc.cpp', 'o[5] = fq(ld32(loc + 0xA4));', 'o[5] = fq(ld32(loc + 0xA8));', 'list: wave row matrix pick'),
+    @('r3_native_misc.cpp', 'formats6(s, ld32(0x00CF5904u), ld32(0x00CF5900u), ~0u);', 'formats6(s, ld32(0x00CF5904u), ld32(0x00CF5900u), 1u);', 'list: format mask'),
+    @('r3_native_misc.cpp', '(uint32_t)ld8(e + 4) << 16', '(uint32_t)ld8(e + 4) << 12', 'list: formats6 byte 4'),
+    @('r3_native_misc.cpp', 's.reg[0x1FC0] = freq;', 's.reg[0x1FC0] = 0;', 'list: formats6 1FC0 dividers'),
+    @('r3_native_misc.cpp', 's.vp(ld32(VPTAB + 0x260));', 's.vp(ld32(VPTAB + 0x264));', 'list: VP slot'),
+    @('r3_native_misc.cpp', 's.reg[0x183C] = 0;', 's.reg[0x183C] = 1;', 'list: 183C prologue')
 )
 
 $caught = 0; $total = 0; $rows = @()

@@ -80,6 +80,7 @@ void func_0076EE18(ppu_context* ctx);
 void func_0076F190(ppu_context* ctx);
 void func_0076B3F8(ppu_context* ctx);
 void func_0076B9C8(ppu_context* ctx);
+void func_0072B870(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -560,6 +561,82 @@ int main(int argc, char** argv)
         W32(0x012D70A4, FIFO + 0x8000 + 0x400);
         ok &= run(k++, 0x0B, 2, 0x00EF7B50, func_0076B3F8);
     }
-    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    /* ---- list family, bucket 0xA (0072B870, r3_native_misc.cpp list_quads), frames 710-715 */
+    k = 710;
+    enum : uint32_t { OBJS = 0x20940000, DATS = 0x20950000, ROWS = 0x20960000 };
+    struct LRec { uint32_t obj, first, cnt; };
+    /* objects k (0x100): +0..0x2C c80..82, +0x30 material, +0x38 / +0x3C row block / its frame, +0x50 / +0x54 vertex
+       offsets; materials +0x24 (1FF8) / +0x25 (row-block scale; 0x7F / 0x80 = the static block); frame 77 */
+    auto lq_setup = [&](const std::vector<uint32_t>& omat) {
+        W32(0x012B1FD4, 77);
+        W32(0x012C9630, fbits(1.0f)); W32(0x012C9634, fbits(2.0f)); W32(0x012C9638, fbits(2.0f));
+        const double T = 12.375; uint64_t tb; memcpy(&tb, &T, 8);
+        W32(0x012AF280 + 0x78, (uint32_t)(tb >> 32)); W32(0x012AF280 + 0x7C, (uint32_t)tb);
+        static const uint32_t ids_l[2] = {63, 64};
+        W32(0x00FE8400 + 0x260, vpobj(12, 5, 2, ids_l)); W32(0x00FCAA40 + 0xBE4, fpobj(22, 0));
+        const uint32_t t = VATAB + 0x300;
+        W32(0x00CF5904, t); W32(0x00CF5900, 3);
+        /* 007E6C38 entries {index, size, type, stride, b4, divider}: 0 / 2 / 3, index 2 with a divider bit */
+        static const uint8_t ix[3] = {0, 2, 3};
+        for (uint32_t j = 0; j < 3; j++) {
+            const uint32_t e = t + 6 * j;
+            W8(e, ix[j]); W8(e + 1, 2 + j); W8(e + 2, 2); W8(e + 3, 0x0C + 4 * j); W8(e + 4, j == 1 ? 0x11 : 0); W8(e + 5, j == 1);
+        }
+        static const uint8_t b25[6] = {0x40, 0x7F, 0x80, 0x10, 0xFF, 0x01};
+        for (uint32_t m = 0; m < 6; m++) { W8(MATS + 0x80 * m + 0x24, 0x30 + m); W8(MATS + 0x80 * m + 0x25, b25[m]); }
+        W32(0x012D7090, GCTX); W32(0x012B1FD8, 0);
+        for (uint32_t o = 0; o < omat.size(); o++) {
+            const uint32_t a = OBJS + 0x100 * o;
+            for (uint32_t w = 0; w < 12; w++) W32(a + 4 * w, fbits(0.125f * w - o));
+            W16(a + 0x30, omat[o]); W32(a + 0x38, 0); W32(a + 0x3C, 76);
+            W32(a + 0x50, 0x00460000u + o * 0x1000); W32(a + 0x54, (o & 1 ? 0x80000000u : 0u) | (0x00470000u + o));
+        }
+    };
+    auto lq_recs = [&](const std::vector<LRec>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t r = RECS + 0x10 * (uint32_t)i, d = DATS + 0x100 * (uint32_t)i;
+            W16(r, 0x0A); W32(r + 4, v[i].obj ? OBJS + 0x100 * (v[i].obj - 1) : 0); W32(r + 8, d); W32(r + 0xC, 0x0BADF00Du);
+            W32(d, v[i].first); W32(d + 4, v[i].first + v[i].cnt);
+            for (uint32_t w = 0; w < 20; w++) W32(d + 0x60 + 4 * w, fbits(0.5f * w + i));
+        }
+    };
+    /* objects 1..6 on materials 0 (made now), 1 (0x7F static), 2 (0x80 static), 3 (made now), 4 (scale 0xFF), 0 (made
+       earlier this frame: +0x3C = 77, rows at ROWS); obj 1 again after others (rows made earlier in this run) */
+    const std::vector<uint32_t> lmats = {0, 1, 2, 3, 4, 0};
+    const std::vector<LRec> lmix = {{1, 0, 0x24}, {1, 0x10, 0x100}, {2, 0x123, 0x250}, {6, 0x40, 0x31}, {1, 0x7FFFF0, 1},
+                                    {3, 0, 0x200}, {4, 0x5, 0x1FF}, {5, 0x300, 0x101}, {1, 0x20, 0x4}};
+    auto lq_cached = [&]() {
+        W32(OBJS + 0x500 + 0x3C, 77); W32(OBJS + 0x500 + 0x38, ROWS);
+        for (uint32_t w = 0; w < 192; w++) W32(ROWS + 4 * w, fbits(0.03125f * w - 2.0f));
+    };
+    /* 710: the mix; 711: the gate closed (nothing written) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; o.gate = v == 0; fresh(o); lq_setup(lmats); lq_recs(lmix); lq_cached();
+        ok &= run(k++, 0x0A, (uint32_t)lmix.size(), 0x00EF7A20, func_0072B870);
+    }
+    /* 712: units 0 / 1 already on the first object's material, a zero object pointer first (prev = 0: no material call),
+       then the cached object */
+    {
+        Opt o; fresh(o); lq_setup(lmats);
+        lq_recs({{0, 0x10, 0x30}, {6, 0, 0x24}, {1, 0x8, 0x8}});
+        lq_cached();
+        W32(GCTX + 0x1C, R32(MATS)); W32(GCTX + 0x20, R32(MATS + 4));
+        ok &= run(k++, 0x0A, 3, 0x00EF7A20, func_0072B870);
+    }
+    /* 713: the room runs out mid-run (the row blocks carve 0x300 each off the limit): TRUNC */
+    {
+        Opt o; fresh(o); lq_setup({0, 3, 5, 0, 3, 5, 0, 3});
+        std::vector<LRec> big;
+        for (uint32_t i = 0; i < 40; i++) big.push_back({1 + i % 8, 0x100 * i, 0x180});
+        lq_recs(big);
+        W32(0x012D70A4, FIFO + 0x8000 + 0x1400);
+        ok &= run(k++, 0x0A, (uint32_t)big.size(), 0x00EF7A20, func_0072B870);
+    }
+    /* 714: a zero vertex count (an empty DRAW_ARRAYS packet): unsupported; 715: n = 0 (prologue only) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); lq_setup(lmats);
+        lq_recs({{1, 0, 0x10}, {2, 0x40, 0}});
+        ok &= run(k++, 0x0A, v ? 0 : 2, 0x00EF7A20, func_0072B870);
+    }    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }

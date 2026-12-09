@@ -156,5 +156,6 @@ bool sky_items(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs
 bool sky_items_add(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool fixed_geom(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_misc.cpp */
 bool fixed_geom_cond(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool list_quads(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 
 } // namespace r3nv

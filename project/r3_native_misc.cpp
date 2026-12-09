@@ -23,8 +23,17 @@
  * RE: tmp\audit\native\r3\misc\dis_fixed*.txt (0076B3F8, 0076B9C8, 0076A8C0, 0076AE20, 0076A77C, 00761230, 0085C1E0).
  */
 #include "r3_native_ncs.h"
+#include <cmath>
 
 void func_0085C1E0(ppu_context* ctx);   /* (r3 base, r4 out0, r5 out1): two vec4s from the light state (pure leaf) */
+/* 0072B098's row-block leaves (pure; outputs at r3 / f1) */
+void func_007C3280(ppu_context* ctx);   /* f1 = |vec3 r3| */
+void func_0079D760(ppu_context* ctx);   /* f1 = ease curve r4 / mode r5 of f1 */
+void func_007C8BB0(ppu_context* ctx);   /* f1 = math-lib function of f1 */
+void func_00B965F4(ppu_context* ctx);   /* mat4 r3 (constructor, no stores) */
+void func_007C2EC8(ppu_context* ctx);   /* vec4 r3 = f1..f4 */
+void func_007C26F8(ppu_context* ctx);   /* mat r3 = rotation from the euler vec4 r4 */
+extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
 namespace r3nv {
 
@@ -85,7 +94,205 @@ bool fixed(uint32_t recs, uint32_t n, Ncs& s, bool cond)
     return true;
 }
 
+/* ---- 0xA list family 0072B870: the lifted code's FP operations (ppu_lifter.py's preamble, static there), bit for bit */
+double f_quiet(double x) { uint64_t b; memcpy(&b, &x, 8); b |= 0x0008000000000000ull; memcpy(&x, &b, 8); return x; }
+double f_dqnan() { const uint64_t q = 0x7FF8000000000000ull; double d; memcpy(&d, &q, 8); return d; }
+double f_bin(double a, double b, double r)
+{
+    if (a != a) return f_quiet(a);
+    if (b != b) return f_quiet(b);
+    if (r != r) return f_dqnan();
+    return r;
+}
+double f_fma(double a, double c, double b)
+{
+    if (a != a) return f_quiet(a);
+    if (b != b) return f_quiet(b);
+    if (c != c) return f_quiet(c);
+    const double r = fma(a, c, b);
+    return r != r ? f_dqnan() : r;
+}
+int f_tie(double r)
+{
+    uint64_t u; memcpy(&u, &r, 8);
+    return ((u & 0x1FFFFFFFull) == 0x10000000ull) | ((u << 1) - (873ull << 53) < (24ull << 53));
+}
+bool f_both_single(double a, double b) { return (double)(float)a == a && (double)(float)b == b; }
+double f_rto(int op, double a, double b, double r)
+{
+    if (!isfinite(r)) return r;
+    double e;
+    if (op == 0) { const double bv = r - a, av = r - bv; e = (a - av) + (b - bv); }
+    else e = fma(a, b, -r);
+    const int s = (e > 0.0) - (e < 0.0);
+    if (s == 0) return r;
+    uint64_t u; memcpy(&u, &r, 8);
+    if (u & 1) return r;
+    if ((s > 0) == !signbit(r)) u += 1; else u -= 1;
+    memcpy(&r, &u, 8);
+    return r;
+}
+double f_adds(double a, double b)
+{
+    double r = f_bin(a, b, a + b);
+    if ((f_tie(r) & !f_both_single(a, b)) && ppu_fp_farith_exact) r = f_rto(0, a, b, r);
+    return (double)(float)r;
+}
+double f_muls(double a, double b)
+{
+    double r = f_bin(a, b, a * b);
+    if (f_tie(r) && ppu_fp_farith_exact && !f_both_single(a, b)) r = f_rto(1, a, b, r);
+    return (double)(float)r;
+}
+double f_rsp(double b)
+{
+    if (b != b) {
+        double q = f_quiet(b);
+        uint64_t u; memcpy(&u, &q, 8);
+        u &= ~((1ull << 29) - 1);
+        memcpy(&q, &u, 8);
+        return q;
+    }
+    return (double)(float)b;
+}
+double lfs(uint32_t ea) { const uint32_t u = ld32(ea); float f; memcpy(&f, &u, 4); return f; }
+double lfd(uint32_t ea) { const uint64_t u = (uint64_t)ld32(ea) << 32 | ld32(ea + 4); double d; memcpy(&d, &u, 8); return d; }
+
+/* 0072B098's per-frame row block (0072B3FC..0072B638): 24 x {m00, m01, m10, m11 | m20, m21, k4, k4} of the rotation
+   007C26F8 builds from (a sin(t), b sin(t K20), c sin(t K28), k10), t = T (i K18 + K08) + i^2, the amplitudes scaled by
+   mat.b25 K00 and by min(ease(|v|), K08) + K10 (ease = 0079D760(|[0x012C9630]|, 0xB, 1)); the lifted leaves run on a
+   copied context, their outputs in scratch below r1 */
+/* a lifted leaf plus its tail calls (007C3280 ends in one) */
+void leaf(void (*fn)(ppu_context*), ppu_context* c)
+{
+    fn(c);
+    while (g_trampoline_fn) { void (*t)(void*) = g_trampoline_fn; g_trampoline_fn = 0; t(c); }
+}
+
+void wave_rows(ppu_context* ctx, uint32_t mat, uint32_t* rows)
+{
+    constexpr uint32_t K = 0x0072B058u;
+    ppu_context c = *ctx;
+    const uint32_t r1 = (uint32_t)ctx->gpr[1], loc = (r1 - 0x2000) & ~0xFu;
+    c.gpr[1] = (r1 - 0x1000) & ~0xFu;
+    double f31 = f_muls(f_rsp((double)(int64_t)ld8(mat + 0x25)), lfs(K));
+    c.gpr[3] = 0x012C9630u;
+    leaf(func_007C3280, &c);
+    c.gpr[4] = 0xB; c.gpr[5] = 1;
+    leaf(func_0079D760, &c);
+    double f1 = c.fpr[1];
+    const double f23 = lfd(K + 8), f24 = lfs(K + 0x10), f25 = lfd(K + 0x18), f26 = lfd(K + 0x20), f27 = lfd(K + 0x28);
+    const double f3 = f_bin(f1, f23, f1 - f23);
+    double f29 = f_muls(lfs(K + 0x30), f31), f30 = f_muls(lfs(K + 0x34), f31);
+    f31 = f_muls(lfs(K + 0x38), f31);
+    f1 = f_rsp(f_rsp(f3) >= 0.0 ? f23 : f1);
+    f1 = f_adds(f1, f24);
+    f29 = f_muls(f1, f29); f30 = f_muls(f1, f30); f31 = f_muls(f1, f31);
+    const double T = lfd(0x012AF280u + 0x78);
+    const uint32_t k4 = fq(ld32(K + 4));
+    for (int32_t i = 0; i < 24; i++) {
+        const double f22 = f_fma(T, f_fma((double)(int64_t)i, f25, f23), (double)(int64_t)(i * i));
+        c.fpr[1] = f_rsp(f22);
+        leaf(func_007C8BB0, &c);
+        const double f21 = c.fpr[1];
+        c.fpr[1] = f_rsp(f_bin(f22, f26, f22 * f26));
+        leaf(func_007C8BB0, &c);
+        const double g22 = c.fpr[1];
+        c.fpr[1] = f_rsp(f_bin(f22, f27, f22 * f27));
+        leaf(func_007C8BB0, &c);
+        const double a = f_muls(f21, f29), z = f_muls(c.fpr[1], f31), b = f_muls(g22, f30);
+        c.gpr[3] = loc + 0x80;
+        leaf(func_00B965F4, &c);
+        c.gpr[3] = loc + 0x70; c.fpr[1] = a; c.fpr[2] = b; c.fpr[3] = z; c.fpr[4] = f24;
+        leaf(func_007C2EC8, &c);
+        c.gpr[3] = loc + 0x80; c.gpr[4] = loc + 0x70;
+        leaf(func_007C26F8, &c);
+        uint32_t* o = rows + 8 * i;
+        o[0] = fq(ld32(loc + 0x80)); o[1] = fq(ld32(loc + 0x84)); o[2] = fq(ld32(loc + 0x90)); o[3] = fq(ld32(loc + 0x94));
+        o[4] = fq(ld32(loc + 0xA0)); o[5] = fq(ld32(loc + 0xA4)); o[6] = k4; o[7] = k4;
+    }
+}
+
+/* 007E6C38(gctx, tab, n, mask): 6-byte entries {index, size, type, stride, b4, divider}: 1740 + 4 * index = b4 << 16 |
+   stride << 8 | type << 4 | size for the masked ones, 2 for ((old | 7) & ~new), then 1FC0 = the dividers' bits */
+void formats6(Ncs& s, uint32_t tab, uint32_t n, uint32_t mask)
+{
+    uint32_t now = 0, freq = 0;
+    for (uint32_t j = 0; j < n; j++) {
+        const uint32_t e = tab + 6 * j, idx = ld8(e), sh = idx & 0x3F;
+        const uint32_t bit = sh < 32 ? 1u << sh : 0u;
+        if (!(mask & bit)) continue;
+        now = (now | bit) & 0xFFFF;
+        freq = (freq | (sh < 32 ? (uint32_t)ld8(e + 5) << sh : 0u)) & 0xFFFF;
+        s.reg[0x1740 + ((idx << 2) & 0x3FC)] = (uint32_t)ld8(e + 4) << 16 | (uint32_t)ld8(e + 3) << 8 | (uint32_t)ld8(e + 2) << 4 | ld8(e + 1);
+    }
+    uint32_t off = ((uint32_t)s.va_mask | 7) & ~now & 0xFFFF;
+    s.va_mask = (uint16_t)now;
+    for (uint32_t i = 0; off; i++, off >>= 1)
+        if (off & 1) s.reg[0x1740 + 4 * i] = 2;
+    s.reg[0x1FC0] = freq;
+}
+
 } // namespace
+
+/* 0072B870 (bucket 0xA, R2's 0062713C list family; NATIVE_RE §14.14): nothing unless the gate [[0x00F1F070]+0x1C];
+   0304 = 1, 0308 / 030C = 0x203 / 0x80, 183C = 0, formats6 ([0x00CF5904], [0x00CF5900], ~0), VP [VPTAB + 0x260],
+   FP [FPTAB + 0xBE4]; per record {_, obj [+4], dat [+8]} (stride 0x10) after the room check:
+     obj != the previous one: mat = [0x012B6500] + u16(obj+0x30) * 0x80, 0072B098(obj, mat): tex 0 = mat[0],
+       1680 / 1684 / 1688 = obj[0x50] + 0 / 6 / 0xA, 168C = obj[0x54], 1FF8 = mat.b24, c80..82 = obj[0..0x2C],
+       c32..79 = 48 rows: mat.b25 0x7F / 0x80 -> 0x012AF320; [obj+0x3C] == [0x012B1FD4] -> [obj+0x38] (made earlier
+       this frame); else made now in 0x300 bytes carved off [0x012D70A4] (wave_rows); then tex 1 = mat[1]
+     c88..92 = dat[0x60..], 1714 x3 = 0, QUADS, DRAW_ARRAYS [dat]..[dat+4] (256-vertex words), 1808 = 0
+   The epilogue (0304 = 0, 183C = 1, formats bits >= 3 -> 2) comes after the last draw: not judged. */
+bool list_quads(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
+{
+    if (!ea_ok(recs)) { s.unsupported = true; return false; }
+    if (!ld8(ld32(0x00F1F070u) + 0x1C)) return true;
+    s.reg[0x0304] = 1; s.reg[0x0308] = 0x203; s.reg[0x030C] = 0x80; s.reg[0x183C] = 0;
+    formats6(s, ld32(0x00CF5904u), ld32(0x00CF5900u), ~0u);
+    s.vp(ld32(VPTAB + 0x260));
+    s.fp(ld32(FPTAB + 0xBE4));
+    if (!n || room() < 0x8000u) return true;
+    const uint32_t frame = ld32(0x012B1FD4u);
+    std::map<uint32_t, std::array<uint32_t, 192>> made;   /* rows made earlier in this run (not in memory yet) */
+    uint32_t prev = 0;
+    for (uint32_t i = 0; i != n; i++) {
+        const uint32_t rec = recs + 0x10 * i, obj = ld32(rec + 4), dat = ld32(rec + 8);
+        if (obj != prev) {
+            if (!ea_ok(obj)) { s.unsupported = true; return false; }
+            const uint32_t mat = ld32(0x012B6500u) + ld16(obj + 0x30) * 0x80, vb = ld32(obj + 0x50);
+            s.texture(0, ld32(mat));
+            s.reg[0x1680] = vb; s.reg[0x1684] = vb + 6; s.reg[0x1688] = vb + 0xA; s.reg[0x168C] = ld32(obj + 0x54);
+            s.reg[0x1FF8] = ld8(mat + 0x24);
+            for (uint32_t j = 0; j < 3; j++) s.cst_ea(80 + j, obj + 16 * j);
+            const uint32_t b25 = ld8(mat + 0x25);
+            auto it = made.find(obj);
+            if (b25 == 0x7F || b25 == 0x80 || (it == made.end() && ld32(obj + 0x3C) == frame)) {
+                const uint32_t src = b25 == 0x7F || b25 == 0x80 ? 0x012AF320u : ld32(obj + 0x38);
+                for (uint32_t j = 0; j < 48; j++) s.cst_ea(32 + j, src + 16 * j);
+            } else {
+                if (it == made.end()) {
+                    it = made.emplace(obj, std::array<uint32_t, 192>{}).first;
+                    wave_rows(ctx, mat, it->second.data());
+                }
+                const uint32_t* r = it->second.data();
+                for (uint32_t j = 0; j < 48; j++) s.cst(32 + j, r[4 * j], r[4 * j + 1], r[4 * j + 2], r[4 * j + 3]);
+            }
+            s.texture(1, ld32(mat + 4));
+            prev = obj;
+        }
+        for (uint32_t j = 0; j < 5; j++) s.cst_ea(88 + j, dat + 0x60 + 16 * j);
+        s.reg[0x1714] = 0;
+        const uint32_t first = ld32(dat), cnt = ld32(dat + 4) - first;
+        if (!cnt || cnt > 0x7FF00u) { s.unsupported = true; return false; }
+        std::vector<uint32_t> w;
+        uint32_t v = first | 0xFF000000u;
+        for (uint32_t b = 0; b < cnt >> 8; b++, v += 0x100) w.push_back(v);
+        if (cnt & 0xFF) w.push_back((v & 0xFFFFFFu) | ((cnt & 0xFF) - 1) << 24);
+        s.draw_arrays(8, w.data(), (uint32_t)w.size());
+    }
+    return true;
+}
 
 bool fixed_geom(ppu_context* /*ctx*/, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
 {
