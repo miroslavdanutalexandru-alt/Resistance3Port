@@ -51,7 +51,19 @@ $muts = @(
     @('r3_native_shrub2.cpp', 's.cst(20, ONE, ONE, ONE, ONE);', '', '0x3E omit prologue c20'),
     @('r3_native_shrub2.cpp', 'ld32(inst + 0x44) & 0x7FFFFFFFu', 'ld32(inst + 0x44)', '0x3E 1738 bit 31 mask'),
     @('r3_native_shrub2.cpp', 's.cst_ea(18, inst + 0x70);', 's.cst_ea(18, inst + 0x60);', '0x3E c18 source'),
-    @('r3_native_shrub2.cpp', 's.reg[0x0A70] = 0; s.reg[0x0310] = 1;', 's.reg[0x0A70] = 1; s.reg[0x0310] = 1;', '0x3E 0A70 = 0')
+    @('r3_native_shrub2.cpp', 's.reg[0x0A70] = 0; s.reg[0x0310] = 1;', 's.reg[0x0A70] = 1; s.reg[0x0310] = 1;', '0x3E 0A70 = 0'),
+    @('r3_native_shrub_main.cpp', '(r7 ? 0x20u : 0u)', '(r7 ? 0x00u : 0u)', 'r7 FP index + 0x20'),
+    @('r3_native_shrub_main.cpp', '    if (r7) s.fp_program(fp);', '', 'r7 08E4 re-program (007913F8)'),
+    @('r3_native_shrub2.cpp', 'shrub_material(s, mc, kind, mat, 0, inst, w8 & 0xFF, true);', 'shrub_material(s, mc, kind, mat, 0, inst, w8 & 0xFF, false);', '0x38/0x39 r7 = 1'),
+    @('r3_native_shrub2.cpp', '(ld16(rec + 2) >> 12) & 2', '(ld16(rec + 2) >> 12) & 4', '0x38 flag bit 2'),
+    @('r3_native_shrub2.cpp', 's.call(4);', 's.call(5);', '0x38 block 4'),
+    @('r3_native_shrub2.cpp', 'ld32(0x00CF5878u), ~0u)', 'ld32(0x00CF5878u), 0x1Fu)', '0x38 format mask ~0'),
+    @('r3_native_shrub2.cpp', 'kind = f ? SHM_16F0 : SHM_1D40;', 'kind = f ? SHM_1D40 : SHM_16F0;', '0x38 helper 16F0 / 1D40'),
+    @('r3_native_shrub2.cpp', 's.call(6);', 's.call(5);', '0x39 block 6'),
+    @('r3_native_shrub2.cpp', 'ld32(0x00CF5870u), 0x1F);', 'ld32(0x00CF5870u), 0x0F);', '0x39 format mask 0x1F'),
+    @('r3_native_shrub2.cpp', 'ShrubMatKind kind = SHM_2370;', 'ShrubMatKind kind = SHM_1D40;', '0x39 helper 2370'),
+    @('r3_native_shrub2.cpp', 's.packet((w8 >> 2) & 0x3F);', 's.packet((w8 >> 3) & 0x3F);', '0x38/0x39 packet index'),
+    @('r3_native_shrub2.cpp', 's.reg[0x1690] = 0x80000014u;', 's.reg[0x1690] = 0x80000018u;', '0x38/0x39 1690')
 )
 $caught = 0; $total = 0; $rows = @()
 for ($k = 0; $k -lt $muts.Count; $k++) {

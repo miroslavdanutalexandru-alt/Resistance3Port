@@ -46,10 +46,10 @@ uint32_t room()
     return r < 0 ? 0u : (uint32_t)r;
 }
 
-uint32_t fp_of(ShrubMatKind kind, bool mat2, uint32_t sel)
+uint32_t fp_of(ShrubMatKind kind, bool mat2, uint32_t sel, bool r7 = false)
 {
     const uint32_t base = kind == SHM_16F0 ? 0xB2u : kind == SHM_1D40 ? 0x132u : 0x1C2u;
-    return ld32(0x00FCAA40u + 4 * (((mat2 ? 0x40u : 0u) | sel) + base));
+    return ld32(0x00FCAA40u + 4 * (((mat2 ? 0x40u : 0u) | (r7 ? 0x20u : 0u) | sel) + base));
 }
 
 /* an upper bound of the bytes a run writes (state + draw words, an FP ring copy per patched FP) */
@@ -205,15 +205,16 @@ void far_viewport(Ncs& s)
 
 } // namespace
 
-void shrub_material(Ncs& s, ShrubMatCache& c, ShrubMatKind kind, uint32_t mat, uint32_t mat2, uint32_t inst, uint32_t sel)
+void shrub_material(Ncs& s, ShrubMatCache& c, ShrubMatKind kind, uint32_t mat, uint32_t mat2, uint32_t inst, uint32_t sel, bool r7)
 {
-    const uint32_t fp = fp_of(kind, mat2 != 0, sel), matid = ld16(inst + 0x50);
+    const uint32_t fp = fp_of(kind, mat2 != 0, sel, r7), matid = ld16(inst + 0x50);
     if (kind != SHM_2370) {   /* c[4] = {x, y, x, x * k2}, x / y = u16 inst+0x68 / 0x6A * k1 (vcfux, vmaddfp -0) */
         const uint32_t k1 = ld32(0x00791318u), k2 = ld32(0x0079131Cu);
         const uint32_t x = fmul_bits(uf((float)ld16(inst + 0x68)), k1), y = fmul_bits(uf((float)ld16(inst + 0x6A)), k1);
         s.cst(4, x, y, x, fmul_bits(x, k2));
     }
     const bool mdiff = matid != c.mat, fdiff = fp != c.fp;
+    if (r7) s.fp_program(fp);   /* 007913F8(inst, 1, fp, changed): 08E4 when not re-bound below (same state when it is) */
     bool changed = mdiff || fdiff;
     if (changed) {
         c.fp = fp;   /* 00B9C5D0 (00792370) / 00BAB4F4 patch the FP's constants (ring FPs: unpredicted 08E4) */

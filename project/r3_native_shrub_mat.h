@@ -18,8 +18,10 @@ enum ShrubMatKind : int {
     SHM_2370 = 2,   /* 00792370: FP base 0x1C2, no c[4], unit 7 by 00BAA7E0 */
 };
 
-/* helper(mat, mat2 (0: none), inst, sel byte, 0, &cache.mat, &cache.mat2, &cache.fp) */
-void shrub_material(Ncs& s, ShrubMatCache& c, ShrubMatKind kind, uint32_t mat, uint32_t mat2, uint32_t inst, uint32_t sel);
+/* helper(mat, mat2 (0: none), inst, sel byte, r7, &cache.mat, &cache.mat2, &cache.fp); r7 != 0 (buckets 0x38 / 0x39):
+   FP index + 0x20, and 007913F8 re-programs the FP (08E4) when the FP is not re-bound */
+void shrub_material(Ncs& s, ShrubMatCache& c, ShrubMatKind kind, uint32_t mat, uint32_t mat2, uint32_t inst, uint32_t sel,
+                    bool r7 = false);
 
 /* 007614B0(on): unit 13 = [0x012C5E34] (on) or 0x012B2200 (off), cached at gctx+0x50 */
 inline void shrub_unit13(Ncs& s, bool on) { s.texture(13, on ? ld32(0x012C5E34u) : 0x012B2200u); }

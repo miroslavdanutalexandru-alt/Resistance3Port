@@ -75,6 +75,7 @@ const Family k_families[] = {
     { 0x007949F0u, shrub_main_21 }, { 0x00797198u, shrub_main_22 },   /* shrub main 0x21 / 0x22 (r3_native_shrub_main.cpp) */
     { 0x00799988u, shrub_far_25 }, { 0x007995E8u, shrub_far_26 },     /* far-range shrub main 0x25 / 0x26 */
     { 0x00796880u, shrub_3e },   /* shrub bucket 0x3E (r3_native_shrub2.cpp) */
+    { 0x007953B8u, shrub_38 }, { 0x00797A50u, shrub_39 },   /* shrub buckets 0x38 / 0x39 (r3_native_shrub2.cpp) */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }

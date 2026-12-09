@@ -5,9 +5,16 @@
  *         ONE_MINUS_SRC_ALPHA, units 6 / 5 / 13 the defaults (00761230(0, 0, 0)), formats [0x00CF5874] mask 3, c[20]
  *         {1, 1, 1, alpha} from the record byte +9, c[10] the eps-adjusted camera row (007C2EC8), unit 0 = [material]
  *         on a material change, c[18] / 1738 / c[19] and the index draw per record. No reports.
- * RE: tmp\audit\native\r3\shrub\d796880.txt (capstone), 00B79CCC / 00B79884 / 00761230 / 007C2EC8 disassembled there.
+ *   0x38  007953B8 (OPD 0x00EF7C38): blend as 0x3E, 1680-1690, 00761230(1, 1, 0), c[20] / c[10] as 0x3E; per change of
+ *         the record flag bit 2: formats [0x00CF5874] + block 4 (set) or [0x00CF587C] + block 5, mask ~0 (007E6AD8);
+ *         per record the alpha, packet (rec+8 >> 2) & 0x3F (007E8A0C), the material 007916F0 (bit set) / 00791D40
+ *         with r7 = 1 (shrub_material), then the 0x3E tail. No 183C, reports or unit 13 toggle.
+ *   0x39  00797A50 (OPD 0x00EF7C58): as 0x38 plus 183C = 1, block 6 and formats mask 0x1F once, unit 4 = 0085C3AC
+ *         (0x01353F80); per record the material 00792370 with r7 = 1 (no second material).
+ * RE: tmp\audit\native\r3\shrub\d796880.txt, d7953B8.txt, d797A50.txt (capstone), 00B79CCC / 00B79884 / 00761230 /
+ * 007C2EC8 disassembled there; 007913F8 (the r7 path of the material helpers) via ppcd3.py.
  */
-#include "r3_native_ncs.h"
+#include "r3_native_shrub_mat.h"
 
 void func_00762F34(ppu_context* ctx);   /* out[4] (r3) = the s16 x4 at r4 * 1 / [0x012B64D0] (pure leaf) */
 
@@ -106,6 +113,57 @@ int room_verdict(uint32_t recs, uint32_t n, uint32_t prologue)
 
 uint32_t vp_bytes(uint32_t p) { return 0x80 + 16u * ld16(p) + 0x20u * ld16(p + 0x16); }
 
+/* as room_verdict, with the material helpers' worst case (textures, constants, an FP ring copy) per record */
+int room_verdict_mat(uint32_t recs, uint32_t n)
+{
+    const uint32_t room = room_now();
+    if (room < 0x8000) return 0;
+    uint64_t b = 0x600;
+    for (uint32_t i = 0; i < n; i++) b += 0x2600 + 4 * ((ld16(ld32(recs + 0x10 * i + 4) + 0x48) + 255u) >> 8);
+    return (uint64_t)room - 0x8000 >= b ? 1 : -1;
+}
+
+/* 0x38 / 0x39 (shared shape): bucket 0x39 = k39 */
+bool shrub_3839(ppu_context* ctx, uint32_t recs, uint32_t n, Ncs& s, bool k39)
+{
+    const int rv = room_verdict_mat(recs, n);
+    s.reg[0x0A70] = 0; s.reg[0x0310] = 1; s.reg[0x0314] = 0x302; s.reg[0x0318] = 0x03030303u;
+    if (k39) {
+        s.reg[0x183C] = 1; s.call(6);
+        s.formats(ld32(0x00CF5874u), ld32(0x00CF5870u), 0x1F);
+    }
+    s.reg[0x1680] = 0x80000000u; s.reg[0x1684] = 0x80000008u; s.reg[0x1688] = 0x8000000Cu;
+    s.reg[0x168C] = 0x80000010u; s.reg[0x1690] = 0x80000014u;
+    units(s, true, true, false);
+    s.cst(20, ONE, ONE, ONE, ONE);
+    if (k39) s.texture(4, 0x01353F80u + 0x30E0u);   /* 0085C3AC(0x01353F80) */
+    if (!c10(s, K3E)) { s.unsupported = true; return false; }
+    if (!n || rv == 0) return true;
+    if (rv < 0) { s.unsupported = true; return false; }
+    const uint32_t mats = ld32(0x012B6500u);
+    ShrubMatCache mc;
+    uint32_t prev_a = 0, prev_f = ~0u;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + 0x10 * i, inst = ld32(rec + 4), w8 = ld32(rec + 8);
+        alpha(s, K3E, (w8 >> 8) & 0xFF, prev_a);
+        const uint32_t mat = mats + (uint32_t)ld16(inst + 0x50) * 0x80;
+        ShrubMatKind kind = SHM_2370;
+        if (!k39) {
+            const uint32_t f = (ld16(rec + 2) >> 12) & 2;
+            if (f != prev_f) {
+                prev_f = f;
+                if (f) { s.formats(ld32(0x00CF5874u), ld32(0x00CF5870u), ~0u); s.call(4); }
+                else { s.formats(ld32(0x00CF587Cu), ld32(0x00CF5878u), ~0u); s.call(5); }
+            }
+            kind = f ? SHM_16F0 : SHM_1D40;
+        }
+        s.packet((w8 >> 2) & 0x3F);
+        shrub_material(s, mc, kind, mat, 0, inst, w8 & 0xFF, true);
+        inst_draw(ctx, s, inst);
+    }
+    return true;
+}
+
 } // namespace
 
 bool shrub_3e(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
@@ -136,5 +194,8 @@ bool shrub_3e(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, 
     }
     return true;
 }
+
+bool shrub_38(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s) { return shrub_3839(ctx, recs, n, s, false); }
+bool shrub_39(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s) { return shrub_3839(ctx, recs, n, s, true); }
 
 } // namespace r3nv
