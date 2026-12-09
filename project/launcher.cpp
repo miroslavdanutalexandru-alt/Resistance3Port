@@ -1397,6 +1397,10 @@ static void register_test_options()
                "thread gets the same raised priority as the graphics thread (never above it), and while it waits "
                "for a helper it still lets that helper run. Off: normal priority, as before.",
                "PORT_MAIN_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // rsx_null_backend.c / rsx_d3d12_backend.c: SetThreadExecutionState keep-awake request (PORT_KEEP_AWAKE)
+    add_option(SEC_PC, "t_keepawake", "Keep the PC awake while playing",
+               "Windows is told the game is in use, so the PC does not go to sleep and the screen does not turn off during cutscenes or while playing with a controller only. Cleared when the game closes. Off: Windows' own sleep and screen timers apply while the game runs.",
+               "PORT_KEEP_AWAKE", { {"On", ""}, {"Off", "0"} }, 0);
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
