@@ -912,6 +912,12 @@ static void register_test_options()
                "switches that loop back to the original). The two rows above still turn each one off. "
                "Off: the old default (these loops run the original lifted PS3 code).",
                "R3_SPU_FAST", { {"On", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_coherency.c PORT_RSX_WRITE_WAKE (default 1): RSX writes wake SPUs parked on the line (wake only)
+    add_option(SEC_PC, "t_rsxwake", "SPU wake on graphics writes  (performance)",
+               "When the graphics side writes to memory that a waiting SPU job is watching, the job is woken at once "
+               "instead of noticing on its next check up to 1 ms later. The job still decides from the data itself, "
+               "so the game sees exactly the same results, only sooner. Off: only the 1 ms check, as before.",
+               "PORT_RSX_WRITE_WAKE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // spu_channels.c PORT_SPU_LR_SPIN_US (jobs 403/406 hand-off; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_lrspin", "Faster job hand-off  (performance)",
                "Two paired processor jobs (403 and 406) hand work to each other many times per frame. On: a waiting "
