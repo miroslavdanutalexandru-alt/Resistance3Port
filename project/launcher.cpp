@@ -874,6 +874,13 @@ static void register_test_options()
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
                "Off: the old, slower check.",
                "RSX_TEX_EXPIRY_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // port_rbattr.h RSX_RT_GPU_REINTERPRET_CHECK_EVERY (periodic self-check of the render-target reinterpret)
+    add_option(SEC_PC, "t_reintcheck", "No periodic render-target self-check  (smoother)",
+               "The renderer no longer re-checks its GPU-built render-target textures against a full readback every "
+               "600 uses while playing; each such check made the graphics card finish its work mid-frame (a 3-10 ms "
+               "hitch). The check only writes a log line, so the picture is the same. The first 8 checks at start stay. "
+               "Off: the old periodic check.",
+               "RSX_RT_GPU_REINTERPRET_CHECK_EVERY", { {"On  (no periodic check)", ""}, {"Off  (old)", "600"} }, 0, {}, "rpcs3");
     // r3_native_j411.c (job 411 MT19937 seed; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_mtseed", "Native random-number job  (performance)",
                "Job 411's random-number seeding runs as native PC code (about 4x faster; saves roughly 50 ms of "
