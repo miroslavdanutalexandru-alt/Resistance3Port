@@ -1036,6 +1036,52 @@ namespace
 					dx(r2prof::vk_draw_ns) / us, dx(r2prof::om_pre_ns) / us, dx(r2prof::om_post_ns) / us,
 					std::max(0.0, dx(r2prof::vk_draw_ns) - dx(r2prof::om_pre_ns) - dx(r2prof::om_post_ns)) / us,
 					dx(r2prof::lj_ns) / us, dx(r2prof::lj_wait) / fr, dx(r2prof::lj_steal) / fr);
+				// R3PORT texture bind / temporary subresource / upload_texture splits
+				{
+					const double tsmp = std::max(dx(r2prof::tb_smp_wall_cyc), 1.0);
+					bp("[r2rsx-prof]   texture bind split us/draw: %.2f = temp subresources %.2f (%.2f/f) + layout checks %.2f (%.1f/f, %.2f/f changed) + "
+						"prefilter %.2f + screen sampler %.2f + bind_uniform %.2f + vertex units/blend inputs %.2f + OOM reload %.2f + release uncached %.2f "
+						"(fs units %.1f/f) | thread CPU in span %.0f%% (sampled %.0f spans)\n",
+						dx(r2prof::tex_bind_ns) / us, dx(r2prof::tb_tmp_ns) / us, dx(r2prof::tb_tmp_n) / fr, dx(r2prof::tb_lay_ns) / us,
+						dx(r2prof::tb_lay_n) / fr, dx(r2prof::tb_lay_chg) / fr, dx(r2prof::tb_pf_ns) / us, dx(r2prof::tb_ss_ns) / us,
+						dx(r2prof::tb_bu_ns) / us, dx(r2prof::tb_vs_ns) / us, dx(r2prof::tb_retry_ns) / us, dx(r2prof::tb_rel_ns) / us,
+						dx(r2prof::tb_units) / fr, dx(r2prof::tb_smp_cpu_cyc) * 100.0 / tsmp, dx(r2prof::tb_smp_n));
+					static u64 s_op_n[16]{}, s_op_ns[16]{};
+					std::string ops;
+					static const char* const op_names[16] = { "nop", "copy_static", "copy_dynamic", "cube_gather", "cube_unwrap", "atlas", "3d_gather",
+						"3d_unwrap", "mip_gather", "blit_static", "op10", "op11", "op12", "op13", "op14", "op15" };
+					for (int i = 0; i < 16; ++i)
+					{
+						const u64 n = r2prof::ts_op_n[i].load(std::memory_order_relaxed), ns = r2prof::ts_op_ns[i].load(std::memory_order_relaxed);
+						if (n != s_op_n[i])
+						{
+							char b[96];
+							std::snprintf(b, sizeof(b), "%s%s %.2f/f %.0f us", ops.empty() ? "" : ", ", op_names[i],
+								static_cast<double>(n - s_op_n[i]) / fr, static_cast<double>(ns - s_op_ns[i]) / 1000.0 / static_cast<double>(n - s_op_n[i]));
+							ops += b;
+						}
+						s_op_n[i] = n;
+						s_op_ns[i] = ns;
+					}
+					const double tsm = std::max(dx(r2prof::ts_miss) + dx(r2prof::ts_nocache), 1.0);
+					bp("[r2rsx-prof]   temp subresource /f: hits %.2f (dynamic refresh %.2f), misses %.2f (purged by surface change %.2f, dropped at frame end %.2f, "
+						"not seen %.2f), do_not_cache %.2f | per create us: %.0f = image provisioning %.0f (pool hits %.2f/f, fresh %.2f/f at %.0f us) + "
+						"guest-memory init %.2f/f %.0f us + copies/rest; thread CPU %.0f%% | by op: %s | image pool trims %.1f imgs/f %.0f KB/f, now %.0f imgs %.0f MB, "
+						"RSX_TEMP_SUBRES_RECYCLE kept %.1f/f\n",
+						dx(r2prof::ts_hit) / fr, dx(r2prof::ts_hit_dyn) / fr, dx(r2prof::ts_miss) / fr, dx(r2prof::ts_why_surf) / fr, dx(r2prof::ts_why_frame) / fr,
+						dx(r2prof::ts_why_new) / fr, dx(r2prof::ts_nocache) / fr, dx(r2prof::ts_miss_ns) / 1000.0 / tsm, dx(r2prof::ts_prov_ns) / 1000.0 / tsm,
+						dx(r2prof::ts_pool_hit) / fr, dx(r2prof::ts_fresh) / fr, dx(r2prof::ts_fresh) ? dx(r2prof::ts_fresh_ns) / 1000.0 / dx(r2prof::ts_fresh) : 0.0,
+						dx(r2prof::ts_bg_n) / fr, dx(r2prof::ts_bg_n) ? dx(r2prof::ts_bg_ns) / 1000.0 / dx(r2prof::ts_bg_n) : 0.0,
+						dx(r2prof::ts_cpu_cyc) * 100.0 / std::max(dx(r2prof::ts_wall_cyc), 1.0), ops.empty() ? "-" : ops.c_str(),
+						dx(r2prof::ts_trim_imgs) / fr, dx(r2prof::ts_trim_kb) / fr, static_cast<double>(p1.x[r2prof::ts_pool_imgs]),
+						static_cast<double>(p1.x[r2prof::ts_pool_kb]) / 1024.0, dx(r2prof::ts_recycle_kept) / fr);
+					const double un = std::max(dx(r2prof::tex_upl_n), 1.0);
+					bp("[r2rsx-prof]   upload_texture split us/call: slot memo %.2f (hits %.0f%%), attributes %.2f, lock+lookup %.2f (search %.2f), "
+						"mip gather %.2f (%.1f/f), CPU upload %.2f (%.2f/f)\n",
+						dx(r2prof::ut_slot_ns) / 1000.0 / un, dx(r2prof::ut_slot_hit) * 100.0 / un, dx(r2prof::ut_attr_ns) / 1000.0 / un,
+						dx(r2prof::ut_tsm_ns) / 1000.0 / un, dx(r2prof::tex_search_ns) / 1000.0 / un, dx(r2prof::ut_mip_ns) / 1000.0 / un,
+						dx(r2prof::ut_mip_n) / fr, dx(r2prof::ut_cpu_ns) / 1000.0 / un, dx(r2prof::ut_cpu_n) / fr);
+				}
 				bp("[r2rsx-prof]   r8 per frame: pipeline slow lookups %.1f (RSX_PIPE_MEMO_MRU hits %.1f), in-memory misses %.2f, draws skipped (program not ready) %.2f | "
 					"FIFO methods %.0f (same value %.0f%%), draws merged %.1f (R2_FIFO_MERGE) | xform memo hits %.1f (%.1f KB skipped) | "
 					"index dedup hits %.1f (%.1f KB not re-copied, verify misses %.1f) | texture uploads %.1f (%.1f us each, async %.1f)\n",
