@@ -1,6 +1,7 @@
-/* R3 NCS harness: the bucket-0x19 RT pass (project\r3_native_rt.cpp, NATIVE_RE §16e), frames 340-359. Included by
+/* R3 NCS harness: the bucket-0x19 RT pass (project\r3_native_rt.cpp, NATIVE_RE §16e), frames 340-349, and bucket 0x1A
+ * (00779E00, NATIVE_RE �16f), frames 350-359. Included by
  * ncs_harness.cpp after ncs_harness_moby.inc (it reuses mb_common / mb_mesh / mb_inst / mb_run); main() calls
- * rt_frames(fresh, ok). 00BAE198 (OPD 0x00EF7BA8) -> 00778978(view 0x012C80A0, records, n). */
+ * rt_frames(fresh, ok) and rt1a_frames(fresh, ok). 00BAE198 (OPD 0x00EF7BA8) -> 00778978(view 0x012C80A0, records, n). */
 enum : uint32_t { RT_E = 0x20D00000, RT_S = 0x20D80000, RT_VIEW = 0x012C80A0 };
 
 /* RT entry k: +0..0x3F the 4x4 (c[8..11] transposed), +0xBC the polygon-offset scale, +0xF0 / +0xF2 u16 size,
@@ -139,5 +140,135 @@ template <class Fresh> static void rt_frames(Fresh fresh, bool& ok)
         const uint32_t SA = rt_slot(0, IA, EA), SB = rt_slot(1, IA, EB), SC = rt_slot(2, IA, EC);
         rt_recs({{MA, SA}, {MB, SB}, {MA, SC}, {MB, SA}, {MA, SB}, {MB, SC}});
         ok &= mb_run(k++, 0x19, 6, OPD_RT, func_00BAE198);
+    }
+}
+
+/* ---- bucket 0x1A: 00BAE1C8 (OPD 0x00EF7BB0) -> 00779E00(view 0x012C80A0, records, n), frames 350-359 */
+enum : uint32_t { RT1A_E = 0x20DA0000, RT1A_S = 0x20DB0000 };
+
+struct Rt1aOpt { bool aa = true, v938 = true, v93c = false, v93d = false, ring = false; uint32_t thr = 5000, sel = 0, icnt = 36;
+                 uint32_t x = 16, y = 8, w = 1264, h = 697; float fx = 1.2f, fy = 0.9f, k = 0.25f; };
+
+/* S (the record's +8's +0x10): x / y / w / h, fov angles, z, k; the gate, the surface 0x012B2754, MSAA bits, the
+   view's flags, the FPs [0x00FCAA40 + 4 * (0x6A..0x6C / 0x6E)], the VPs [0x00FE8800] / [0x00FE843C], formats
+   [0x00CF582C] / [0x00CF5828], the units-0 descriptors, the stencil index buffer */
+static void rt1a_setup(const Rt1aOpt& o)
+{
+    W32(0x012B1FDC, 2); W32(0x012B1FE0, 0);
+    const uint32_t S = RT1A_S + 0x100, P = RT1A_S;
+    W32(P + 0x10, S);
+    W32(S + 0x10, fbits(o.fx)); W32(S + 0x14, fbits(o.fy));
+    W32(S + 0x20, o.x); W32(S + 0x24, o.y); W32(S + 0x30, o.w); W32(S + 0x34, o.h);
+    W32(S + 0x48, fbits(0.0625f)); W32(S + 0x160, fbits(o.k));
+    for (uint32_t j = 0; j < 0x15; j++) W32(0x012B2754 + 4 * j, 0x0B000000u + j * 0x313);
+    W32(0x012B2754 + 0xC, 0x00000121u | (o.aa ? 2u << 12 : 0u));
+    W32(0x012B25BC, o.aa ? 0x4000u : 0x0121u);
+    W32(RT_VIEW + 0x930, o.thr); W32(RT_VIEW + 0x938, o.v938 ? 1 : 0);
+    W8(RT_VIEW + 0x93C, o.v93c ? 1 : 0); W8(RT_VIEW + 0x93D, o.v93d ? 1 : 0);
+    for (uint32_t j = 0; j < 0x40; j++) W32(RT_VIEW + 0xA0 + 4 * j, fbits(0.5f * j - 3.0f));
+    W32(0x00FCABE8, fpobj(40, o.ring ? 14 : 0)); W32(0x00FCABEC, fpobj(41, 0)); W32(0x00FCABF0, fpobj(42, o.ring ? 12 : 0));
+    W32(0x00FCABF8, fpobj(43, 0));
+    static const uint32_t ids_c[2] = {30, 31}, ids_d[3] = {4, 9, 60};
+    W32(0x00FE8800, vpobj(24, 5, 2, ids_c)); W32(0x00FE843C, vpobj(25, 3, 3, ids_d));
+    W32(0x00CF582C, VATAB + 0x600); W32(0x00CF5828, 3);
+    for (uint32_t j = 0; j < 3; j++) { W8(VATAB + 0x600 + 4 * j, j * 2); W8(VATAB + 0x601 + 4 * j, 2 + j); W8(VATAB + 0x602 + 4 * j, 3); W8(VATAB + 0x603 + 4 * j, 0x0C); }
+    for (uint32_t w = 0; w < 8; w++) { W32(0x012B2954 + 4 * w, 0x55550000u + w); W32(0x012B2974 + 4 * w, 0x66660000u + w); }
+    W32(0x012B34AC, 0x80000000u | 0x00345000u); W32(0x012B34A4, o.icnt);
+    W32(0x012B5210, o.sel);
+}
+
+/* entry k: the rectangle x / y / w / h (u16 +0xE0..+0xE6), the scissor restore +0xE8..+0xEE, t +0xF4, FP byte +0xF7,
+   +0xF8 float, +0x100 1680, +0x104 unit 5, +0x40 7 rows */
+static uint32_t rt1a_e(uint32_t k, uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool same, uint32_t t, uint32_t f7, float f8)
+{
+    const uint32_t e = RT1A_E + k * 0x200;
+    W16(e + 0xE0, x); W16(e + 0xE2, y); W16(e + 0xE4, w); W16(e + 0xE6, h);
+    W16(e + 0xE8, 3 + k); W16(e + 0xEA, 7 + k); W16(e + 0xEC, same ? w : 800 + k); W16(e + 0xEE, same ? h : 600 - k);
+    W16(e + 0xF4, t); W8(e + 0xF7, f7); W32(e + 0xF8, fbits(f8));
+    W32(e + 0x100, 0x00050000u + k * 0x40);
+    for (uint32_t w2 = 0; w2 < 8; w2++) W32(e + 0x104 + 4 * w2, 0x77000000u + (k << 8) + w2);
+    for (uint32_t w2 = 0; w2 < 28; w2++) W32(e + 0x40 + 4 * w2, fbits(0.125f * w2 + k));
+    return e;
+}
+
+static void rt1a_recs(const std::vector<uint32_t>& v)
+{
+    for (size_t i = 0; i < v.size(); i++) {
+        const uint32_t r = RECS + (uint32_t)i * 0x10;
+        W16(r, 3); W16(r + 2, 0x1A);
+        W32(r + 4, v[i]); W32(r + 8, RT1A_S); W32(r + 0xC, 0);
+    }
+    if (v.empty()) W32(RECS + 8, RT1A_S);
+}
+
+void func_00BAE1C8(ppu_context* ctx);
+
+template <class Fresh> static void rt1a_frames(Fresh fresh, bool& ok)
+{
+    enum : uint32_t { OPD_1A = 0x00EF7BB0 };
+    uint32_t k = 350;
+    /* 350: MSAA, the stencil path for big rectangles (area > [view+0x930]) and the small ones (0328 / 0348 = 0), same
+       and different scissor sizes, the 033C order by +0xF8 vs 0.001, 0x93C (1FD8 / 1D6C / 1D70), FP 0x6A / 0x6C by
+       +0xF7, t changes and repeats, quads from an offset origin */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1aOpt r; r.v93c = true; rt1a_setup(r);
+        const uint32_t E0 = rt1a_e(0, 100, 50, 200, 100, false, 1, 0, 0.5f), E1 = rt1a_e(1, 20, 30, 10, 20, false, 1, 1, 0.5f),
+                       E2 = rt1a_e(2, 300, 200, 640, 360, true, 2, 0, 0.5f), E3 = rt1a_e(3, 17, 9, 101, 77, false, 2, 1, 0.0001f),
+                       E4 = rt1a_e(4, 1000, 600, 255, 90, false, 3, 0, -1.0f);
+        rt1a_recs({E0, E1, E2, E3, E4, E1, E0});
+        ok &= mb_run(k++, 0x1A, 7, OPD_1A, func_00BAE1C8);
+    }
+    /* 351: no MSAA (unit 0 0x012B2954, no stencil), [view+0x938] == 0 (0380 = 1), [0x012B5210] (FP 0x6B), ring FPs,
+       origin 0, rectangles left of / above the origin (the u16 wrap), other fov / k */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1aOpt r; r.aa = false; r.v938 = false; r.sel = 1; r.ring = true; r.x = 0; r.y = 0; r.w = 1280; r.h = 720;
+        r.fx = 2.0f; r.fy = 0.3f; r.k = -1.5f; rt1a_setup(r);
+        const uint32_t E0 = rt1a_e(0, 0, 0, 1280, 720, true, 0, 1, 0.5f), E1 = rt1a_e(1, 5, 3, 40, 40, false, 4, 0, 0.5f);
+        rt1a_recs({E0, E1, E0});
+        ok &= mb_run(k++, 0x1A, 3, OPD_1A, func_00BAE1C8);
+    }
+    /* 352: MSAA and [view+0x938] with 0x93D (the 033C order fixed), index counts 0 (256), ring FPs (0x6A / 0x6C),
+       rectangles left of the origin (x - Sx < 0) */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1aOpt r; r.v93d = true; r.icnt = 0; r.ring = true; r.thr = 100; r.x = 64; r.y = 32; rt1a_setup(r);
+        const uint32_t E0 = rt1a_e(0, 10, 5, 300, 200, false, 7, 0, 1.0f), E1 = rt1a_e(1, 70, 40, 12, 9, false, 7, 1, 1.0f),
+                       E2 = rt1a_e(2, 0, 0, 30, 40, false, 8, 1, 0.5f);
+        rt1a_recs({E0, E1, E2, E1});
+        ok &= mb_run(k++, 0x1A, 4, OPD_1A, func_00BAE1C8);
+    }
+    /* 353: index count 300 (the 1824 count wraps to 44), MSAA, threshold 0 (all rectangles stencilled) */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1aOpt r; r.icnt = 300; r.thr = 0; rt1a_setup(r);
+        const uint32_t E0 = rt1a_e(0, 100, 50, 2, 3, false, 1, 0, 0.5f), E1 = rt1a_e(1, 120, 70, 2, 3, true, 1, 0, 0.5f);
+        rt1a_recs({E0, E1, E0});
+        ok &= mb_run(k++, 0x1A, 3, OPD_1A, func_00BAE1C8);
+    }
+    /* 354: no records: prologue only */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1aOpt r; rt1a_setup(r);
+        rt1a_recs({});
+        ok &= mb_run(k++, 0x1A, 0, OPD_1A, func_00BAE1C8);
+    }
+    /* 355 / 356: the gate closed ([0x012B1FDC] & 2 == 0; [0x012B1FE0] & 0x100): no words */
+    for (uint32_t g = 0; g < 2; g++) {
+        Opt o; fresh(o); mb_common();
+        Rt1aOpt r; rt1a_setup(r);
+        if (g == 0) W32(0x012B1FDC, 1); else W32(0x012B1FE0, 0x100);
+        const uint32_t E0 = rt1a_e(0, 100, 50, 200, 100, false, 1, 0, 0.5f);
+        rt1a_recs({E0, E0});
+        ok &= mb_run(k++, 0x1A, 2, OPD_1A, func_00BAE1C8);
+    }
+    /* 357: no MSAA with [view+0x938] set and threshold 0: the stencil still needs MSAA (0328 / 0348 = 0 only) */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1aOpt r; r.aa = false; r.thr = 0; rt1a_setup(r);
+        const uint32_t E0 = rt1a_e(0, 100, 50, 200, 100, false, 1, 0, 0.5f), E1 = rt1a_e(1, 300, 200, 64, 32, true, 2, 1, 0.5f);
+        rt1a_recs({E0, E1, E0});
+        ok &= mb_run(k++, 0x1A, 3, OPD_1A, func_00BAE1C8);
     }
 }

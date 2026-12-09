@@ -31,8 +31,38 @@
  * RE: tmp\audit\native\r3\d778978.txt (capstone), rt\dec_19.c (00775AF8), rt\dB7DA10.txt, rt\dBAA69C.txt,
  * moby\d_b440.txt / d_0c60.txt.
  */
+/*
+ * Bucket 0x1A (NATIVE_RE §16f): 00BAE1C8 (OPD 0x00EF7BB0) = 00779E00(view 0x012C80A0, records, n), the screen-space
+ * RT composite. Gate 0073F9A8(0x100): nothing unless [0x012B1FDC] & 2 and !([0x012B1FE0] & 0x100).
+ * S = [[rec0+8]+0x10] (read before the n check). Prologue: 0310 / 0304 / 0A70 / 0A74 / 1FEC = 0 (00B7EFBC); the
+ * surface 00B7DA10(0x012B2754); the viewport 00B7DBD8(1.0, 0.0, [S+0x48], x [S+0x20], y [S+0x24], w [S+0x30],
+ * h [S+0x34]): 0A00 / 0A04 = w / h << 16 | x / y, 0394 / 0398 = 0 / z, 0A20 / 0A24 = x / y + (w / h * 0.5 + -0)
+ * (vmaddfp, vaddfp), 0A28 = 0, 0A2C = 0, 0A30 = w k, 0A34 = h k ^ [0x00B7DBD4], 0A38 = (z - 0) * 1, 0A3C = 0; the
+ * scissor 08C0 / 08C4 = w / h << 16 | x / y (00B7DD68); c6 = {w k2, h k2, w k2, h k2} (00BAAE00, k2 [0x001AC5B8]);
+ * formats(0, 0, 0); VP [0x00FE8800]; c32..34 = the identity's rows (007C1828, 00BAE0E4); unit 0 = 0x012B2974 with
+ * MSAA (([0x012B25BC] >> 12) & 0xF), else 0x012B2954; c28 = 0 (00BAAB78); 1D90 = 0xFFFFFF, 1D94 = 0xF0; the FP
+ * constant patches of [0x00FCABE8 / EC / F0] (memory only); 0380 = 1 when [view+0x938] == 0; 1ABC = ~0, 0310 = 1,
+ * 0314 / 0318 = 0x10001, 0320 = 0x80078007.
+ * The quad mapping (00BAE0C8: a = (f4 - f3) / (f2 - f1), b = -(f1 a - f3)): t1 / t2 = tanf([S+0x10] / [S+0x14] * 0.5)
+ * (the guest's 00B6CDE8, run lifted on a copy), {a0, b0} = [0, w] -> [t1 k + t1, t1 k - t1] (k [S+0x160]),
+ * {a1, b1} = [0, h] -> [t2, -t2], {a2, b2} = [0, w] -> [x, x + w], {a3, b3} = [0, h] -> [y, y + h].
+ * Per record (e = [rec+4]): byte view+0x93C: 1FD8 = 1, 1D6C = 0x4A0, 1D70 = 0; [view+0x938] and MSAA: area u16
+ * e+0xE4 * e+0xE6 > [view+0x930] -> the stencil mask 00779740(clear) (an indexed draw) and 032C / 034C / 0348 = 0,
+ * 0330 / 0350 = {0x201, 0, 0xFF}, 033C / 035C = 0x1E00 x3, VP [0x00FE8800]; else 0328 / 0348 = 0. FP [0x00FCABE8]
+ * ([0x012B5210]: [0x00FCABEC]; e+0xF7: [0x00FCABF0]); its constants (memory only); unit 5 = e+0x104; FP; then one
+ * immediate quad: 1714 x3 = 0, BEGIN QUADS, 4 x {1C10..1C1C = {fx a0 + b0, fy a1 + b1, fx a2 + b2, fy a3 + b3}
+ * (vmaddfp), 1980 = fy << 16 | fx, 1984 = 0x10000} at (x0, y0), (x0, y1), (x1, y1), (x1, y0), fx / fy = the u16
+ * (e+0xE0 / +0xE2 (+ e+0xE4 / +0xE6) - [S+0x20] / [S+0x24]), END. The vertex words are registers to the oracle: the
+ * model leaves the last vertex in s.reg (judged at the next BEGIN).
+ * The restore after the loop (0077AC5C..) follows the last draw: not modelled.
+ * RE: tmp\audit\native\r3\rt1a\d779E00x.txt (lvlx / lvrx decoded), d00779740.txt, d00B7DBD8.txt, d00BAAE00.txt,
+ * d00BAE0C8.txt, d00BAB4F4.txt, d0073F9A8.txt.
+ */
 #include "r3_native_moby.h"
 #include <cmath>
+
+void func_00B6CDE8(ppu_context* ctx);   /* f1 = tanf(f1) */
+extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
 namespace r3nv {
 
@@ -155,6 +185,142 @@ bool rt_shadow_19(ppu_context* /*ctx*/, uint32_t /*bucket*/, uint32_t recs, uint
         const uint32_t lb = ld8(mesh + 0xF);
         if (!lb) { s.unsupported = true; return false; }
         if (!L.ceb20(mesh, inst, lb - 1, false, -1)) { s.unsupported = true; return false; }
+    }
+    return true;
+}
+
+namespace {
+
+enum : uint32_t { RT1A_FPS = 0x00FCAA40u, RT1A_VP = 0x00FE8800u };
+
+/* 00779740(view, _, e, clear): the stencil mask of the record's rectangle */
+void rt1a_stencil(Ncs& s, uint32_t view, uint32_t e, bool clr)
+{
+    s.reg[0x0A74] = 1; s.reg[0x183C] = 0; s.reg[0x0324] = 0; s.reg[0x0370] = 0;
+    s.reg[0x032C] = 0xFF; s.reg[0x034C] = 0xFF;
+    const uint32_t x = ld16(e + 0xE0), y = ld16(e + 0xE2), w = ld16(e + 0xE4), h = ld16(e + 0xE6);
+    const bool same = w == ld16(e + 0xEC) && h == ld16(e + 0xEE);
+    if (clr) {
+        if (!same) {
+            const uint32_t x4 = x & 0xFFFC, y4 = y & 0xFFFC;
+            s.reg[0x08C0] = ((((x + w + 3) & 0xFFFC) - x4) << 16 & 0xFFFC0000u) | x4;
+            s.reg[0x08C4] = ((((y + h + 3) & 0xFFFC) - y4) << 16 & 0xFFFC0000u) | y4;
+        }
+        s.reg[0x1D94] = 2;
+    }
+    s.reg[0x0328] = 1; s.reg[0x0348] = 1;
+    s.reg[0x0330] = 0x207; s.reg[0x0334] = 0; s.reg[0x0338] = 0xFF;
+    s.reg[0x0350] = 0x207; s.reg[0x0354] = 0; s.reg[0x0358] = 0xFF;
+    s.vp(ld32(0x00FE843Cu));
+    s.fp(ld32(0x00FCABF8u));
+    s.formats(ld32(0x00CF582Cu), ld32(0x00CF5828u), 0xFFFFFFFFu);
+    const bool mid = fu(ld32(e + 0xF8)) < fu(ld32(0x001AB8C8u)) || same || ld8(view + 0x93D) != 0;
+    s.reg[0x033C] = 0x1E00; s.reg[0x0340] = mid ? 0x8507u : 0x1E00u; s.reg[0x0344] = mid ? 0x1E00u : 0x8507u;
+    s.reg[0x035C] = 0x1E00; s.reg[0x0360] = mid ? 0x8508u : 0x1E00u; s.reg[0x0364] = mid ? 0x1E00u : 0x8508u;
+    const uint32_t ib = ld32(0x012B34ACu);
+    s.reg[0x181C] = ib & 0x1FFFFFFFu;
+    s.reg[0x1820] = ib >> 31 | 0x10u;
+    s.reg[0x1680] = ld32(e + 0x100);
+    s.reg[0x1714] = 0;
+    s.draw(0, ((ld32(0x012B34A4u) - 1) & 0xFF) + 1, false);   /* one 1824 word: first 0, count ((n - 1) << 24) */
+    if (clr && !same) {
+        s.reg[0x08C0] = (uint32_t)ld16(e + 0xEC) << 16 | ld16(e + 0xE8);
+        s.reg[0x08C4] = (uint32_t)ld16(e + 0xEE) << 16 | ld16(e + 0xEA);
+    }
+    s.va_mask &= (uint16_t)~1u;
+    s.reg[0x1740] = 2;
+    s.reg[0x0A74] = 0; s.reg[0x183C] = 1; s.reg[0x0324] = 0x01010101u; s.reg[0x0370] = 0xFFF0;
+}
+
+float guest_tanf(ppu_context* ctx, float x)
+{
+    ppu_context c = *ctx;
+    c.gpr[1] = ((uint32_t)ctx->gpr[1] - 0x400) & ~0xFu;
+    c.fpr[1] = x;
+    func_00B6CDE8(&c);
+    while (g_trampoline_fn) { void (*t)(void*) = g_trampoline_fn; g_trampoline_fn = 0; t(&c); }
+    return (float)c.fpr[1];
+}
+
+/* 00BAE0C8: the line through (f1, f3) and (f2, f4) */
+void lin(float f1, float f2, float f3, float f4, float& a, float& b)
+{
+    a = (f4 - f3) / (f2 - f1);
+    b = -std::fmaf(f1, a, -f3);
+}
+
+} // namespace
+
+bool rt_shadow_1a(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
+{
+    const uint32_t view = RT_VIEW;
+    if ((ld32(0x012B1FE0u) & 0x100) || (ld32(0x012B1FDCu) & 2) == 0) return true;   /* 0073F9A8(0x100) */
+    const uint32_t S = ld32(ld32(recs + 8) + 0x10);
+    s.reg[0x0310] = 0; s.reg[0x0304] = 0; s.reg[0x0A70] = 0; s.reg[0x0A74] = 0; s.reg[0x1FEC] = 0;
+    surface(s, 0x012B2754u);
+    const uint32_t x = ld32(S + 0x20), y = ld32(S + 0x24), w = ld32(S + 0x30), h = ld32(S + 0x34);
+    const float z = fu(ld32(S + 0x48)), k = fu(ld32(0x00B7DBD0u));
+    s.reg[0x0A00] = w << 16 | x; s.reg[0x0A04] = h << 16 | y;
+    s.reg[0x0394] = 0; s.reg[0x0398] = uf(z);
+    const float wk = std::fmaf((float)w, k, -0.0f), hk = std::fmaf((float)h, k, -0.0f);
+    s.reg[0x0A20] = uf((float)x + wk); s.reg[0x0A24] = uf((float)y + hk);
+    s.reg[0x0A28] = 0; s.reg[0x0A2C] = 0;
+    s.reg[0x0A30] = uf(wk); s.reg[0x0A34] = uf(hk) ^ ld32(0x00B7DBD4u);
+    s.reg[0x0A38] = uf((z - 0.0f) * 1.0f); s.reg[0x0A3C] = 0;
+    s.reg[0x08C0] = w << 16 | x; s.reg[0x08C4] = h << 16 | y;
+    {
+        const float k2 = fu(ld32(0x001AC5B8u)), a = std::fmaf((float)w, k2, -0.0f), b = std::fmaf((float)h, k2, -0.0f);
+        s.cst(6, uf(a + 0.0f), uf(b + 0.0f), uf(a), uf(b));
+    }
+    const uint32_t aa = (ld32(0x012B25BCu) >> 12) & 0xF;
+    const float half = fu(ld32(0x00779DECu));
+    const float t1 = guest_tanf(ctx, fu(ld32(S + 0x10)) * half), t2 = guest_tanf(ctx, fu(ld32(S + 0x14)) * half);
+    const float fw = (float)(double)w, fh = (float)(double)h, fx = (float)(double)x, fy = (float)(double)y;
+    const float tk = t1 * fu(ld32(S + 0x160)), zero = fu(ld32(0x00779DE8u));
+    float A[4], B[4];
+    lin(zero, fw, tk + t1, tk - t1, A[0], B[0]);
+    lin(zero, fh, t2, -t2, A[1], B[1]);
+    lin(zero, fw, fx, fx + fw, A[2], B[2]);
+    lin(zero, fh, fy, fy + fh, A[3], B[3]);
+    s.formats(0, 0, 0);
+    s.vp(ld32(RT1A_VP));
+    s.cst(32, 0x3F800000u, 0, 0, 0); s.cst(33, 0, 0x3F800000u, 0, 0); s.cst(34, 0, 0, 0x3F800000u, 0);
+    s.texture(0, aa ? 0x012B2974u : 0x012B2954u);
+    s.cst(28, 0, 0, 0, 0);
+    s.reg[0x1D90] = 0xFFFFFF; s.reg[0x1D94] = 0xF0;
+    if (ld32(view + 0x938) == 0) s.reg[0x0380] = 1;
+    s.reg[0x1ABC] = 0xFFFFFFFFu; s.reg[0x0310] = 1; s.reg[0x0314] = 0x10001; s.reg[0x0318] = 0x10001;
+    s.reg[0x0320] = 0x80078007u;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t e = ld32(recs + 0x10 * i + 4);
+        if (ld8(view + 0x93C)) { s.reg[0x1FD8] = 1; s.reg[0x1D6C] = 0x4A0; s.reg[0x1D70] = 0; }
+        if (ld32(view + 0x938) && aa) {
+            if (ld16(e + 0xE4) * ld16(e + 0xE6) > ld32(view + 0x930)) {
+                rt1a_stencil(s, view, e, true);
+                s.reg[0x032C] = 0; s.reg[0x034C] = 0; s.reg[0x0348] = 0;
+                s.reg[0x0330] = 0x201; s.reg[0x0334] = 0; s.reg[0x0338] = 0xFF;
+                s.reg[0x0350] = 0x201; s.reg[0x0354] = 0; s.reg[0x0358] = 0xFF;
+                s.reg[0x033C] = s.reg[0x0340] = s.reg[0x0344] = 0x1E00;
+                s.reg[0x035C] = s.reg[0x0360] = s.reg[0x0364] = 0x1E00;
+                s.vp(ld32(RT1A_VP));
+            } else {
+                s.reg[0x0328] = 0; s.reg[0x0348] = 0;
+            }
+        }
+        const uint32_t sel = ld32(0x012B5210u) ? 0x6Bu : ld8(e + 0xF7) ? 0x6Cu : 0x6Au;
+        s.texture(5, e + 0x104);
+        s.fp(ld32(RT1A_FPS + 4 * sel));
+        const uint32_t ex = ld16(e + 0xE0), ey = ld16(e + 0xE2), ew = ld16(e + 0xE4), eh = ld16(e + 0xE6);
+        const uint32_t x0 = (ex - x) & 0xFFFF, y0 = (ey - y) & 0xFFFF, x1 = (ex + ew - x) & 0xFFFF, y1 = (ey + eh - y) & 0xFFFF;
+        s.reg[0x1714] = 0;
+        s.draw_arrays(8, nullptr, 0);
+        /* the last of the 4 vertices (x1, y0) stays in the registers */
+        s.reg[0x1C10] = uf(std::fmaf((float)x1, A[0], B[0]));
+        s.reg[0x1C14] = uf(std::fmaf((float)y0, A[1], B[1]));
+        s.reg[0x1C18] = uf(std::fmaf((float)x1, A[2], B[2]));
+        s.reg[0x1C1C] = uf(std::fmaf((float)y0, A[3], B[3]));
+        s.reg[0x1980] = y0 << 16 | x1;
+        s.reg[0x1984] = 0x10000;
     }
     return true;
 }
