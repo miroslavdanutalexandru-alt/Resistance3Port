@@ -909,6 +909,11 @@ namespace
 				dx(r2prof::zc_deferred) / fr, dx(r2prof::zc_released) / fr, dx(r2prof::zc_drain_block) / fr, dx(r2prof::zc_drain_ns) / ms,
 				dx(r2prof::zc_fence_waits) / fr, dx(r2prof::prog_lookup_ns) / 1000.0 / dr, dx(r2prof::prog_mru_hits) / fr, dx(r2prof::prog_memo_hits) / fr, dx(r2prof::prog_fp_rebind) / fr, dx(r2prof::prog_vp_rebind) / fr,
 				dx(r2prof::prog_vp_ucode) / fr, dx(r2prof::prog_fp_ucode) / fr, dx(r2prof::prog_vp_state) / fr, dx(r2prof::prog_fp_state) / fr);
+			bp("[r2rsx-prof]   FP analyses /f: cached %.1f, run %.1f (RSX_FP_ANALYSIS_CACHE) | EQ_SKIN key inserts %.1f/f, node reused %.1f/f (RSX_EQ_SKIN_MEMO) | "
+				"null-FS census: colourless draws %.1f%%, eligible for the shared null program %.1f%% of %.0f draws/f (RSX_NULL_FS)\n",
+				dx(r2prof::fpa_hits) / fr, dx(r2prof::fpa_runs) / fr, dx(r2prof::eqs_lookups) / fr, dx(r2prof::eqs_memo_hits) / fr,
+				100.0 * dx(r2prof::nfs_colourless) / std::max(dx(r2prof::nfs_draws), 1.0), 100.0 * dx(r2prof::nfs_eligible) / std::max(dx(r2prof::nfs_draws), 1.0),
+				dx(r2prof::nfs_draws) / fr);
 			// Round-4: fb-bind lock phase, texture cache, VirtualProtect, flip, program split
 			bp("[r2rsx-prof]   fb-bind locks us/rebind: discard %.1f + orphan %.1f + color %.1f + depth %.1f, worst %.0f us, slow (>20us) %.1f/f | "
 				"keep (R2_FBB_KEEP) depth %.1f/f color %.1f/f\n",

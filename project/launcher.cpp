@@ -1095,6 +1095,18 @@ static void register_test_options()
                "along, so it could send a nearly empty command buffer once more. Now it does. Same checks, same "
                "results, nothing waits longer. Off: as before.",
                "RSX_ZCULL_HINT_COALESCE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXGraphEngine.cpp fp_analysis_lookup (RSX_FP_ANALYSIS_CACHE): per-address cache of the fragment program analysis
+    add_option(SEC_PC, "t_fpancache", "Remember analysed pixel shaders  (performance)",
+               "Each time the game switches to another pixel shader the renderer read the whole shader again to find "
+               "its length and the textures it uses. It now remembers that for the last 64 shader addresses and only "
+               "checks that the shader's instructions are unchanged. Same result, same picture. Off: read every time, as before.",
+               "RSX_FP_ANALYSIS_CACHE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp r3_gen_map_t (RSX_EQ_SKIN_MEMO): EQ_SKIN cutout / skin-ID draw tables keep their entries across depth clears
+    add_option(SEC_PC, "t_eqskinmemo", "Reuse the skin-fix draw lists between frames  (performance)",
+               "The character-skin depth fixes keep a list of draws per frame and emptied it at every depth clear, so "
+               "every frame rebuilt it from scratch. Entries are now kept and only marked as belonging to an older frame. "
+               "The fixes see exactly the same lists. Off: emptied every frame, as before.",
+               "RSX_EQ_SKIN_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
                "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
