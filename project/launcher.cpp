@@ -1070,7 +1070,7 @@ static void register_test_options()
                "Two small savings on the renderer thread. The check that hands waiting visibility results to the GPU "
                "early now remembers when it can next be due and skips its work until then, and three log-only "
                "diagnostics per draw are skipped when none of them is switched on. Same picture, same results. "
-               "Off: both run every time, as before.",
+               "Off: the visibility-result check runs every time, as before.",
                "RSX_HK_ZCULL_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
