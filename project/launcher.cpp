@@ -1530,6 +1530,13 @@ static void register_test_options()
                "it could be pushed off its core while the graphics thread sat waiting for it. On: the helper runs one "
                "level above the graphics thread. Off: normal priority, as before.",
                "RSX_LANE_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om_lane_join_slow: RSX_LANE_STEAL (a join runs a lane job the helper has not started)
+    add_option(SEC_PC, "t_lanesteal", "Faster busy scenes: no waiting for an idle helper  (performance)",
+               "Before each draw the graphics thread waits for the helper thread's motion-vector work on it. When the "
+               "helper had not even started (asleep, waking up, or pushed off its core), the graphics thread spun "
+               "until it did. On: it does the work itself in that case (the same work, the same result). Off: it "
+               "always waits, as before.",
+               "RSX_LANE_STEAL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_mainprio", "Main game thread priority  (performance)",
                "On processors with 8 or more threads the graphics thread and the game's helper threads already run "
                "at a raised Windows priority, but the main game thread, which every frame waits on, did not, so "
