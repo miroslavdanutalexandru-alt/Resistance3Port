@@ -7,6 +7,9 @@
  * SET_RENDER_ENABLE (1E98) the pre-pass occlusion report of the record, then the material / FP step (00784F10,
  * 007848A8, 00785528) and the mesh loops (007844CC / 007846D4 / inline) into the draw leaf 007840D0.
  * 00788678's flags & 8 records go to 00787798 (not modelled: the run is unsupported).
+ * Also the blended twins (NATIVE_RE §14.4): bucket 0x3A 00789E58 (OPD 0x00EF7BD0) and 0x3B 0078C500 (OPD 0x00EF7BF0):
+ * blend SRC_ALPHA / ONE_MINUS_SRC_ALPHA, depth writes off, c[10] (cfg2 w - eps), the per-record fade alpha in c[20],
+ * FP index bit 0x20 and 00783948's FP re-emit; no 1E98. 00789E58's flags & 8 records go to 00788F10 (unsupported).
  * RE: tmp\audit\r3\disc\d7.c (callbacks), d8.c (00783E0C, 00784F10, 007848A8, 00785528, 007844CC, 007846D4, 007E8938,
  * 007E8A0C, 00761230), d10.c (00BAE1F8, 0085C3AC), d11.c (00BAA7E0); wt\r3-native\scratch\dis_788678.txt / dis_78bccc.txt.
  */

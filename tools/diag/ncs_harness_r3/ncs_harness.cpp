@@ -429,7 +429,7 @@ int main(int argc, char** argv)
                     const uint32_t w[7] = {hdr(0x0A78, 1), 0x100 + q + i * 0x10, hdr(0x0310, 2), q & 2 ? 1u : 0u, 0x80030000u | q, hdr(0x1D7C, 1), 0xFFFF0000u | (q << 4) | i};
                     for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
                 } else {
-                    const uint32_t w[7] = {hdr(0x1EFC, 5), 10 + (q >> 1), fbits(0.5f * q + i), fbits(1.5f), fbits(-2.0f * q), fbits(0.125f * i), hdr(0x0100, 0)};
+                    const uint32_t w[7] = {hdr(0x1EFC, 5), 11 + (q >> 1), fbits(0.5f * q + i), fbits(1.5f), fbits(-2.0f * q), fbits(0.125f * i), hdr(0x0100, 0)};
                     for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
                 }
             }
