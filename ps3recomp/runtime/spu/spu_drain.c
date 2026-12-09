@@ -468,7 +468,10 @@ static void spu_drain_call_impl(spu_context* ctx, uint32_t return_pc);
  * top others by total time: runs, avg/max wall us, total ms, CPU share of
  * the wall time (low = the lane was preempted or blocked), DMAs per run,
  * other jobs already running at start (lane saturation), and time spent in
- * the guest-memory fault hook (RSX surface flushes).
+ * the guest-memory fault hook (RSX surface flushes). Then one "lane" line per
+ * ig kernel (keyed by its r84 queue line; each kernel drains its own job
+ * queue): runs, busy share of the wall clock, CPU share, and the runs and
+ * time of the focus images on that lane.
  * SPU_JOB_BOOST=419,425[,id...] (default; 0 = off) raises the lane to HIGHEST priority for
  * the run of those images; gated like the audio lane boost by
  * ps3_host_prio_boost() (off on low core counts). */
@@ -502,6 +505,24 @@ static SPU_THREAD_LOCAL int t_sjt_img, t_sjt_boosted, t_sjt_prio;
 static SPU_THREAD_LOCAL uint32_t t_sjt_link, t_sjt_d0;
 static SPU_THREAD_LOCAL long long t_sjt_q0, t_sjt_av;
 static SPU_THREAD_LOCAL unsigned long long t_sjt_c0;
+/* Stats only: ig kernel jobs per lane, keyed by the kernel's r84 (its igPm
+ * queue line; each kernel drains its own queue, so this is the per-queue
+ * split). fruns = runs of the SPU_JOB_FOCUS images on that lane. */
+#define SJT_NLANE 8
+typedef struct { volatile long long runs, wall, cyc, fruns, fwall; volatile long key; } sjt_lane;
+static sjt_lane s_sjt_lane[SJT_NLANE];
+static SPU_THREAD_LOCAL int t_sjt_lane = -1;
+static int sjt_lane_of(uint32_t key)
+{
+    if (!key) return -1;
+    for (int i = 0; i < SJT_NLANE; i++) {
+        const long k = s_sjt_lane[i].key;
+        if (k == (long)key) return i;
+        if (!k && _InterlockedCompareExchange(&s_sjt_lane[i].key, (long)key, 0) == 0) return i;
+        if (s_sjt_lane[i].key == (long)key) return i;
+    }
+    return -1;
+}
 
 static int sjt_list(const char* e, int* out, int def)
 {
@@ -612,6 +633,7 @@ void spu_jobtime_begin(spu_context* ctx, uint32_t link)
         }
     }
     t_sjt_img = img; t_sjt_link = link; t_sjt_d0 = g_spu_dma_ring_n; t_sjt_av = 0;
+    if (s_sjt_log) t_sjt_lane = link == g_sjt_link_a ? sjt_lane_of(ctx->gpr[84]._u32[0]) : -1;
     /* r7d: ig kernel's r84 = this lane's igPm queue completion line (project stubs.cpp SPU_QUEUE_PI). */
     if (__builtin_expect(g_spu_igjob_begin_hook != 0, 0) && link == g_sjt_link_a)
         g_spu_igjob_begin_hook(ctx->gpr[84]._u32[0], img, t_sjt_boosted);
@@ -671,6 +693,20 @@ static void sjt_report(long long now)
         sjt_line(b, sizeof b, top[t], &d[top[t]], us_per_q, cyc_per_us, secs);
         fprintf(stderr, "[spu-jobs]   top%d %s\n", t + 1, b);
     }
+    static sjt_lane lprev[SJT_NLANE];
+    for (int i = 0; i < SJT_NLANE; i++) {
+        const long key = s_sjt_lane[i].key;
+        if (!key) break;
+        sjt_lane c = s_sjt_lane[i];
+        const long long r = c.runs - lprev[i].runs, fr = c.fruns - lprev[i].fruns;
+        const double w = (c.wall - lprev[i].wall) * us_per_q, fw = (c.fwall - lprev[i].fwall) * us_per_q;
+        const double cy = (double)(c.cyc - lprev[i].cyc);
+        lprev[i] = c;
+        if (!r) continue;
+        fprintf(stderr, "[spu-jobs]   lane r84=0x%08lX: %lld runs, busy %.0f%% (%.1f ms/s), cpu %.0f%%, focus %lld runs %.1f ms/s avg %.0f us\n",
+                (unsigned long)key, r, secs > 0 ? w / (secs * 1e4) : 0.0, secs > 0 ? w / (secs * 1e3) : 0.0,
+                w > 0 ? 100.0 * cy / (w * cyc_per_us) : 0.0, fr, secs > 0 ? fw / (secs * 1e3) : 0.0, fr ? fw / fr : 0.0);
+    }
 }
 static void spu_jobtime_end(void)
 {
@@ -686,6 +722,16 @@ static void spu_jobtime_end(void)
         _InterlockedExchangeAdd64(&st->dma, (long long)(uint32_t)(g_spu_dma_ring_n - t_sjt_d0));
         _InterlockedExchangeAdd64(&st->av, t_sjt_av);
         long long m = st->wmax; while (w > m && _InterlockedCompareExchange64(&st->wmax, w, m) != m) m = st->wmax;
+        if (t_sjt_lane >= 0) {
+            sjt_lane* ln = &s_sjt_lane[t_sjt_lane];
+            _InterlockedIncrement64(&ln->runs);
+            _InterlockedExchangeAdd64(&ln->wall, w);
+            _InterlockedExchangeAdd64(&ln->cyc, (long long)(c - t_sjt_c0));
+            if (sjt_in(s_sjt_focus, s_sjt_nfocus, t_sjt_img)) {
+                _InterlockedIncrement64(&ln->fruns);
+                _InterlockedExchangeAdd64(&ln->fwall, w);
+            }
+        }
     }
     if (s_sjt_jc) spu_jobcap_end(0);
     if (__builtin_expect(g_cpurep_spu_on, 0)) cpurep_spu_job_end(0); /* cpu-replay */
