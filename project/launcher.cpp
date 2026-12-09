@@ -1729,6 +1729,11 @@ static void load_settings()
     // almost always the old default) is dropped once; files written since carry shaders_default=sync and keep it.
     bool shaders_rev = false;
     for (auto& l : lines) if (!strncmp(l.c_str(), "shaders_default=", 16)) shaders_rev = true;
+    // R3_SPU_FAST made t_mtseed / t_jobfill on by default (On = "", Off = "0"). In a file from before it
+    // (no spufast_default=), t_mtseed= was a chosen Off (the old default wrote 1) and stays Off; a saved 1 is On.
+    // t_jobfill= was the old default and takes the new one.
+    bool spufast_rev = false;
+    for (auto& l : lines) if (!strncmp(l.c_str(), "spufast_default=", 16)) spufast_rev = true;
     for (auto& l : lines) {
         snprintf(line, sizeof line, "%s", l.c_str());
         char* eq = strchr(line, '=');
@@ -1736,6 +1741,8 @@ static void load_settings()
         *eq = 0;
         char* v = eq + 1;
         if (!strcmp(line, "shaders") && !shaders_rev && !strcmp(v, "async")) continue;
+        if (!spufast_rev && !strcmp(line, "t_mtseed")) v = (char*)(*v ? "" : "0");
+        if (!spufast_rev && !strcmp(line, "t_jobfill") && !strcmp(v, "1")) v = (char*)"";
         if (!strcmp(line, "precompile")) {   // old values: R2_PRELOAD_BOOT -1 / RSX_PSO_PRECOMPILE 1 = On, empty = Off
             v = (char*)(*v && strcmp(v, "0") ? "1" : "0");
         }
@@ -1759,6 +1766,7 @@ static bool save_settings()
     if (!f) return false;
     for (auto& s : g_set) fprintf(f, "%s=%s\n", s.key, s.choices[s.sel].value);
     fprintf(f, "shaders_default=sync\n");   // see load_settings
+    fprintf(f, "spufast_default=1\n");      // see load_settings
     fprintf(f, "gamefiles=%s\n", g_gamefiles.c_str());
     fclose(f);
     f = fopen(path_of("settings.bat").c_str(), "w");
