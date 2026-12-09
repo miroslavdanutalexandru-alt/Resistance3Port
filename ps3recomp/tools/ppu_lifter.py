@@ -162,7 +162,11 @@ static inline void vm_raw_ld16(void* dst, uint64_t ea) {   /* quadword-aligned *
  * Cell store from any unit kills the line's reservation. One flag test while
  * no SPU holds a reservation. PPU_VEC_STORE_COH=0 = old raw stores. */
 extern volatile int g_spu_coh_armed;
+#ifdef PPU_FIXED_BOUNDS
+extern unsigned char* const g_spu_coh_bitmap_p;
+#else
 extern unsigned char* g_spu_coh_bitmap_p;
+#endif
 extern int vm_raw_st_coh;
 void vm_raw_store_coh(uint32_t ea, const void* src, uint32_t n);
 static inline int vm_raw_line_reserved(uint32_t ea) {
