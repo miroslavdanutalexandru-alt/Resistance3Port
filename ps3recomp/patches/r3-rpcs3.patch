@@ -7086,7 +7086,7 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..517a03d 100644
+index 7cb1137..2824e05 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 @@ -3,22 +3,101 @@
@@ -7341,7 +7341,7 @@ index 7cb1137..517a03d 100644
  			RSX(ctx)->fifo_wake_delay();
  			RSX(ctx)->performance_counters.idle_time += (get_system_time() - start);
  		}
-@@ -146,6 +327,19 @@ namespace rsx
+@@ -146,6 +327,26 @@ namespace rsx
  				arg = 1;
  			}
  
@@ -7349,13 +7349,20 @@ index 7cb1137..517a03d 100644
 +			// rsx::thread decodes them, without waiting for the GPU (real HW: NV406E release is front-end time; the port has
 +			// copied every guest input at record time). The game waits on 0x41 for the previous frame, so this lets it build
 +			// the next frame while the GPU still runs the last one. 1 = always; 2 = still queue behind critical ZCULL reports.
-+			// Never jumps ahead of labels already queued (order kept).
++			// It may pass back-end labels / ZCULL reports still queued for the GPU (as the PFIFO front end does on real HW;
++			// the 12-09 overlap_ab logs showed 0x40/0x41 always queued behind them, RSX idle ~17 ms/f), but never an older
++			// write to the same label, which would land after it and roll the value back.
 +			if (const int fast = r3_frame_label_fast();
-+				fast && (addr == ctx->fw.label_addr + 0x400 || addr == ctx->fw.label_addr + 0x410) && !RSX(ctx)->r2_has_deferred_labels() &&
++				fast && (addr == ctx->fw.label_addr + 0x400 || addr == ctx->fw.label_addr + 0x410) &&
 +				(fast == 1 || !(RSX(ctx)->zcull().has_pending() && RSX(ctx)->zcull().r2_has_critical())))
 +			{
-+				util::write_gcm_label<false, false>(ctx, reg, addr, arg);
-+				return;
++				bool same_queued = false;
++				for (const auto& d : RSX(ctx)->m_r2_deferred_labels) same_queued |= (d.address == addr);
++				if (!same_queued)
++				{
++					util::write_gcm_label<false, false>(ctx, reg, addr, arg);
++					return;
++				}
 +			}
 +
  			util::write_gcm_label<false, true>(ctx, reg, addr, arg);
