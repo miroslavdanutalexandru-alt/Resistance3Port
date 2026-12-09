@@ -1,4 +1,4 @@
-/* R3 NCS harness: the guppy sorted pass (NATIVE_RE §14.15, project\r3_native_guppy.cpp), frames 800-899. Included by
+/* R3 NCS harness: the guppy sorted pass (NATIVE_RE §14.15, project\r3_native_guppy.cpp), frames 900-999. Included by
  * ncs_harness.cpp after ncs_harness_moby.inc (it reuses mb_common / mb_mesh / mb_inst / mb_run); main() calls
  * guppy_frames(fresh, ok). The run OPD is a synthetic {00727C5C, TOC}; the records are 0x20-byte pairs whose +0x1C
  * is a group OPD ({007D5500} = 0x00EF7D08 or a synthetic copy; 006E5780 = a foreign one). 00727C5C's bdnzctrl reaches
@@ -100,8 +100,8 @@ static void gp_pairs(const std::vector<GpRec>& v)
 
 template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
 {
-    uint32_t k = 800;
-    /* 800: blend modes 0 / 2 / 1 (0314 / 0318, c[10].w nudged for mode 2), formats by mesh +0xD (0 / 1 / 2), the
+    uint32_t k = 900;
+    /* 900: blend modes 0 / 2 / 1 (0314 / 0318, c[10].w nudged for mode 2), formats by mesh +0xD (0 / 1 / 2), the
        location bit, lowb 0 / 2 / 6 / 0x14 (units 7 / 15 with the W bases), alpha 0 (1.0) / 0x80 / 0x1FF, the tint
        (W +4 & 0x200 with mesh +0x28; material 3 skips it), a repeated colour (c[20] kept), material repeats */
     {
@@ -117,7 +117,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
                   {MB, 2, WA, 0, 0x80}, {MA, 0, WB, 2, 0}, {MC, 0, WC, 4, 0x40}, {MD, 3, WA, 0x11, 0}});
         ok &= mb_run(k++, 0x56, 18, GP_OPD, func_00727C5C);
     }
-    /* 801: the light block: a colour word per object (sp+A0..AC, VP 0xB4 + d, FP 0x2C2, unit 8), an object without one
+    /* 901: the light block: a colour word per object (sp+A0..AC, VP 0xB4 + d, FP 0x2C2, unit 8), an object without one
        after it (the slots keep the last colour), stale slots > 0 at the start (lit with the stale colour) */
     {
         Opt o; fresh(o); mb_common(); gp_common(0, 0.75f);
@@ -130,7 +130,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
                   {MB, 1, WB, 0, 0}});
         ok &= mb_run(k++, 0x56, 12, GP_OPD, func_00727C5C);
     }
-    /* 802: the FP set (W +4 & 0x2000: 0x1B2 + 8 * r19 + 4 + 2 * (lowb & 0x10) + r21), W +0x30 / +0x3C off -1.0, the
+    /* 902: the FP set (W +4 & 0x2000: 0x1B2 + 8 * r19 + 4 + 2 * (lowb & 0x10) + r21), W +0x30 / +0x3C off -1.0, the
        unchanged path (same FP / material, no unit 15: fp_program + unit 4 only), flags 3 at the start with unit 7
        bound in the context (released at the first record without units 7 / 15) */
     {
@@ -145,7 +145,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
                   {MB, 0, WD, 6, 0}, {MB, 0, WB, 2, 0}, {MA, 0, WA, 0, 0}});
         ok &= mb_run(k++, 0x56, 26, GP_OPD, func_00727C5C);
     }
-    /* 803: three groups (OPD 0x00EF7D08, a copy {007D5500}, 0x00EF7D08 again): each call resets its caches and
+    /* 903: three groups (OPD 0x00EF7D08, a copy {007D5500}, 0x00EF7D08 again): each call resets its caches and
        restores c[10] / 0A70 / 0310 / 183C / 1738; units 7 / 15 bound at the end of a group are released */
     {
         Opt o; fresh(o); mb_common(); gp_common();
@@ -158,7 +158,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
                   {MA, 0, WB, 6, 0}, {MB, 0, WA, 0, 0}});
         ok &= mb_run(k++, 0x56, 12, GP_OPD, func_00727C5C);
     }
-    /* 804: the viewport swap (W +4 & 0x8000, [cfg+0x14] and back, c[7]), a CPU-skinned segment, a segment cached by an
+    /* 904: the viewport swap (W +4 & 0x8000, [cfg+0x14] and back, c[7]), a CPU-skinned segment, a segment cached by an
        earlier frame, ring FPs */
     {
         Opt o; fresh(o); mb_common(2); gp_common(0, 0.0f, 3);
@@ -176,7 +176,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 0, 0}, {MB, 0, WB, 2, 0x40}, {MA, 1, WB, 0, 0}, {MB, 2, WA, 4, 0}});
         ok &= mb_run(k++, 0x56, 8, GP_OPD, func_00727C5C);
     }
-    /* 805: a group of another OPD (006E5780): unsupported (not judged) */
+    /* 905: a group of another OPD (006E5780): unsupported (not judged) */
     {
         Opt o; fresh(o); mb_common(); gp_common();
         const uint32_t MA = gp_mesh(0, 0, 0, false, 0, 1, 0x24, 0, 0);
@@ -184,13 +184,13 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 0, 0}, {MA, 0, WA, 0, 0, GP_OPDX}});
         ok &= mb_run(k++, 0x56, 4, GP_OPD, func_00727C5C);
     }
-    /* 806: no records: 00727AC0 only */
+    /* 906: no records: 00727AC0 only */
     {
         Opt o; fresh(o); mb_common(); gp_common();
         gp_pairs({});
         ok &= mb_run(k++, 0x56, 0, GP_OPD, func_00727C5C);
     }
-    /* 807: an odd count (5: two pairs); LOD 7 (mesh +0x2C / +0x2E: the full 4-bit LOD field) */
+    /* 907: an odd count (5: two pairs); LOD 7 (mesh +0x2C / +0x2E: the full 4-bit LOD field) */
     {
         Opt o; fresh(o); mb_common(); gp_common();
         const uint32_t MA = gp_mesh(0, 0, 0, false, 0, 1, 0x24, 1, 0), MB = gp_mesh(1, 2, 0, false, 2, 2, 0x30, 2, 0);
@@ -199,7 +199,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 0, 0}, {MB, 7, WA, 0, 0x7F}, {MA, 0, WA, 0, 0}});
         ok &= mb_run(k++, 0x56, 5, GP_OPD, func_00727C5C);
     }
-    /* 808: FIFO room under 0x8000 bytes: the group loop stops before its first record (prologue / epilogue only) */
+    /* 908: FIFO room under 0x8000 bytes: the group loop stops before its first record (prologue / epilogue only) */
     {
         Opt o; fresh(o); mb_common(); gp_common();
         W32(0x012D70A4, FIFO + 0x6000);
@@ -208,7 +208,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 0, 0}, {MA, 0, WA, 0, 0}});
         ok &= mb_run(k++, 0x56, 4, GP_OPD, func_00727C5C);
     }
-    /* 809: room just above 0x8000: unsupported */
+    /* 909: room just above 0x8000: unsupported */
     {
         Opt o; fresh(o); mb_common(); gp_common();
         W32(0x012D70A4, FIFO + 0x9000);
@@ -217,7 +217,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 0, 0}, {MA, 0, WA, 0, 0}, {MA, 0, WA, 0, 0}});
         ok &= mb_run(k++, 0x56, 6, GP_OPD, func_00727C5C);
     }
-    /* 810-812: mode 2's epsilon loop: w = 3000 (1e-4 is under half an ulp: one doubling), 1e6 (several doublings),
+    /* 910-912: mode 2's epsilon loop: w = 3000 (1e-4 is under half an ulp: one doubling), 1e6 (several doublings),
        -0.5 (plain) */
     static const float ws[3] = {3000.0f, 1.0e6f, -0.5f};
     for (uint32_t j = 0; j < 3; j++) {
@@ -228,7 +228,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 0, 0}, {MB, 0, WA, 0, 0}, {MA, 0, WA, 0, 0}});
         ok &= mb_run(k++, 0x56, 6, GP_OPD, func_00727C5C);
     }
-    /* 813: colours within 1e-4 of the previous (c[20] kept), one just over it, an alpha-only change; a light word with
+    /* 913: colours within 1e-4 of the previous (c[20] kept), one just over it, an alpha-only change; a light word with
        a zero alpha byte (sp+AC = 0: not lit) */
     {
         Opt o; fresh(o); mb_common(); gp_common();
@@ -245,7 +245,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
                   {MC, 0, WA, 0, 0x80}});
         ok &= mb_run(k++, 0x56, 12, GP_OPD, func_00727C5C);
     }
-    /* 814: unit 15 released by an r21-only record (cache cleared) and re-bound to the same descriptor by the next one;
+    /* 914: unit 15 released by an r21-only record (cache cleared) and re-bound to the same descriptor by the next one;
        objects 0 / 8 share unit 4 and unit 7, so only unit 15 changes */
     {
         Opt o; fresh(o); mb_common(); gp_common();
@@ -258,7 +258,7 @@ template <class Fresh> static void guppy_frames(Fresh fresh, bool& ok)
         gp_pairs({{MA, 0, WA, 2, 0}, {MA, 0, WB, 2, 0}, {MA, 0, WA, 2, 0}});
         ok &= mb_run(k++, 0x56, 6, GP_OPD, func_00727C5C);
     }
-    /* 815: four one-record groups WA | WB | WA | WA (WA binds unit 7, WB has no t20; f30 / f3c at the cache default so
+    /* 915: four one-record groups WA | WB | WA | WA (WA binds unit 7, WB has no t20; f30 / f3c at the cache default so
        only a fresh 007CFAB8 cache re-binds). Group 2's draw sees group 1's release (1AEC = 0, unit 7 not re-bound);
        group 4's first record is cache-equal to group 3's and re-binds unit 7 only because each group starts with fresh caches */
     {
