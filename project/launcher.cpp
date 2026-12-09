@@ -1367,6 +1367,14 @@ static void register_test_options()
                "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
                "for the rebuild and back on with the next frame. Off: the old behaviour.",
                "R3_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // port_display_sync.h pds_below_min_real: refresh / k within 2% of the 30 fps minimum (PORT_PACING_REFRESH_TOL)
+    add_option(SEC_PC, "t_pacing_tol", "Steady 30 fps step-down on 60 Hz screens",
+               "On a screen without working G-Sync / FreeSync, a PC that can't hold 60 fps is stepped down to a steady "
+               "30 (each frame two refreshes). The screen's measured refresh rate wanders a little (59.9 instead of 60), "
+               "so 30 came out a hair under 30 and was refused: the game flipped back to 60 after each step-down, "
+               "switching between 60 and 30 every few seconds (uneven game steps). On: a "
+               "refresh within 2% counts. Off: the old check.",
+               "PORT_PACING_REFRESH_TOL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
