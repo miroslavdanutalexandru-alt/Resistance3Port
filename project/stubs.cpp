@@ -1340,6 +1340,7 @@ static void r3_dt_smooth_frame(uint64_t now, double fps, int discard)
 
 extern "C" void r2pf_frame_tick(void);       /* r3_pcfeat.cpp: F3 overlay frame times */
 extern "C" void r2x_frame_tick(void);        /* r3_pcextra.cpp: benchmark, Reflex, photo mode */
+extern "C" void r3_car_dt_tick(int above30); /* r3_patches.cpp: R3_CAR_DT_FIX */
 #include "port_hitchcatch.h"                 /* PORT_HITCHCATCH=<ms>: stacks of the key threads on a hitch */
 extern "C" double r2_frame_period(double f1)
 {
@@ -1388,6 +1389,7 @@ extern "C" double r2_frame_period(double f1)
         fprintf(stderr, "[fps] frame-time floor %s (%08x)\n", host ? "patched for fixed-refresh pacing" : "restored (the game's own 30 fps limiter)",
                 vm_read32(0x00F02AD4u));
     }
+    r3_car_dt_tick(host && fps != 30.0);
     if (r2_diag()) {
         static double seen[8]; static int ns;
         int k = 0; while (k < ns && seen[k] != f1) k++;

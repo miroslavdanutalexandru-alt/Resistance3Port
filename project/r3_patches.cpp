@@ -30,6 +30,8 @@
 //   R3_ULTRAWIDE, R3_LOD_SCALE: hooks in tools/hooks/r3.json, see below.
 //   R3_MOVE_START_FIX=0    the game's own walk-start test (fails above ~30-75 fps):
 //                          r3_move_start_hook in func_001B0EC0, see below.
+//   R3_CAR_DT_FIX=0        path-following vehicles' fixed 1/30 s body-bounce step
+//                          (pool 0x005F43D8), see r3_car_dt_tick below.
 //   R3_NO_LOADSHED=0       restores the game's GPU-time governor (LOD x0.75 and the
 //                          960x640 drop on "slow" frames); default: off (no shedding).
 #include <cstdio>
@@ -435,4 +437,37 @@ extern "C" void r3_anim_blend_guard_ex(ppu_context* ctx, uint32_t model, uint32_
 extern "C" void r3_anim_blend_guard(ppu_context* ctx)
 {
     r3_anim_blend_guard_ex(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], 0x006D4F14u);
+}
+/* R3_CAR_DT_FIX (default on; 0 = the game's fixed step). Path-following vehicles (PathFollowerCar,
+ * vtable 0x00D54C28, slot +0x154 = func_005F4A60, run from the PathFollower update func_005E8C78)
+ * bounce their body on a spring model: func_005F4538 adds each contact point's ground spring and
+ * damping to the force/torque at +0x820/+0x840, then func_005F43E8 integrates it with a constant
+ * 1/30 s step from its float pool 0x005F43D4 = {0.5, 1/30, 0.0001, 1.0, 0.4} (only reader):
+ *     v(+0x834) += F.y * 0.5 * h;  body y += v * h;  w(+0x850) += T * 0.5 * h;  turn by |w| * 0.4 * h
+ * The same update scales its other timer (+0x8CC) by the game clock's dt (0x012DAE0C), but this
+ * step is once per frame at 1/30, so above 30 fps the bounce/sway runs faster than real time
+ * (2x at 60). With the fix the pool's h is the frame's game-clock step (unscaled, clamped to at
+ * most 1/30 like the original), written once per frame by the limiter; at the PS3's own 30 fps
+ * limiter the constant stays 1/30. */
+extern "C" void r3_car_dt_tick(int above30)
+{
+    static int on = -1;
+    static uint32_t written = 0;
+    const uint32_t ea = 0x005F43D8u, orig = 0x3D088889u;   /* 1/30 */
+    if (on < 0) {
+        on = env_flag("R3_CAR_DT_FIX") != 0;
+        fprintf(stderr, "[patch] vehicle body step (R3_CAR_DT_FIX): %s\n", on ? "on" : "off");
+    }
+    const uint32_t cur = vm_read32(ea);
+    if (cur != orig && cur != written) return;   /* not EBOOT 1.00 */
+    uint32_t want = orig;
+    if (on && above30) {
+        const double dt = (double)u2f(vm_read32(0x012DAE0Cu)), sc = (double)u2f(vm_read32(0x012DAE08u));
+        double h = sc > 1e-4 ? dt / sc : 1.0 / 30.0;
+        if (!(h > 0.0) || h > 1.0 / 30.0) h = 1.0 / 30.0;
+        if (h < 1.0 / 500.0) h = 1.0 / 500.0;
+        want = f2u((float)h);
+    }
+    if (cur != want) vm_write32(ea, want);
+    written = want;
 }
