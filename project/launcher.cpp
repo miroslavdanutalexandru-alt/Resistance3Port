@@ -1204,6 +1204,14 @@ static void register_test_options()
                "as it writes the marker or runs out of commands, so the game does not sleep out its timer (up to "
                "~0.5 ms per wait). Off: the waits wake on their timer only (old).",
                "RSX_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // nv406e.cpp R3_FRAME_LABEL_FAST (test, default 0): frame-kick labels 0x40/0x41 written at decode, no GPU wait
+    add_option(SEC_PC, "t_framelabelfast", "Overlap game and renderer frames  (performance test)",
+               "At the end of each frame the game waits until the renderer has finished the previous frame. The port "
+               "also waited for the graphics card to finish drawing it, so the game and the renderer mostly took turns. "
+               "On: the renderer signals as soon as it has read the frame, so both work at the same time. "
+               "Safe: keeps waiting while visibility results are still due. "
+               "Off: old. If you see flickering lights or objects, try Safe or Off.",
+               "R3_FRAME_LABEL_FAST", { {"Off", ""}, {"On", "1"}, {"Safe", "2"} }, 0);
     // r3_hot.cpp occ_native_wait: the port's own occlusion waits park on the same wake (R3_OCC_WAIT_KICK)
     add_option(SEC_PC, "t_occwaitkick", "Wake occlusion waits when the result arrives  (performance, test)",
                "For lens flares the port waits for the renderer's visibility results itself. On: that wait wakes as "

@@ -7086,10 +7086,10 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..2091025 100644
+index 7cb1137..5fe868c 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-@@ -3,22 +3,87 @@
+@@ -3,22 +3,100 @@
  #include "nv47_sync.hpp"
  
  #include "Emu/RSX/RSXThread.h"
@@ -7104,6 +7104,19 @@ index 7cb1137..2091025 100644
  {
  	namespace nv406e
  	{
++		static int r3_frame_label_fast()
++		{
++			static const int v = []
++			{
++				const char* e = std::getenv("R3_FRAME_LABEL_FAST");
++				const int m = (e && (e[0] == '1' || e[0] == '2') && !e[1]) ? e[0] - '0' : 0;
++				if (m) std::fprintf(stderr, "[frame-label] R3_FRAME_LABEL_FAST=%d: labels 0x40/0x41 written at decode, no GPU wait%s\n",
++					m, m == 2 ? " (still behind critical ZCULL reports)" : "");
++				return m;
++			}();
++			return v;
++		}
++
 +		// R3_SEMWAIT_ZCULL (default 1, 0 = off): while an acquire waits, keep retiring the queued ZCULL/report writes.
 +		// R3 ADS: the PPU polls an occlusion report (u64 timer != 0, then value at +8) before it kicks the SPU job
 +		// that clears label 77. Reports queued behind host queries only retire from the main loop, which never runs
@@ -7177,7 +7190,7 @@ index 7cb1137..2091025 100644
  		}
  
  		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
-@@ -38,8 +103,27 @@ namespace rsx
+@@ -38,8 +116,27 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
@@ -7205,7 +7218,7 @@ index 7cb1137..2091025 100644
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +133,26 @@ namespace rsx
+@@ -49,13 +146,26 @@ namespace rsx
  
  				return;
  			}
@@ -7236,7 +7249,7 @@ index 7cb1137..2091025 100644
  
  			while (sema != arg)
  			{
-@@ -71,6 +168,46 @@ namespace rsx
+@@ -71,6 +181,46 @@ namespace rsx
  					break;
  				}
  
@@ -7283,7 +7296,7 @@ index 7cb1137..2091025 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +226,15 @@ namespace rsx
+@@ -89,6 +239,15 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -7299,7 +7312,7 @@ index 7cb1137..2091025 100644
  						break;
  					}
  				}
-@@ -106,6 +252,14 @@ namespace rsx
+@@ -106,6 +265,14 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -7314,6 +7327,26 @@ index 7cb1137..2091025 100644
  			RSX(ctx)->fifo_wake_delay();
  			RSX(ctx)->performance_counters.idle_time += (get_system_time() - start);
  		}
+@@ -146,6 +313,19 @@ namespace rsx
+ 				arg = 1;
+ 			}
+ 
++			// R3PORT R3_FRAME_LABEL_FAST (test, default 0): the frame-kick labels 0x40/0x41 (FUN_007e65c0) are written when
++			// rsx::thread decodes them, without waiting for the GPU (real HW: NV406E release is front-end time; the port has
++			// copied every guest input at record time). The game waits on 0x41 for the previous frame, so this lets it build
++			// the next frame while the GPU still runs the last one. 1 = always; 2 = still queue behind critical ZCULL reports.
++			// Never jumps ahead of labels already queued (order kept).
++			if (const int fast = r3_frame_label_fast();
++				fast && (addr == ctx->fw.label_addr + 0x400 || addr == ctx->fw.label_addr + 0x410) && !RSX(ctx)->r2_has_deferred_labels() &&
++				(fast == 1 || !(RSX(ctx)->zcull().has_pending() && RSX(ctx)->zcull().r2_has_critical())))
++			{
++				util::write_gcm_label<false, false>(ctx, reg, addr, arg);
++				return;
++			}
++
+ 			util::write_gcm_label<false, true>(ctx, reg, addr, arg);
+ 		}
+ 	}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp b/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
 index e6f0a4b..b40b2eb 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv4097.cpp
