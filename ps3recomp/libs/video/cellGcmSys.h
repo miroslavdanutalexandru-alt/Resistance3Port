@@ -225,7 +225,7 @@ s32 cellGcmGetConfiguration(CellGcmConfig* config);
 
 /* Command buffer control */
 
-/* NID: 0x8572A8E0 */
+/* NID: 0xA547ADDE */
 CellGcmControl* cellGcmGetControlRegister(void);
 
 /* Display / flip */
@@ -282,7 +282,7 @@ u32 cellGcmGetCurrentDisplayBufferId(void);
 /* NID: 0xD9B7653E */
 void cellGcmSetFlipHandler(CellGcmFlipHandler handler);
 
-/* NID: 0xA547ADDE */
+/* NID: 0xA91B0402 */
 void cellGcmSetVBlankHandler(CellGcmVBlankHandler handler);
 
 /* Host-side ticks. Call from the game's host driver to fire any
