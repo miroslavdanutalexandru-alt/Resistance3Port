@@ -1016,6 +1016,12 @@ static void register_test_options()
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
                "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKR2Upscaler.cpp om_cpu_scope: objmv CPU-time counter only read when printed (RSX_AA_QUIET_TIMERS)
+    add_option(SEC_PC, "t_quiet_timers", "Fewer clock reads per draw with DLSS/FSR  (performance)",
+               "With DLSS / FSR / XeSS and object motion on, the renderer read the clock twice for every moving-object "
+               "draw to fill a time counter that is only shown in diagnostic logs. On: the clock is only read when "
+               "those logs are on. Same picture; slightly less work per frame. Off: read on every draw (old).",
+               "RSX_AA_QUIET_TIMERS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (RSX_AA_HOOK_FAST)
     add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
@@ -1125,6 +1131,18 @@ static void register_test_options()
                "Black-screen freeze at the end of the Mississippi chapter. On: if the game's end-of-level wait makes "
                "no progress for 10 seconds, the game moves on to the next chapter. Off: it waits forever, as before.",
                "R3_LEVELEND_ESCAPE", { {"On  (fix, 10 s)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_patches.cpp r3_car_dt_tick (pool 0x005F43D8, func_005F43E8)
+    add_option(SEC_PC, "t_cardt", "Vehicle bounce speed fix  (above 30 fps)",
+               "Trucks, cars and other vehicles that drive along a set path bounce and sway on their springs with a "
+               "fixed 1/30 s step every frame, so above 30 fps that motion ran faster than real time (twice as fast "
+               "at 60). On: the step follows the frame time. Off: the old fixed step. No change at 30 fps.",
+               "R3_CAR_DT_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_patches.cpp r3_phys_dt_tick + tools/hooks/spu/igjob_00D70E00.json (SPU job igPhysDestruction)
+    add_option(SEC_PC, "t_physdt", "Debris physics speed fix  (above 30 fps)",
+               "Pieces of destroyed objects (debris, breakables) are simulated on the SPU with a fixed 1/30 s step "
+               "every frame, so above 30 fps they flew, fell and came to rest faster than real time (twice as fast "
+               "at 60). On: the step follows the frame time. Off: the old fixed step. No change at 30 fps.",
+               "R3_PHYS_DT_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_scalemin", "Lines on the ground fix",
                "Black lines on the ground and noise lines at the bottom / right edge above 1x render resolution. "
                "On: the game's small helper images (240 pixels or less) stay at the PS3 size, as RPCS3 advises. "
