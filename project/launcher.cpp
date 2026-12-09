@@ -874,6 +874,13 @@ static void register_test_options()
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
                "Off: the old, slower check.",
                "RSX_TEX_EXPIRY_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // port_rbattr.h RSX_RT_GPU_REINTERPRET_CHECK_EVERY (periodic self-check of the render-target reinterpret)
+    add_option(SEC_PC, "t_reintcheck", "No periodic render-target self-check  (smoother)",
+               "The renderer no longer re-checks its GPU-built render-target textures against a full readback every "
+               "600 uses while playing; each such check made the graphics card finish its work mid-frame (a 3-10 ms "
+               "hitch). The check only writes a log line, so the picture is the same. The first 8 checks at start stay. "
+               "Off: the old periodic check.",
+               "RSX_RT_GPU_REINTERPRET_CHECK_EVERY", { {"On  (no periodic check)", ""}, {"Off  (old)", "600"} }, 0, {}, "rpcs3");
     // r3_native_j411.c (job 411 MT19937 seed; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_mtseed", "Native random-number job  (performance)",
                "Job 411's random-number seeding runs as native PC code (about 4x faster; saves roughly 50 ms of "
@@ -1010,12 +1017,12 @@ static void register_test_options()
                "and the reuse turns itself off on any difference. Validate: always does the full lookup and only "
                "reports differences (for testing). Off: the full lookup every time, as before.",
                "RSX_TEX_RT_REUSE", { {"Off  (old)", ""}, {"On  (faster, self-checked)", "1"}, {"Validate (test)", "2"} }, 0);
-    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (RSX_TEX_HASH_FAST)
-    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance, test)",
+    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (RSX_TEX_HASH_FAST, default on since r3-rsx-cpu)
+    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance)",
                "Small textures (under 4 KB) are checked for changes by reading them through a checksum on every use. "
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
-               "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+               "RSX_TEX_HASH_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // VKR2Upscaler.cpp om_cpu_scope: objmv CPU-time counter only read when printed (RSX_AA_QUIET_TIMERS)
     add_option(SEC_PC, "t_quiet_timers", "Fewer clock reads per draw with DLSS/FSR  (performance)",
                "With DLSS / FSR / XeSS and object motion on, the renderer read the clock twice for every moving-object "
@@ -1045,12 +1052,12 @@ static void register_test_options()
                "Needs 8 or more CPU threads (on smaller CPUs it costs about as much as it saves, so On does nothing there; "
                "Force runs it anyway). Off: the old behaviour.",
                "R3_RSX_MT", { {"Off  (old)", ""}, {"On  (8+ CPU threads, test)", "1"}, {"Force  (test)", "2"} }, 0);
-    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (RSX_PUSH_DELTA, needs RSX_VK_PUSH_DESC on)
-    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance, test)",
+    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (RSX_PUSH_DELTA, needs RSX_VK_PUSH_DESC on; default on since r3-rsx-cpu)
+    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance)",
                "With Cheaper texture binding per draw On, the renderer handed all of a draw's textures and buffers to "
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
-               "RSX_PUSH_DELTA", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+               "RSX_PUSH_DELTA", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
@@ -1217,6 +1224,21 @@ static void register_test_options()
                "re-protected since, the earlier answer is reused. Same textures, same picture. Off: the full lookup "
                "every time (old).",
                "RSX_TEX_SLOT_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_cs_prewarm_begin (RSX_CS_PREWARM): texture-path compute programs built on a worker at start-up
+    add_option(SEC_PC, "t_cs_prewarm", "Prepare texture converters at start-up  (smoothness)",
+               "The renderer converts some textures and depth buffers on the graphics card with small helper programs. "
+               "Each one was prepared the first time it was needed, in the middle of a frame, which added up to about "
+               "10-30 ms to that frame. On: all of them are prepared in the background while the game starts. Same "
+               "programs, same picture. Off: prepared on first use (old).",
+               "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_prewarm_compute (RSX_PASS_PREWARM): SSAO / CACAO, upscaler helper, pre-filter, bloom, FG, aim-blur passes and overlay shaders built on a worker
+    add_option(SEC_PC, "t_pass_prewarm", "Prepare effect passes at start-up  (smoothness)",
+               "Ambient occlusion, the upscaler's helper passes (effect mask, motion blur, stability checks), the downsample "
+               "pre-filter, native bloom, frame generation, aim blur (PC fast) and the overlay shaders run "
+               "small programs on the graphics card. Each one was prepared the first time it ran, usually on the first "
+               "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
+               "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
+               "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
     // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
     add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
                "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "
@@ -1434,6 +1456,18 @@ static void register_test_options()
                "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
                "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
                "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cpu_profile.inc PORT_MAIN_PRIO: the main guest thread at the RSX thread's priority (>= 8 logical CPUs)
+    add_option(SEC_PC, "t_mainprio", "Main game thread priority  (performance)",
+               "On processors with 8 or more threads the graphics thread and the game's helper threads already run "
+               "at a raised Windows priority, but the main game thread, which every frame waits on, did not, so "
+               "on 8 to 12 thread processors it could lose its core to the helpers for a moment. On: the main "
+               "thread gets the same raised priority as the graphics thread (never above it), and while it waits "
+               "for a helper it still lets that helper run. Off: normal priority, as before.",
+               "PORT_MAIN_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // rsx_null_backend.c / rsx_d3d12_backend.c: SetThreadExecutionState keep-awake request (PORT_KEEP_AWAKE)
+    add_option(SEC_PC, "t_keepawake", "Keep the PC awake while playing",
+               "Windows is told the game is in use, so the PC does not go to sleep and the screen does not turn off during cutscenes or while playing with a controller only. Cleared when the game closes. Off: Windows' own sleep and screen timers apply while the game runs.",
+               "PORT_KEEP_AWAKE", { {"On", ""}, {"Off", "0"} }, 0);
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "

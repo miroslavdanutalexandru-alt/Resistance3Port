@@ -73,6 +73,8 @@ struct Ncs {
         if (tex[unit] == t) return;
         tex[unit] = t;
         unp = true;
+        for (uint32_t m = 0x1A00 + 0x20 * unit; m < 0x1A20 + 0x20 * unit; m += 4) reg.erase(m);   /* a modelled disable */
+        reg.erase(0x1840 + 4 * unit);
     }
 
     /* 007E6AD8(gctx, tab, n, mask): 1740 + 4 * i = format for the masked entries, then 2 for ((old | 7) & ~new) */
@@ -202,6 +204,9 @@ struct Ncs {
 
     /* one guest draw: DRAW_INDEX_ARRAY of cnt indices from first (deferred: the range is patched in later) */
     void draw(uint32_t first, uint32_t cnt, bool deferred);
+    /* one guest DRAW_ARRAYS draw: SET_BEGIN_END(prim), the raw 0x1814 words (first = w & 0xFFFFFF, count = (w >> 24) + 1) */
+    void draw_arrays(uint32_t prim, const uint32_t* w, uint32_t nw);
+    void finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt);
     std::string text() const;   /* the "d K ..." lines */
     void finish();              /* events into the records */
 };
@@ -215,6 +220,14 @@ void leaf_out(ppu_context* ctx, void (*fn)(ppu_context*), uint32_t r4, uint32_t 
 void leaf(Ncs& s, uint32_t mesh, uint32_t lod, uint32_t inst);
 
 bool tie_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie.cpp */
+bool sky_dome(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);      /* r3_native_sky.cpp */
+bool sky_clouds(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool sky_items(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool sky_items_add(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool fixed_geom(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_misc.cpp */
+bool fixed_geom_cond(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool list_quads(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool particles(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool moby_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_moby.cpp */
 bool moby_main(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool moby_blend(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
@@ -226,5 +239,10 @@ bool tie_blend_3f(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, 
 bool tie_far_06(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_tie_far.cpp */
 bool tie_far_27(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool tie_far_28(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool shrub_pass(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_far(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub.cpp */
+bool shrub_main_21(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_main_22(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),   /* r3_native_shrub_main.cpp */
+     shrub_far_25(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_far_26(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);
+bool shrub_3e(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_38(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
+     shrub_39(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub2.cpp */
 
 } // namespace r3nv
