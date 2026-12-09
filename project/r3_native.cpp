@@ -70,6 +70,7 @@ const Family k_families[] = {
     { 0x0078E028u, tie_far_27 },    /* bucket 0x27 (main 0x23) */
     { 0x0078DC88u, tie_far_28 },    /* bucket 0x28 (main 0x24) */
     { 0x00792D40u, shrub_pass }, { 0x00799248u, shrub_far },   /* shrubs 3 / 5 / 0xE and 7 (r3_native_shrub.cpp) */
+    { 0x00796880u, shrub_3e },   /* shrub bucket 0x3E (r3_native_shrub2.cpp) */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }

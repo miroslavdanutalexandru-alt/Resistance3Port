@@ -37,7 +37,21 @@ $muts = @(
     @('r3_native_shrub.cpp', 's.reg[0x168C] = 0x80000010u; s.reg[0x1690] = 0x80000014u;', 's.reg[0x168C] = 0x80000010u;', 'omit prologue 1690'),
     @('r3_native_shrub.cpp', 'for (uint32_t j = 0; j < 3; j++) s.cst_ea(25 + j', 'for (uint32_t j = 0; j < 2; j++) s.cst_ea(25 + j', 'omit c27'),
     @('r3_native_shrub.cpp', 's.reg[0x0A70] = 1; s.reg[0x0A74] = 1;', 's.reg[0x0A70] = 1;', 'omit 0A74'),
-    @('r3_native_shrub.cpp', 's.reg[0x0A3C] = 0;', '', 'omit viewport 0A3C')
+    @('r3_native_shrub.cpp', 's.reg[0x0A3C] = 0;', '', 'omit viewport 0A3C'),
+    @('r3_native_shrub2.cpp', '(float)a * fu(ld32(k + 8))', '(float)a * fu(ld32(k + 4))', '0x3E alpha scale [k+8]'),
+    @('r3_native_shrub2.cpp', 'if (!(a | prev)) return;', 'if (!a) return;', '0x3E alpha: reset to 1 after a nonzero byte'),
+    @('r3_native_shrub2.cpp', ': fu(ld32(k));', ': 0.5f;', '0x3E alpha of a 0 byte [k]'),
+    @('r3_native_shrub2.cpp', 'e = e + e;', 'e = e * 4.0f;', '0x3E c10 eps doubling'),
+    @('r3_native_shrub2.cpp', 'ld32(cfg + 8), ld32(cfg + 0x18), ld32(cfg + 0x28)', 'ld32(cfg + 8), ld32(cfg + 0x28), ld32(cfg + 0x18)', '0x3E c10 component order'),
+    @('r3_native_shrub2.cpp', 's.formats(ld32(0x00CF5874u), ld32(0x00CF5870u), 3);', 's.formats(ld32(0x00CF5874u), ld32(0x00CF5870u), 0xFFFFFFFFu);', '0x3E format mask 3'),
+    @('r3_native_shrub2.cpp', 's.reg[0x0318] = 0x03030303u; s.reg[0x183C] = 1;', 's.reg[0x0318] = 0x03030303u;', '0x3E omit 183C'),
+    @('r3_native_shrub2.cpp', 's.reg[0x0318] = 0x03030303u;', 's.reg[0x0318] = 0x03030302u;', '0x3E blend 0318'),
+    @('r3_native_shrub2.cpp', 'ld32(0x00FE8584u)', 'ld32(0x00FE8580u)', '0x3E VP slot 0x61'),
+    @('r3_native_shrub2.cpp', 's.reg[0x1684] = 0x80000008u;', '', '0x3E omit 1684'),
+    @('r3_native_shrub2.cpp', 's.cst(20, ONE, ONE, ONE, ONE);', '', '0x3E omit prologue c20'),
+    @('r3_native_shrub2.cpp', 'ld32(inst + 0x44) & 0x7FFFFFFFu', 'ld32(inst + 0x44)', '0x3E 1738 bit 31 mask'),
+    @('r3_native_shrub2.cpp', 's.cst_ea(18, inst + 0x70);', 's.cst_ea(18, inst + 0x60);', '0x3E c18 source'),
+    @('r3_native_shrub2.cpp', 's.reg[0x0A70] = 0; s.reg[0x0310] = 1;', 's.reg[0x0A70] = 1; s.reg[0x0310] = 1;', '0x3E 0A70 = 0')
 )
 $caught = 0; $total = 0; $rows = @()
 for ($k = 0; $k -lt $muts.Count; $k++) {

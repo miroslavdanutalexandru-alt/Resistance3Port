@@ -74,6 +74,28 @@ static bool sh_run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd, void (
 }
 
 void func_00792D40(ppu_context* ctx);
+void func_00796880(ppu_context* ctx);
+
+/* records for the shrub2 buckets: +4 the instance, byte +9 the alpha (c[20].w = a / 256, 0: 1) */
+struct Sh2Rec { uint32_t inst, a; };
+static void sh2_recs(const std::vector<Sh2Rec>& v)
+{
+    for (size_t i = 0; i < v.size(); i++) {
+        const uint32_t r = RECS + (uint32_t)i * 0x10;
+        W16(r, 0x3E); W16(r + 2, 0x0456 + (uint32_t)i);
+        W32(r + 4, v[i].inst);
+        W32(r + 8, (uint32_t)i << 16 | v[i].a << 8 | 0x3C);
+        W32(r + 0xC, 0x12345670u + (uint32_t)i);
+    }
+}
+
+/* c[10] inputs: cfg2 +0x188 / +0x198 / +0x1A8 / +0x1B8 */
+static void sh2_cam(float w)
+{
+    W32(CFG2 + 0x188, fbits(12.5f)); W32(CFG2 + 0x198, fbits(-3.25f)); W32(CFG2 + 0x1A8, fbits(0.375f)); W32(CFG2 + 0x1B8, fbits(w));
+}
+
+template <class Fresh> static void shrub2_frames(Fresh fresh, bool& ok);
 void func_00799248(ppu_context* ctx);
 
 template <class Fresh> static void shrub_frames(Fresh fresh, bool& ok)
@@ -167,5 +189,65 @@ template <class Fresh> static void shrub_frames(Fresh fresh, bool& ok)
         sh_recs({}, 0);
         W32(RECS + 0xC, RECS + 0x8000); W32(RECS + 8, 0);
         ok &= sh_run(k++, 0x0E, 0, OPD_MAIN, func_00792D40);
+    }
+    /* bucket 0x3E (00796880) frames 320-329 */
+    shrub2_frames(fresh, ok);
+}
+template <class Fresh> static void shrub2_frames(Fresh fresh, bool& ok)
+{
+    enum : uint32_t { OPD_3E = 0x00EF7C48 };
+    uint32_t k = 320;
+    /* 320: the image's own VP / FP objects ([0x00FE8584] / [0x00FCAD00]: VP upload, ring FP), c[10].w needing one eps
+       doubling, alpha bytes 0 / 0 / 5 / 5 / 0x80 / 0 / 0 / 0xFF (c[20] only when this or the previous is nonzero),
+       material changes and repeats (unit 0), a count-0 instance, 256 / 600 / 0x201 indices, 181C location bit */
+    {
+        Opt o; fresh(o); sh_common(); sh2_cam(4096.0f);
+        const uint32_t A = sh_inst(0, 0, 4, 0xFF, 0x24, false), B = sh_inst(1, 1, 5, 0xFF, 0x100, true),
+                       C = sh_inst(2, 2, 6, 0xFF, 600, false), Z = sh_inst(3, 3, 7, 0xFF, 0, true),
+                       D = sh_inst(4, 3, 7, 0xFF, 0x201, true), E = sh_inst(5, 0, 7, 0xFF, 0x31, false);
+        sh2_recs({{A, 0}, {A, 0}, {B, 5}, {C, 5}, {Z, 0x80}, {D, 0}, {E, 0}, {B, 0xFF}, {E, 1}});
+        ok &= sh_run(k++, 0x3E, 9, OPD_3E, func_00796880);
+    }
+    /* 321: synthetic VP / FP already the context's (no upload; fixed FP: 08E4 only), c[10].w needing many doublings,
+       all alpha bytes 0 (no c[20] after the prologue's) */
+    {
+        Opt o; o.ring_fp = false; fresh(o); sh_common(); sh2_cam(1.0e10f);
+        const uint32_t vp = R32(0x00FE8400 + 4 * 0x4D), fp = R32(0x00FCAA40 + 4 * 0x2D8);
+        W32(0x00FE8584, vp); W32(0x00FCAD00, fp); W32(GCTX + 0x60, vp); W32(GCTX + 0x5C, fp);
+        const uint32_t A = sh_inst(0, 5, 4, 0xFF, 0x24, false), B = sh_inst(1, 6, 5, 0xFF, 0x40, true), C = sh_inst(2, 5, 6, 0xFF, 0x18, false);
+        sh2_recs({{A, 0}, {B, 0}, {C, 0}, {A, 0}});
+        ok &= sh_run(k++, 0x3E, 4, OPD_3E, func_00796880);
+    }
+    /* 322: synthetic VP / FP not cached (upload, fixed FP with TEX_COORD_CONTROL), unit 0 already the first material's */
+    {
+        Opt o; o.ring_fp = false; fresh(o); sh_common(); sh2_cam(-7.5f);
+        const uint32_t vp = R32(0x00FE8400 + 4 * 0x4E), fp = R32(0x00FCAA40 + 4 * 0x2D9);
+        W32(0x00FE8584, vp); W32(0x00FCAD00, fp);
+        W32(GCTX + 0x1C, R32(R32(0x012B6500) + 2 * 0x80));
+        const uint32_t A = sh_inst(0, 2, 4, 0xFF, 0x24, false), B = sh_inst(1, 4, 5, 0xFF, 0x40, true);
+        sh2_recs({{A, 0x40}, {B, 0x41}, {A, 0}});
+        ok &= sh_run(k++, 0x3E, 3, OPD_3E, func_00796880);
+    }
+    /* 323: FIFO room under 0x8000 bytes at the start: prologue only */
+    {
+        Opt o; fresh(o); sh_common(); sh2_cam(2.0f);
+        W32(0x012D70A4, FIFO + 0x6000);
+        const uint32_t A = sh_inst(0, 0, 4, 0xFF, 0x24, false);
+        sh2_recs({{A, 3}, {A, 0}});
+        ok &= sh_run(k++, 0x3E, 2, OPD_3E, func_00796880);
+    }
+    /* 324: room just above 0x8000: may stop inside the run: unsupported */
+    {
+        Opt o; fresh(o); sh_common(); sh2_cam(2.0f);
+        W32(0x012D70A4, FIFO + 0x8400);
+        const uint32_t A = sh_inst(0, 0, 4, 0xFF, 0x24, false);
+        sh2_recs({{A, 3}, {A, 0}, {A, 9}});
+        ok &= sh_run(k++, 0x3E, 3, OPD_3E, func_00796880);
+    }
+    /* 325: no records */
+    {
+        Opt o; fresh(o); sh_common(); sh2_cam(0.0f);
+        sh2_recs({});
+        ok &= sh_run(k++, 0x3E, 0, OPD_3E, func_00796880);
     }
 }
