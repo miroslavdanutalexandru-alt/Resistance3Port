@@ -1107,6 +1107,12 @@ static void register_test_options()
                "every frame rebuilt it from scratch. Entries are now kept and only marked as belonging to an older frame. "
                "The fixes see exactly the same lists. Off: emptied every frame, as before.",
                "RSX_EQ_SKIN_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp vp_lookup (RSX_AA_VP_GEN_MEMO): DLSS/FSR draw hook skips the vertex-shader compare when the shader was not reloaded
+    add_option(SEC_PC, "t_aavpmemo", "DLSS/FSR draw hook: skip the unchanged vertex-shader check  (performance)",
+               "For every scene draw the DLSS/FSR motion tracking compared the whole vertex shader with the last one. "
+               "The renderer now counts shader reloads; when none happened since the last draw, the last answer is reused "
+               "without the compare. Same result. Off: compare on every draw, as before.",
+               "RSX_AA_VP_GEN_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
                "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
