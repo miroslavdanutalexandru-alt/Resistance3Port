@@ -1345,6 +1345,13 @@ static void register_test_options()
                "take another's motion. On: each is matched with last frame's copy at its own position when that is "
                "unambiguous (Resistance 2 fix). Off: old behaviour. The picture itself is the same.",
                "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om1_make_vs: restore the output registers between the two vertex-program runs (ported from R2 2c670f2)
+    add_option(SEC_PC, "t_objmv_vs_reset", "Moving-object motion fix  (clean second shader run)",
+               "With DLSS / FSR object motion, moving and bending objects (grass, characters) are drawn with a copy of "
+               "their shader that also works out where they were last frame. The real run started with leftovers from "
+               "last frame's run, so values the shader writes only sometimes could be last frame's. On: the real run "
+               "starts clean, as on PS3 (Resistance 2 fix). Off: the old copy.",
+               "R3_OBJMV_VS_RESET", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2FrameGen.cpp fg_decide / VKR2FrameGenLogic.h pfg_base_step (ported from R2 0b608c7)
     add_option(SEC_PC, "t_fg_base_gate", "Frame Generation: wait for a steady frame rate after loading",
                "Right after a checkpoint loads the game runs slowly and hitches for a few seconds. Frame Generation "
@@ -1366,6 +1373,28 @@ static void register_test_options()
                "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
                "for the rebuild and back on with the next frame. Off: the old behaviour.",
                "R3_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_present + VKPresent.cpp port_subopt_rebuild: R3_DLSS_FG_VSYNC_RECHECK (R2 parity)
+    add_option(SEC_PC, "t_fg_vsync_recheck", "Frame Generation: keep V-Sync when the driver reports it late",
+               "DLSS Frame Generation asked once, at start-up, whether it can run with V-Sync; the driver can answer "
+               "'no' that early, and V-Sync was then replaced by tearing for the whole session. On: it asks again when "
+               "the swapchain is made and once Frame Generation runs, and restores V-Sync if it is available (Resistance 2 fix). "
+               "Off: the old behaviour. FSR 3 is not affected.",
+               "R3_DLSS_FG_VSYNC_RECHECK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // port_display_sync.h pds_below_min_real: refresh / k within 2% of the 30 fps minimum (PORT_PACING_REFRESH_TOL)
+    add_option(SEC_PC, "t_pacing_tol", "Steady 30 fps step-down on 60 Hz screens",
+               "On a screen without working G-Sync / FreeSync, a PC that can't hold 60 fps is stepped down to a steady "
+               "30 (each frame two refreshes). The screen's measured refresh rate wanders a little (59.9 instead of 60), "
+               "so 30 came out a hair under 30 and was refused: the game flipped back to 60 after each step-down, "
+               "switching between 60 and 30 every few seconds (uneven game steps). On: a "
+               "refresh within 2% counts. Off: the old check.",
+               "PORT_PACING_REFRESH_TOL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cellAudio.c / audio_limit.h: the output limiter's gain stays continuous (AUDIO_LIMIT_SMOOTH)
+    add_option(SEC_PC, "t_audio_limit_smooth", "Audio crackle fix: smooth loudness limiter",
+               "In loud scenes (explosions, a movie's bass, surround sound folded into stereo) the volume limiter "
+               "turned the sound down in a jump at the start of each 5 ms block, again and again while it was "
+               "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
+               "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
+               "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
@@ -1479,6 +1508,19 @@ static void register_test_options()
                "For the freeze at the end of the Mississippi chapter: logs a [levelend] line to logs\\run.log each "
                "time the game waits more than 5 seconds for the level to finish. Off: nothing is logged.",
                "R3_LEVELEND_DIAG", { {"Off", ""}, {"On", "1"} }, 0);
+    // r3_fifodiff.cpp: FIFO-diff capture for the native-renderer research (tmp NATIVE_RE.md §14)
+    add_option(SEC_PC, "fifodiff", "FIFO-diff capture  (renderer research)",
+               "For one research run only, then turn it Off again. Press the Pause key in the game (for example in a "
+               "big fight) and the next 3 frames are recorded to logs\\fifodiff: the graphics commands each part of "
+               "the scene drawing wrote, next to the game data they came from (20-100 MB per frame). The game "
+               "stutters for a moment while a frame is written. Send the whole logs\\fifodiff folder (zipped) and "
+               "logs\\run.log. Changes nothing on screen. Off: nothing recorded.",
+               "R3_FIFO_DIFF", { {"Off", ""}, {"On  (Pause key records 3 frames)", "1"} }, 0);
+    // r3_native.cpp: native renderer, Sprint 1 (tmp NATIVE_RE.md §14)
+    add_option(SEC_PC, "native_r", "Native renderer  (experimental, in development)",
+               "Work in progress on a faster native graphics path. Nothing is drawn natively yet. \"Markers\" only "
+               "tags the game's scene drawing. Changes nothing on screen. Off: the normal renderer, nothing changed.",
+               "R3_NATIVE", { {"Off", ""}, {"Markers", "1"} }, 0);
 }
 // Controls page
 static void register_input_options()
