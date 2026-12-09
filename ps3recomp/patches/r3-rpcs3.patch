@@ -20701,7 +20701,7 @@ index c9bed75..cb4443c 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..d29f913 100644
+index 4afff84..ce49187 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -21070,10 +21070,28 @@ index 4afff84..d29f913 100644
  		res()->texture_cache.invalidate_range(*m_current_command_buffer, range, rsx::invalidation_cause::read);
  		image_to_flip = res()->texture_cache.upload_image_simple(*m_current_command_buffer, expected_format, info->address, info->width, info->height, info->pitch);
  	}
-@@ -434,12 +682,26 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+@@ -432,14 +680,44 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+ 	return image_to_flip;
+ }
  
++// R3PORT: RSX_MIN_PAUSE (default 1; 0 = old): while the game window is minimized, hold game flips here in
++// 20 ms sleeps until it is restored, and drop native UI flips. The bridge reports a minimized window as 1x1
++// (never 0), so the zero-extent guard in reinitialize_swapchain never fired: each flip tore the swapchain
++// down (upscaler reset, vkDeviceWaitIdle) and retried it 10 x 100 ms with an error line each, ~1 s per flip.
++// Returns true when the flip must be dropped. The game itself is paused by r3_pcport.cpp (g_r2pc_paused).
++static bool r2_min_pause_hold(HWND h, bool game_flip)
++{
++	static const bool on = [] { const char* e = std::getenv("RSX_MIN_PAUSE"); return !(e && *e == '0'); }();
++	if (!on || !h || !IsIconic(h)) return false;
++	if (!game_flip) return true;
++	while (IsIconic(h) && !Emu.IsStopped()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
++	return false;
++}
++
  bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  {
++	if (r2_min_pause_hold(m_frame ? m_frame->handle() : nullptr, info.emu_flip)) return false; // R3PORT: RSX_MIN_PAUSE
++
 +	// R3PORT: RSX_RECORD_THREAD: the flip drains; the upscaler / frame generation / present record directly
 +	r2rec::direct_scope rec_scope(r2rec::reason::flip);
 +	r2rec::on_flip();
@@ -21097,7 +21115,7 @@ index 4afff84..d29f913 100644
  	if (!info.emu_flip)
  	{
  		// Native UI flips are requested from the local task. Submit outstanding work first.
-@@ -456,6 +718,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -456,6 +734,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -21106,7 +21124,7 @@ index 4afff84..d29f913 100644
  	if (m_vsync_mode != g_cfg.video.vsync)
  	{
  		swapchain_unavailable = true;
-@@ -484,9 +748,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -484,9 +764,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		}
  	}
  
@@ -21124,7 +21142,7 @@ index 4afff84..d29f913 100644
  
  	if (m_current_frame == &m_aux_frame_context)
  	{
-@@ -605,14 +875,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -605,14 +891,17 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	if (info.emu_flip)
  	{
@@ -21142,7 +21160,7 @@ index 4afff84..d29f913 100644
  	while (VkResult status = m_swapchain->acquire_next_swapchain_image(m_current_frame->acquire_signal_semaphore, timeout, &m_current_frame->present_image))
  	{
  		switch (status)
-@@ -633,7 +906,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -633,7 +922,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  			continue;
  		}
  		case VK_SUBOPTIMAL_KHR:
@@ -21152,7 +21170,7 @@ index 4afff84..d29f913 100644
  			break;
  		case VK_ERROR_OUT_OF_DATE_KHR:
  			rsx_log.warning("vkAcquireNextImageKHR failed with VK_ERROR_OUT_OF_DATE_KHR. Flip request ignored until surface is recreated.");
-@@ -646,7 +920,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -646,7 +936,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				return false;
  		}
  
@@ -21161,7 +21179,7 @@ index 4afff84..d29f913 100644
  		{
  			// Image is valid, new swapchain will be generated later
  			break;
-@@ -655,6 +929,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -655,6 +945,7 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  
  	// Confirm that the driver did not silently fail
  	ensure(m_current_frame->present_image != umax);
@@ -21169,7 +21187,7 @@ index 4afff84..d29f913 100644
  
  	// Calculate output dimensions. Done after swapchain acquisition in case it was recreated.
  	areai aspect_ratio;
-@@ -847,9 +1122,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -847,9 +1138,16 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	{
  		const bool use_full_rgb_range_output = g_cfg.video.full_rgb_range_output.get();
  
@@ -21188,7 +21206,7 @@ index 4afff84..d29f913 100644
  			if (image_to_flip2) calibration_src.push_back(image_to_flip2);
  
  			if (m_output_scaling == output_scaling_mode::fsr && !avconfig.stereo_enabled) // 3D will be implemented later
-@@ -890,11 +1172,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -890,11 +1188,15 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		else
  		{
  			// Do raw transfer here as there is no image object associated with textures owned by the driver (TODO)
@@ -21205,7 +21223,7 @@ index 4afff84..d29f913 100644
  			rgn.dstOffsets[0] = { aspect_ratio.x1, aspect_ratio.y1, 0 };
  			rgn.dstOffsets[1] = { aspect_ratio.x2, aspect_ratio.y2, 1 };
  
-@@ -904,10 +1190,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -904,10 +1206,12 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  				target_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
  			}
  
@@ -21219,7 +21237,7 @@ index 4afff84..d29f913 100644
  	if (g_cfg.video.debug_overlay || has_overlay)
  	{
  		if (target_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-@@ -997,6 +1285,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -997,6 +1301,8 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  		direct_fbo->release();
  	}
  
