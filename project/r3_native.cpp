@@ -90,6 +90,9 @@ const Family k_families[] = {
     { 0x00796880u, shrub_3e },   /* shrub bucket 0x3E (r3_native_shrub2.cpp) */
     { 0x007953B8u, shrub_38 }, { 0x00797A50u, shrub_39 },   /* shrub buckets 0x38 / 0x39 (r3_native_shrub2.cpp) */
     { 0x00727C5Cu, guppy_sorted },  /* guppy sorted pass, bucket 0x56 (r3_native_guppy.cpp) */
+    { 0x00BAE198u, rt_shadow_19 },   /* RT pass, bucket 0x19 (00778978, r3_native_rt.cpp) */
+    { 0x00BAE1C8u, rt_shadow_1a },   /* RT composite, bucket 0x1A (00779E00, r3_native_rt.cpp) */
+    { 0x0077AED0u, rt_shadow_1c },   /* RT copy quad, bucket 0x1C (0077AED0, r3_native_rt.cpp) */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
@@ -229,6 +232,16 @@ void Ncs::finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt)
     d.clr.swap(pend_clr);
     d.unp = unp;
     unp = false;
+    const bool has_imm = !pend_imm.empty();
+    if (has_imm) {
+        d.tok += " imm=";
+        char hb[24];
+        for (size_t i = 0; i < pend_imm.size(); i++) {
+            snprintf(hb, sizeof hb, "%s%04X:%08X", i ? "," : "", pend_imm[i].first, pend_imm[i].second);
+            d.tok += hb;
+        }
+        pend_imm.clear();
+    }
     if (!records) return;
     r3nv_ndraw& r = nd.emplace_back();
     memset(&r, 0, sizeof r);
@@ -239,7 +252,7 @@ void Ncs::finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt)
               (has(0x1690, r.r1690) ? R3NV_D_HAS1690 : 0u) |
               (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R3NV_D_HAS181C : 0u) |
               (has(0x1834, r.r1834) ? R3NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R3NV_D_HAS183C : 0u) |
-              (has(0x1E98, dummy) ? R3NV_D_COND : 0u);
+              (has(0x1E98, dummy) ? R3NV_D_COND : 0u) | (has_imm ? R3NV_D_WOVF : 0u);
     r.first = first & 0xFFFFFFu;
     r.count = cnt;
     for (const auto& [id, v] : c) {

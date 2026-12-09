@@ -198,6 +198,11 @@ struct Ncs {
         pcache = k;
     }
 
+    /* an immediate-mode word (vertex data between SET_BEGIN_END(prim) and END) of the next draw, in FIFO order:
+       printed as imm= and judged in order by word_oracle_r3; the native record has no room for them (WOVF) */
+    std::vector<std::pair<uint32_t, uint32_t>> pend_imm;
+    void imm(uint32_t m, uint32_t v) { pend_imm.emplace_back(m, v); }
+
     void clr(uint32_t v) { pend_clr.push_back(v); }
     /* GET_REPORT after the last draw so far (no draw yet: nothing in the FIFO to attach it to either) */
     void rep(uint32_t v) { if (!draws.empty()) draws.back().rep.push_back(v); }
@@ -248,6 +253,8 @@ bool shrub_main_21(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_main
 bool shrub_3e(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_38(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
      shrub_39(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub2.cpp */
 bool guppy_sorted(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_guppy.cpp */
+bool rt_shadow_19(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), rt_shadow_1a(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
+     rt_shadow_1c(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_rt.cpp */
 
 } // namespace r3nv
 
