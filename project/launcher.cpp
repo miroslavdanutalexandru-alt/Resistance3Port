@@ -1204,14 +1204,14 @@ static void register_test_options()
                "as it writes the marker or runs out of commands, so the game does not sleep out its timer (up to "
                "~0.5 ms per wait). Off: the waits wake on their timer only (old).",
                "RSX_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
-    // nv406e.cpp R3_FRAME_LABEL_FAST (test, default 0): frame-kick labels 0x40/0x41 written at decode, no GPU wait
-    add_option(SEC_PC, "t_framelabelfast", "Overlap game and renderer frames  (performance test)",
+    // nv406e.cpp R3_FRAME_LABEL_FAST (default 1 since 12-09 A/B; load_settings migrates files without framelabel_default=)
+    add_option(SEC_PC, "t_framelabelfast", "Overlap game and renderer frames  (performance)",
                "At the end of each frame the game waits until the renderer has finished the previous frame. The port "
                "also waited for the graphics card to finish drawing it, so the game and the renderer mostly took turns. "
                "On: the renderer signals as soon as it has read the frame, so both work at the same time. "
                "Safe: keeps waiting while visibility results are still due. "
-               "Off: old. If you see flickering lights or objects, try Safe or Off.",
-               "R3_FRAME_LABEL_FAST", { {"Off", ""}, {"On", "1"}, {"Safe", "2"} }, 0);
+               "Off: old (about 20% slower in heavy scenes). If you see flickering lights or objects, try Safe or Off.",
+               "R3_FRAME_LABEL_FAST", { {"On  (faster)", ""}, {"Safe", "2"}, {"Off  (old)", "0"} }, 0);
     // r3_hot.cpp occ_native_wait: the port's own occlusion waits park on the same wake (R3_OCC_WAIT_KICK)
     add_option(SEC_PC, "t_occwaitkick", "Wake occlusion waits when the result arrives  (performance, test)",
                "For lens flares the port waits for the renderer's visibility results itself. On: that wait wakes as "
@@ -2025,6 +2025,10 @@ static void load_settings()
     // Off="" (the old default, written by every launcher) and On="1"; both now load as the new default On.
     bool labelkick_rev = false;
     for (auto& l : lines) if (!strncmp(l.c_str(), "labelkick_default=", 18)) labelkick_rev = true;
+    // t_framelabelfast became On="" / Safe="2" / Off="0" (default on): in a file without framelabel_default= the old
+    // Off="" (the old default) and On="1" both load as the new default On; a chosen Safe ("2") is kept.
+    bool framelabel_rev = false;
+    for (auto& l : lines) if (!strncmp(l.c_str(), "framelabel_default=", 19)) framelabel_rev = true;
     for (auto& l : lines) {
         snprintf(line, sizeof line, "%s", l.c_str());
         char* eq = strchr(line, '=');
@@ -2035,6 +2039,7 @@ static void load_settings()
         if (!spufast_rev && !strcmp(line, "t_mtseed")) v = (char*)(*v ? "" : "0");
         if (!spufast_rev && !strcmp(line, "t_jobfill") && !strcmp(v, "1")) v = (char*)"";
         if (!strcmp(line, "t_labelkick") && !labelkick_rev) continue;
+        if (!strcmp(line, "t_framelabelfast") && !framelabel_rev && strcmp(v, "2")) continue;
         if (!strcmp(line, "precompile")) {   // old values: R2_PRELOAD_BOOT -1 / RSX_PSO_PRECOMPILE 1 = On, empty = Off
             v = (char*)(*v && strcmp(v, "0") ? "1" : "0");
         }
@@ -2060,6 +2065,7 @@ static bool save_settings()
     fprintf(f, "shaders_default=sync\n");   // see load_settings
     fprintf(f, "spufast_default=1\n");      // see load_settings
     fprintf(f, "labelkick_default=1\n");    // see load_settings
+    fprintf(f, "framelabel_default=1\n");   // see load_settings
     fprintf(f, "gamefiles=%s\n", g_gamefiles.c_str());
     fclose(f);
     f = fopen(path_of("settings.bat").c_str(), "w");

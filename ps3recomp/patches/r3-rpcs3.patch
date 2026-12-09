@@ -7086,10 +7086,10 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..4ed1b84 100644
+index 7cb1137..4d1a1c5 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-@@ -3,22 +3,110 @@
+@@ -3,22 +3,111 @@
  #include "nv47_sync.hpp"
  
  #include "Emu/RSX/RSXThread.h"
@@ -7109,8 +7109,9 @@ index 7cb1137..4ed1b84 100644
 +		{
 +			static const int v = []
 +			{
++				// Default 1 since the 12-09 A/B (avg 41.0 -> 31.9 ms/f at the same spot, picture normal); 0 = off, 2 = safe
 +				const char* e = std::getenv("R3_FRAME_LABEL_FAST");
-+				const int m = (e && (e[0] == '1' || e[0] == '2') && !e[1]) ? e[0] - '0' : 0;
++				const int m = (e && *e) ? ((e[0] == '0' || e[0] == '2') && !e[1] ? e[0] - '0' : 1) : 1;
 +				if (m) std::fprintf(stderr, "[frame-label] R3_FRAME_LABEL_FAST=%d: labels 0x40/0x41 written at decode, no GPU wait%s\n",
 +					m, m == 2 ? " (still behind critical ZCULL reports)" : "");
 +				return m;
@@ -7200,7 +7201,7 @@ index 7cb1137..4ed1b84 100644
  		}
  
  		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
-@@ -38,8 +126,30 @@ namespace rsx
+@@ -38,8 +127,30 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
@@ -7231,7 +7232,7 @@ index 7cb1137..4ed1b84 100644
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +159,39 @@ namespace rsx
+@@ -49,13 +160,39 @@ namespace rsx
  
  				return;
  			}
@@ -7275,7 +7276,7 @@ index 7cb1137..4ed1b84 100644
  
  			while (sema != arg)
  			{
-@@ -71,6 +207,46 @@ namespace rsx
+@@ -71,6 +208,46 @@ namespace rsx
  					break;
  				}
  
@@ -7322,7 +7323,7 @@ index 7cb1137..4ed1b84 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +265,15 @@ namespace rsx
+@@ -89,6 +266,15 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -7338,7 +7339,7 @@ index 7cb1137..4ed1b84 100644
  						break;
  					}
  				}
-@@ -106,6 +291,14 @@ namespace rsx
+@@ -106,6 +292,14 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -7353,7 +7354,7 @@ index 7cb1137..4ed1b84 100644
  			RSX(ctx)->fifo_wake_delay();
  			RSX(ctx)->performance_counters.idle_time += (get_system_time() - start);
  		}
-@@ -146,6 +339,24 @@ namespace rsx
+@@ -146,6 +340,24 @@ namespace rsx
  				arg = 1;
  			}
  
