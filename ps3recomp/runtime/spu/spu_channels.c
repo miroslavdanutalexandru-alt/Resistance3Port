@@ -2488,6 +2488,13 @@ static inline void spu_spin_note(int hit) { t_spin_p += ((hit ? 1024 : 0) - t_sp
  * SPU_WAIT_SPIN_US. Latency only: the wait still ends only when the line
  * changed. */
 static __declspec(align(64)) volatile long long g_lrspin_n, g_lrspin_ok;
+/* Request-line spin (set by the game, e.g. R3_SPU_REQ_FAST in project/stubs.cpp; 0 = off): a SPURS
+ * lane waiting on a lost-reservation event for THIS 128-byte line spins up to g_spu_req_spin_us
+ * before it parks, ungated. For a server job the PPU rings with a stwcx. and then busy-waits on,
+ * one request after another; each hand-off would otherwise pay a Windows thread wake-up.
+ * Latency only: the wait still ends only when the line changed. */
+volatile uint32_t g_spu_req_spin_line = 0;
+volatile int g_spu_req_spin_us = 0;
 static int spu_lrspin_us(void)
 {
     static int s = -1;
@@ -2700,6 +2707,14 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
          * job 403/406 queue pops and locks -- pays a full OS wake-up after the
          * peer's PUTLLC. Spin on the line first, under the adaptive gate. */
         int lrg = -1;   /* PORT_SPU_LR_SPIN_SITE: this site's gate slot */
+        if (spun_ok < 0 && g_spu_req_spin_line && g_spu_req_spin_us > 0 && channel == SPU_RdEventStat &&
+            (ctx->event_mask & SPU_SCHED_LR_EVENT) && ctx->resv_valid &&
+            (ctx->resv_ea & ~127u) == g_spu_req_spin_line) {
+            spun_ok = spu_spinwait_backoff(ctx, channel, g_spu_req_spin_us, s_spinwait_nospin ? 0 : s_low);
+            if (spun_ok) _InterlockedIncrement64((volatile long long*)&g_lrspin_ok);
+            _InterlockedIncrement64((volatile long long*)&g_lrspin_n);
+            ws_spun = spun_ok ? 1 : 2;
+        }
         if (spun_ok < 0 && ctx->spu_id >= 8u && !s_spin_all && spu_lrspin_us() &&
             channel == SPU_RdEventStat && (ctx->event_mask & SPU_SCHED_LR_EVENT) && ctx->resv_valid &&
             (spu_lrspin_site()

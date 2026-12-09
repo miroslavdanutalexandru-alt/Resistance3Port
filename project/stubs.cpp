@@ -3863,6 +3863,26 @@ static const int s_r3_qpi_install = [] {
     }
     return 0;
 }();
+/* R3_SPU_REQ_FAST (default on, 0 = old): the collision query server. func_006C4510 rings a
+   request into the igCollNarrow job (406) by stwcx. |= 2 on 0x01272530 and the main thread then
+   spins on the done bit (half 0x0127258C & 0x100, func_006C5A40 and ~12 other query callers), one
+   query after another, ~15 ms a frame in r3_1230. Between requests job 406 waits for a lost
+   reservation on line 0x01272500 (LS pc 0x890) and the SPURS lane parked on the OS at once, so
+   every query paid a thread wake-up. The lane now spins on that line for up to
+   R3_SPU_REQ_FAST_US (default 100, max 1000) first (spu_channels.c g_spu_req_spin_line). Only the
+   timing changes. */
+extern "C" volatile uint32_t g_spu_req_spin_line;
+extern "C" volatile int g_spu_req_spin_us;
+static const int s_r3_req_spin_install = [] {
+    if (!port_native_parse_bool(getenv("R3_SPU_REQ_FAST"), 1)) return 0;
+    const char* e = getenv("R3_SPU_REQ_FAST_US");
+    int us = e && *e ? atoi(e) : 100;
+    us = us < 0 ? 0 : us > 1000 ? 1000 : us;
+    g_spu_req_spin_us = us;
+    g_spu_req_spin_line = 0x01272500u;
+    if (getenv("PORT_PERF_DIAG")) fprintf(stderr, "[spu-req] R3_SPU_REQ_FAST=1: collision request line spin %d us\n", us);
+    return 0;
+}();
 static int r3_jobwait_watch(void* vctx, uint32_t* lo, uint32_t* hi)
 {
     ppu_context* ctx = (ppu_context*)vctx;

@@ -960,6 +960,13 @@ static void register_test_options()
                "long idle waits (where spinning never helps) switch the spin off for the short hand-offs between jobs "
                "403 and 406 too, so they pay a Windows wake-up again. Only the timing changes. Off: one decision per lane.",
                "PORT_SPU_LR_SPIN_SITE", { {"Off", ""}, {"On", "1"} }, 0);
+    // stubs.cpp R3_SPU_REQ_FAST (default 1): job 406 spins on the collision request line before it sleeps
+    add_option(SEC_PC, "t_spureqfast", "Faster collision queries  (performance)",
+               "The game asks a processor job for collision answers (line of sight, ground, bullets) many times per frame "
+               "and waits for each answer. On: between questions the job briefly spins (up to 100 microseconds) instead "
+               "of going to sleep, so each answer no longer waits for a Windows wake-up. Same answers, only sooner. "
+               "Off: the job sleeps at once, as before.",
+               "R3_SPU_REQ_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // sys_timer.c R3_JOBWAIT_HELP (napping SPU pollers woken by the store they wait for / the game thread's job wait)
     add_option(SEC_PC, "t_jobhelp", "Wake waiting jobs early  (performance)",
                "The game thread often waits for processor jobs that are themselves waiting for new data and take short naps "
