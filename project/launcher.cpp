@@ -1253,6 +1253,14 @@ static void register_test_options()
                "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
                "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKHelpers.cpp / VKDraw.cpp / VKRenderPass.cpp: RSX_QUERY_INPASS (port of R2 3bdba86 + 1258647)
+    add_option(SEC_PC, "t_query_inpass", "Fewer render pass breaks at visibility tests  (GPU speed)",
+               "Strict rendering also ended the GPU's render pass at every visibility (occlusion) test, "
+               "hundreds of times per frame in busy scenes, which costs most at high resolution scale. That is "
+               "a workaround for one mobile driver, not an accuracy setting. On: tests run inside the open pass "
+               "(as RPCS3); each test is closed and resumed at a pass end, as the GPU rules require. Same "
+               "picture, same visibility counts. Off: the old pass breaks.",
+               "RSX_QUERY_INPASS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
     add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
                "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "
