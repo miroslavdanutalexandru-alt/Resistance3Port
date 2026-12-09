@@ -1523,6 +1523,13 @@ static void register_test_options()
                "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
                "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // cpu_profile.inc PORT_MAIN_PRIO: the main guest thread at the RSX thread's priority (>= 8 logical CPUs)
+    // VKR2Upscaler.cpp om_lane_kick: RSX_LANE_PRIO (the objmv helper lane one priority level above rsx::thread)
+    add_option(SEC_PC, "t_laneprio", "Faster busy scenes: graphics helper priority  (performance)",
+               "The graphics thread hands each object's motion-vector work to a helper thread and waits for it. The helper "
+               "ran at normal priority, below the game's own threads, so in busy scenes (thousands of draws a frame) "
+               "it could be pushed off its core while the graphics thread sat waiting for it. On: the helper runs one "
+               "level above the graphics thread. Off: normal priority, as before.",
+               "RSX_LANE_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "t_mainprio", "Main game thread priority  (performance)",
                "On processors with 8 or more threads the graphics thread and the game's helper threads already run "
                "at a raised Windows priority, but the main game thread, which every frame waits on, did not, so "

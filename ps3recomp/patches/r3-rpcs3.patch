@@ -37355,10 +37355,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..7566e95
+index 0000000..04de6ec
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13475 @@
+@@ -0,0 +1,13496 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -43117,6 +43117,8 @@ index 0000000..7566e95
 +	{
 +		int mode = 0;
 +		u32 spin_us = 200;
++		int prio = 0;      // RSX_LANE_PRIO: the helper's host priority (set by the first kick, before the helper starts)
++		bool prio_set = false;
 +		alignas(64) std::atomic<u32> posted{0};
 +		std::atomic<u32> sleeping{0};
 +		alignas(64) std::atomic<u32> done{0};
@@ -43321,6 +43323,10 @@ index 0000000..7566e95
 +	void om_lane_main()
 +	{
 +		auto& L = g_lane;
++#ifdef _WIN32
++		SetThreadDescription(GetCurrentThread(), L"rsx objmv lane");
++		if (L.prio_set) SetThreadPriority(GetCurrentThread(), L.prio);
++#endif
 +		u32 seen = 0;
 +		for (;;)
 +		{
@@ -43358,6 +43364,21 @@ index 0000000..7566e95
 +			L.started = true;
 +			L.mode = om_lane_mode();
 +			if (const char* v = std::getenv("RSX_RECORD_DEFER_SPIN_US"); v && *v) L.spin_us = static_cast<u32>(std::strtoul(v, nullptr, 0));
++#ifdef _WIN32
++			// RSX_LANE_PRIO (default 1; 0 = old, NORMAL): the render thread spin-waits for every job at its join, so a
++			// helper at NORMAL lost its core to the guest threads / SPUs above it (ABOVE_NORMAL / HIGHEST with
++			// PS3_PRIO_BOOST) while rsx::thread spun (R2 r2_1147 heavy Bay: om_lane_join_slow 21-41% of rsx::thread).
++			// 1: one level above the render thread (at most HIGHEST); it sleeps after RSX_RECORD_DEFER_SPIN_US idle.
++			if (const char* v = std::getenv("RSX_LANE_PRIO"); !(v && *v == '0'))
++			{
++				const int rp = GetThreadPriority(GetCurrentThread());
++				if (rp != THREAD_PRIORITY_ERROR_RETURN)
++				{
++					L.prio = std::min(rp + 1, static_cast<int>(THREAD_PRIORITY_HIGHEST));
++					L.prio_set = true;
++				}
++			}
++#endif
 +			std::thread(om_lane_main).detach(); // never joined: it may outlive the renderer at exit (as om_defer_worker)
 +		}
 +		t_lane_owner = true;
