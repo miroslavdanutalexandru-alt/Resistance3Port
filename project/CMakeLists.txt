@@ -508,11 +508,14 @@ add_executable(${PROJECT_NAME}
     r3_native_sky.cpp # R3_NATIVE: sky families 0076DDE0 / 0076E4EC / 0076EE18 / 0076F190
     r3_native_misc.cpp # R3_NATIVE: fixed-geometry families 0076B3F8 / 0076B9C8
     r3_native_moby.cpp # R3_NATIVE: moby pre-pass family 007D1BF8
+    r3_native_decal.cpp # R3_NATIVE: per-record callback dispatcher 007D623C (bucket 0x5C)
     r3_native_tie_main.cpp # R3_NATIVE: tie main pass families 00788678 / 0078BCCC
     r3_native_tie_far.cpp # R3_NATIVE: far-range tie wrappers 0078D8E8 / 0078E028 / 0078DC88
     r3_native_shrub.cpp # R3_NATIVE: shrub family 00792D40 / 00799248
     r3_native_shrub_main.cpp # R3_NATIVE: shrub main 007949F0 / 00797198 / 00799988 / 007995E8
     r3_native_shrub2.cpp # R3_NATIVE: shrub buckets 0x38 / 0x39 / 0x3E (0x2E is not modelled)
+    r3_native_guppy.cpp # R3_NATIVE: guppy sorted family 00727C5C
+    r3_native_rt.cpp # R3_NATIVE: the RT pass, bucket 0x19 (00778978)
     r3_native_occl.cpp # R3_NATIVE: occlusion proxies 0074ED10 (buckets 0x16 / 0x29)
     r3_native_squery.cpp # R3_NATIVE: screen pixel-count queries 0073F32C (bucket 0x5A)
     ${PS3RECOMP_SCAFFOLD}

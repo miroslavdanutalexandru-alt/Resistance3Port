@@ -1065,6 +1065,13 @@ static void register_test_options()
                "now copied together, each to its own slot, in one break. Same values, same picture. Off: one copy and "
                "pass break per object, as before.",
                "RSX_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXThread.cpp r2_zcull_crit_flush + VKR2Gfx.cpp r2gx_on_draw: housekeeping trims (RSX_HK_ZCULL_FAST / RSX_GX_DIAG_FAST, port of R2)
+    add_option(SEC_PC, "t_hkfast", "Renderer housekeeping trims  (performance)",
+               "Two small savings on the renderer thread. The check that hands waiting visibility results to the GPU "
+               "early now remembers when it can next be due and skips its work until then, and three log-only "
+               "diagnostics per draw are skipped when none of them is switched on. Same picture, same results. "
+               "Off: the visibility-result check runs every time, as before.",
+               "RSX_HK_ZCULL_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
                "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
@@ -1072,6 +1079,14 @@ static void register_test_options()
                "textures per draw' keeps its own list of the textures changed since the last hand-over, so nothing "
                "else can clear it and leave a stale texture on a draw. Same picture. Off: the old checks.",
                "RSX_TEXFLICKER_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // vkutils/device.cpp + memory.cpp RSX_MEM_PRIORITY (VK_EXT_memory_priority: render targets in high-priority VRAM blocks; port of R2)
+    add_option(SEC_PC, "t_mem_priority", "Fewer hitches when video memory is full",
+               "When the game needs more video memory than the card has, Windows moves some of it to system memory and "
+               "could pick the render targets drawn into every frame, so the frame stalled while they came back. On: "
+               "render targets, depth buffers and the upscaler / frame-generation images are kept in high-priority video "
+               "memory, so Windows moves textures first. Same picture. Does nothing on GPUs without VK_EXT_memory_priority. "
+               "Off: all video memory at the same priority (old).",
+               "RSX_MEM_PRIORITY", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
@@ -1253,6 +1268,21 @@ static void register_test_options()
                "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
                "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKR2Upscaler.cpp hook_pre_resolve: the camera vote's matrix extractions shared with a helper thread, also with object motion off (RSX_VOTE_OFFLOAD, port of R2_VOTE_OFFLOAD)
+    add_option(SEC_PC, "t_voteoffload", "Camera-motion maths on a helper thread  (performance)",
+               "With DLSS / FSR / XeSS on, once a frame the renderer works out how the camera moved from the shapes it "
+               "drew. With object motion vectors off (the default) the renderer did all of that maths itself; now a "
+               "helper thread takes about half of it, and the two share it evenly. Same results, same picture. Only "
+               "matters with an upscaler on. Off: as before.",
+               "RSX_VOTE_OFFLOAD", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
+    // VKHelpers.cpp / VKDraw.cpp / VKRenderPass.cpp: RSX_QUERY_INPASS (port of R2 3bdba86 + 1258647)
+    add_option(SEC_PC, "t_query_inpass", "Fewer render pass breaks at visibility tests  (GPU speed)",
+               "Strict rendering also ended the GPU's render pass at every visibility (occlusion) test, "
+               "hundreds of times per frame in busy scenes, which costs most at high resolution scale. That is "
+               "a workaround for one mobile driver, not an accuracy setting. On: tests run inside the open pass "
+               "(as RPCS3); each test is closed and resumed at a pass end, as the GPU rules require. Same "
+               "picture, same visibility counts. Off: the old pass breaks.",
+               "RSX_QUERY_INPASS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
     add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
                "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "

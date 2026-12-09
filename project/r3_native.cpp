@@ -75,6 +75,7 @@ const Family k_families[] = {
     { 0x007D1BF8u, moby_prepass },  /* moby pre-pass, buckets 8 / 0xF / 0x14 (r3_native_moby.cpp) */
     { 0x007D37A4u, moby_main },     /* moby main pass, bucket 0x2A */
     { 0x007D4220u, moby_blend },    /* moby blended pass, bucket 0x3C */
+    { 0x007D623Cu, decal_custom },  /* per-record callbacks, bucket 0x5C (r3_native_decal.cpp) */
     { 0x00788678u, tie_main_23 },   /* tie main pass, bucket 0x23 (r3_native_tie_main.cpp) */
     { 0x0078BCCCu, tie_main_24 },   /* tie main pass, bucket 0x24 */
     { 0x0078D8E8u, tie_far_06 },    /* far-range tie wrappers: bucket 6 (pre-pass) (r3_native_tie_far.cpp) */
@@ -88,6 +89,10 @@ const Family k_families[] = {
     { 0x00799988u, shrub_far_25 }, { 0x007995E8u, shrub_far_26 },     /* far-range shrub main 0x25 / 0x26 */
     { 0x00796880u, shrub_3e },   /* shrub bucket 0x3E (r3_native_shrub2.cpp) */
     { 0x007953B8u, shrub_38 }, { 0x00797A50u, shrub_39 },   /* shrub buckets 0x38 / 0x39 (r3_native_shrub2.cpp) */
+    { 0x00727C5Cu, guppy_sorted },  /* guppy sorted pass, bucket 0x56 (r3_native_guppy.cpp) */
+    { 0x00BAE198u, rt_shadow_19 },   /* RT pass, bucket 0x19 (00778978, r3_native_rt.cpp) */
+    { 0x00BAE1C8u, rt_shadow_1a },   /* RT composite, bucket 0x1A (00779E00, r3_native_rt.cpp) */
+    { 0x0077AED0u, rt_shadow_1c },   /* RT copy quad, bucket 0x1C (0077AED0, r3_native_rt.cpp) */
     { 0x0074ED10u, occl_proxy },   /* occlusion proxies, buckets 0x16 / 0x29 (r3_native_occl.cpp) */
     { 0x0073F32Cu, screen_query }, /* screen pixel-count queries, bucket 0x5A (r3_native_squery.cpp) */
 };
@@ -288,7 +293,8 @@ std::string Ncs::text() const
 
 /* 006C28E4, before / after a record-run callback cb(records, n) (kinds 1 and 2; R_28 the bucket, opd the callback's
    OPD). The begin hook runs after r3fd_cb, so the FIFO-diff callback seq is known. */
-extern "C" void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd)
+/* force: run this model instead of the k_families lookup (r3nv_run_with, harness only) */
+static void run_hook(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd, family_fn force)
 {
     const uint32_t b = bucket & 0xFF;
     if (begin) {
@@ -299,9 +305,13 @@ extern "C" void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
         uint32_t fd_frame = 0;
         const uint32_t fseq = g_r3fd_on ? r3fd_cur_seq(&fd_frame) : 0;
         const uint32_t seq = g_record ? 0x80000000u | (g_rec_seq++ & 0x7FFFFFFFu) : fseq;
-        if (g_shadow && seq)
-            for (const Family& f : k_families)
-                if (f.emitter == emitter) { model(ctx, f.fn, bucket, emitter, fseq, fd_frame, seq); break; }
+        if (g_shadow && seq) {
+            family_fn fn = force;
+            if (!fn)
+                for (const Family& f : k_families)
+                    if (f.emitter == emitter) { fn = f.fn; break; }
+            if (fn) model(ctx, fn, bucket, emitter, fseq, fd_frame, seq);
+        }
         const uint32_t w[6] = { 0x40000000u | 5u << 18 | 0x0100u, 0x4E415456u, 1u << 31 | (seq ? 1u << 30 : 0u) | bucket << 16 | run,
                                 emitter, seq, fd_frame };
         if (emit(w, 6)) { g_open_bucket = bucket; g_open_run = run; }
@@ -311,4 +321,14 @@ extern "C" void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint
         const uint32_t w[3] = { 0x40000000u | 2u << 18 | 0x0100u, 0x4E415456u, bucket << 16 | g_open_run };
         emit(w, 3);
     }
+}
+
+extern "C" void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd)
+{
+    run_hook(ctx, begin, bucket, opd, nullptr);
+}
+
+void r3nv_run_with(ppu_context* ctx, uint32_t bucket, uint32_t opd, r3nv::family_fn fn)
+{
+    run_hook(ctx, 1, bucket, opd, fn);
 }

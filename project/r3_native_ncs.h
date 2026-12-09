@@ -236,6 +236,9 @@ bool particles(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs
 bool moby_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_moby.cpp */
 bool moby_main(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool moby_blend(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool decal_custom(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_decal.cpp */
+/* 007D623C on an uncompacted 0x56 pair list (0x20 apart; for the guppy dispatcher 00727C5C's decal groups) */
+bool decal_pairs(Ncs& s, uint32_t pairs, uint32_t n);                                     /* r3_native_decal.cpp */
 bool tie_main_23(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie_main.cpp */
 bool tie_main_24(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool tie_blend_3a(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
@@ -249,7 +252,13 @@ bool shrub_main_21(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_main
      shrub_far_25(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_far_26(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);
 bool shrub_3e(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_38(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
      shrub_39(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub2.cpp */
+bool guppy_sorted(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_guppy.cpp */
+bool rt_shadow_19(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), rt_shadow_1a(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
+     rt_shadow_1c(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_rt.cpp */
 bool occl_proxy(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_occl.cpp */
 bool screen_query(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_squery.cpp */
 
 } // namespace r3nv
+
+/* the begin hook of r3nv_run with a given model instead of the k_families lookup (harness: decal_pairs frames) */
+void r3nv_run_with(ppu_context* ctx, uint32_t bucket, uint32_t opd, r3nv::family_fn fn);
