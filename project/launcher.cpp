@@ -1065,6 +1065,13 @@ static void register_test_options()
                "now copied together, each to its own slot, in one break. Same values, same picture. Off: one copy and "
                "pass break per object, as before.",
                "RSX_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXThread.cpp r2_zcull_crit_flush + VKR2Gfx.cpp r2gx_on_draw: housekeeping trims (RSX_HK_ZCULL_FAST / RSX_GX_DIAG_FAST, port of R2)
+    add_option(SEC_PC, "t_hkfast", "Renderer housekeeping trims  (performance)",
+               "Two small savings on the renderer thread. The check that hands waiting visibility results to the GPU "
+               "early now remembers when it can next be due and skips its work until then, and three log-only "
+               "diagnostics per draw are skipped when none of them is switched on. Same picture, same results. "
+               "Off: the visibility-result check runs every time, as before.",
+               "RSX_HK_ZCULL_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
                "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
