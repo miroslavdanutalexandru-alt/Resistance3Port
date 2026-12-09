@@ -218,5 +218,6 @@ bool tie_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, N
 bool tie_main_23(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie_main.cpp */
 bool tie_main_24(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool moby_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_moby.cpp */
+bool guppy_sorted(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_guppy.cpp */
 
 } // namespace r3nv

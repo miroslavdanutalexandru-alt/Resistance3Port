@@ -50,7 +50,8 @@ int ppu_stdcx64(uint64_t a, uint64_t e, uint64_t v) { if (vm_read64(a) != e) ret
 uint64_t ppu_timebase_now(void) { return 0; }
 
 static int g_bad = 0;
-void ps3_indirect_call(ppu_context* c) { fprintf(stderr, "harness: indirect call to %08llX (ctr)\n", (unsigned long long)c->ctr); g_bad++; }
+static bool (*g_icall)(ppu_context*) = nullptr;   /* a family's dispatcher of known ctr targets (true: handled) */
+void ps3_indirect_call(ppu_context* c) { if (g_icall && g_icall(c)) return; fprintf(stderr, "harness: indirect call to %08llX (ctr)\n", (unsigned long long)c->ctr); g_bad++; }
 void ps3_indirect_call_to(ppu_context*, uint32_t t) { fprintf(stderr, "harness: indirect call to %08X\n", t); g_bad++; }
 void ps3_hle_call(unsigned nid, ppu_context*) { fprintf(stderr, "harness: HLE call %08X\n", nid); g_bad++; }
 void lv2_syscall(ppu_context* c) { fprintf(stderr, "harness: syscall %llu\n", (unsigned long long)c->gpr[11]); g_bad++; }
@@ -334,6 +335,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
 }
 
 #include "ncs_harness_moby.inc"
+#include "ncs_harness_guppy.inc"
 
 int main(int argc, char** argv)
 {
@@ -544,6 +546,7 @@ int main(int argc, char** argv)
         ok &= v ? run(k++, 0x24, 2, 0x00EF7BE8, func_0078BCCC) : run(k++, 0x23, 2, 0x00EF7BC8, func_00788678);
     }
     moby_frames(fresh, ok);
+    guppy_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }

@@ -19,7 +19,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 00788678 0078BCCC 007D1BF8
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 00788678 0078BCCC 007D1BF8 00727C5C 007D5500
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -36,8 +36,9 @@ clang-cl $flags -I"$Src" $inc /c "$Src\r3_native.cpp" /Fo"$gen\r3_native.obj" ||
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie.cpp" /Fo"$gen\r3_native_tie.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie_main.cpp" /Fo"$gen\r3_native_tie_main.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_moby.cpp" /Fo"$gen\r3_native_moby.obj" || exit /b 1
+clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_guppy.cpp" /Fo"$gen\r3_native_guppy.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_moby.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_moby.obj" "$gen\r3_native_guppy.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
@@ -48,5 +49,19 @@ Remove-Item Env:R3_NATIVE_RECORD, Env:R3_NATIVE_BUCKETS -ErrorAction SilentlyCon
 $hx = $LASTEXITCODE
 python "$root\tools\diag\word_oracle_r3.py" $out --out "$out\report.txt"
 $ox = $LASTEXITCODE
+# per-frame outcomes (expect_*.txt: "<frame> <draws ncs/fifo>" or "<frame> SKIP"), so a model that stops supporting a
+# case, or starts supporting an unsupported one, fails the run
+$rep = Get-Content "$out\report.txt"
+foreach ($ef in Get-ChildItem $here -Filter 'expect_*.txt') {
+    foreach ($ln in Get-Content $ef.FullName) {
+        if ($ln -match '^\s*(#|$)') { continue }
+        $fr, $want = -split $ln
+        $i = [Array]::IndexOf($rep, "## Frame $fr")
+        $row = if ($i -ge 0) { $rep[($i + 1)..($rep.Count - 1)] | Where-Object { $_ -match '^\| \d' } | Select-Object -First 1 }
+        $cells = if ($row) { $row -split '\|' | ForEach-Object { $_.Trim() } } else { @() }
+        $got = if (-not $row) { 'missing' } elseif ($cells[7] -like 'SKIP*') { 'SKIP' } else { $cells[4] }
+        if ($got -ne $want) { "EXPECT FAIL frame ${fr}: $got, expected $want ($($ef.Name))"; $ox = 1 }
+    }
+}
 "harness exit $hx, word_oracle_r3 exit $ox (report: $out\report.txt)"
 exit ($hx -bor $ox)
