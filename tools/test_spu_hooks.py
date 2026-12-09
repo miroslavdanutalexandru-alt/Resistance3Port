@@ -20,7 +20,7 @@ PORT = os.path.dirname(HERE)
 SPU = os.path.join(PORT, 'project', 'spu')
 HK = os.path.join(HERE, 'hooks', 'spu')
 WORK = os.path.join(PORT, 'scratch', 'test_spu_hooks')
-GATE = re.compile(r'\b(r3nj_gate|r3nj_region|r3na_gate)\(ctx, \d+')
+GATE = re.compile(r'\b(r3nj_gate|r3nj_region|r3na_gate|r3_phys_dt)\(ctx, \d+')
 
 
 def rd(p):

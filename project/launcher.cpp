@@ -787,6 +787,12 @@ static void register_test_options()
                "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
                "Off: truncate, as before.",
                "PS3_SPU_DP_NEAREST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_helpers.h spu__dp_enter, PS3_SPU_DP_DENORM (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpdenorm", "CPU maths: SPU double precision keeps tiny results (as on a PS3)",
+               "Accuracy fix. The SPU co-processors produce very small (denormal) double-precision results, and only treat such "
+               "tiny numbers as zero when they are inputs. The port flushed the results to zero as well. "
+               "On: keep tiny results, as on a PS3 (RPCS3 flushes them to zero). Off: flush them to zero, as before.",
+               "PS3_SPU_DP_DENORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
@@ -1010,6 +1016,12 @@ static void register_test_options()
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
                "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+    // VKR2Upscaler.cpp om_cpu_scope: objmv CPU-time counter only read when printed (RSX_AA_QUIET_TIMERS)
+    add_option(SEC_PC, "t_quiet_timers", "Fewer clock reads per draw with DLSS/FSR  (performance)",
+               "With DLSS / FSR / XeSS and object motion on, the renderer read the clock twice for every moving-object "
+               "draw to fill a time counter that is only shown in diagnostic logs. On: the clock is only read when "
+               "those logs are on. Same picture; slightly less work per frame. Off: read on every draw (old).",
+               "RSX_AA_QUIET_TIMERS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (RSX_AA_HOOK_FAST)
     add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
@@ -1075,13 +1087,20 @@ static void register_test_options()
                "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
                "the full command reader (old).",
                "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
-    // port_guest_kick.h: RSX label / report / REF / flip writes wake parked guest polls (RSX_LABEL_KICK)
+    // port_guest_kick.h: RSX label / report / REF / flip / GET-reached-PUT writes wake parked guest polls (RSX_LABEL_KICK,
+    // default on since r3-rsx-wake; load_settings migrates files without labelkick_default=)
     add_option(SEC_PC, "t_labelkick", "Wake the game when the renderer signals  (performance, test)",
-               "The game often waits for the renderer to reach a marker by checking it in a loop, and after a "
-               "short while it sleeps between checks. On: the renderer wakes those waits as soon as it writes the "
-               "marker, so the game does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake "
-               "on their timer only (old).",
-               "RSX_LABEL_KICK", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+               "The game often waits for the renderer to reach a marker or finish its commands by checking in a "
+               "loop, and after a short while it sleeps between checks. On: the renderer wakes those waits as soon "
+               "as it writes the marker or runs out of commands, so the game does not sleep out its timer (up to "
+               "~0.5 ms per wait). Off: the waits wake on their timer only (old).",
+               "RSX_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_hot.cpp occ_native_wait: the port's own occlusion waits park on the same wake (R3_OCC_WAIT_KICK)
+    add_option(SEC_PC, "t_occwaitkick", "Wake occlusion waits when the result arrives  (performance, test)",
+               "For lens flares the port waits for the renderer's visibility results itself. On: that wait wakes as "
+               "soon as the result is written (with the setting above). Off: it checks again on a short timer, "
+               "which can oversleep by half a millisecond or more on a busy CPU (old).",
+               "R3_OCC_WAIT_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_loader.cpp ps3_indirect_call_impl: per-thread hit cache on the fast indirect-call path (PPU_ICALL_CACHE)
     add_option(SEC_PC, "t_icallcache", "Faster game function calls  (performance)",
                "The game code calls many of its functions through tables. On: each game thread remembers the "
@@ -1112,6 +1131,18 @@ static void register_test_options()
                "Black-screen freeze at the end of the Mississippi chapter. On: if the game's end-of-level wait makes "
                "no progress for 10 seconds, the game moves on to the next chapter. Off: it waits forever, as before.",
                "R3_LEVELEND_ESCAPE", { {"On  (fix, 10 s)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_patches.cpp r3_car_dt_tick (pool 0x005F43D8, func_005F43E8)
+    add_option(SEC_PC, "t_cardt", "Vehicle bounce speed fix  (above 30 fps)",
+               "Trucks, cars and other vehicles that drive along a set path bounce and sway on their springs with a "
+               "fixed 1/30 s step every frame, so above 30 fps that motion ran faster than real time (twice as fast "
+               "at 60). On: the step follows the frame time. Off: the old fixed step. No change at 30 fps.",
+               "R3_CAR_DT_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_patches.cpp r3_phys_dt_tick + tools/hooks/spu/igjob_00D70E00.json (SPU job igPhysDestruction)
+    add_option(SEC_PC, "t_physdt", "Debris physics speed fix  (above 30 fps)",
+               "Pieces of destroyed objects (debris, breakables) are simulated on the SPU with a fixed 1/30 s step "
+               "every frame, so above 30 fps they flew, fell and came to rest faster than real time (twice as fast "
+               "at 60). On: the step follows the frame time. Off: the old fixed step. No change at 30 fps.",
+               "R3_PHYS_DT_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_scalemin", "Lines on the ground fix",
                "Black lines on the ground and noise lines at the bottom / right edge above 1x render resolution. "
                "On: the game's small helper images (240 pixels or less) stay at the PS3 size, as RPCS3 advises. "
@@ -1782,6 +1813,10 @@ static void load_settings()
     // t_jobfill= was the old default and takes the new one.
     bool spufast_rev = false;
     for (auto& l : lines) if (!strncmp(l.c_str(), "spufast_default=", 16)) spufast_rev = true;
+    // t_labelkick became On="" / Off="0" (default on): in a file without labelkick_default= the old values were
+    // Off="" (the old default, written by every launcher) and On="1"; both now load as the new default On.
+    bool labelkick_rev = false;
+    for (auto& l : lines) if (!strncmp(l.c_str(), "labelkick_default=", 18)) labelkick_rev = true;
     for (auto& l : lines) {
         snprintf(line, sizeof line, "%s", l.c_str());
         char* eq = strchr(line, '=');
@@ -1791,6 +1826,7 @@ static void load_settings()
         if (!strcmp(line, "shaders") && !shaders_rev && !strcmp(v, "async")) continue;
         if (!spufast_rev && !strcmp(line, "t_mtseed")) v = (char*)(*v ? "" : "0");
         if (!spufast_rev && !strcmp(line, "t_jobfill") && !strcmp(v, "1")) v = (char*)"";
+        if (!strcmp(line, "t_labelkick") && !labelkick_rev) continue;
         if (!strcmp(line, "precompile")) {   // old values: R2_PRELOAD_BOOT -1 / RSX_PSO_PRECOMPILE 1 = On, empty = Off
             v = (char*)(*v && strcmp(v, "0") ? "1" : "0");
         }
@@ -1815,6 +1851,7 @@ static bool save_settings()
     for (auto& s : g_set) fprintf(f, "%s=%s\n", s.key, s.choices[s.sel].value);
     fprintf(f, "shaders_default=sync\n");   // see load_settings
     fprintf(f, "spufast_default=1\n");      // see load_settings
+    fprintf(f, "labelkick_default=1\n");    // see load_settings
     fprintf(f, "gamefiles=%s\n", g_gamefiles.c_str());
     fclose(f);
     f = fopen(path_of("settings.bat").c_str(), "w");
