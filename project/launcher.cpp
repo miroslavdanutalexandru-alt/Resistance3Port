@@ -1239,6 +1239,13 @@ static void register_test_options()
                "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
                "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
                "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKR2Upscaler.cpp hook_pre_resolve: the camera vote's matrix extractions shared with a helper thread, also with object motion off (RSX_VOTE_OFFLOAD, port of R2_VOTE_OFFLOAD)
+    add_option(SEC_PC, "t_voteoffload", "Camera-motion maths on a helper thread  (performance)",
+               "With DLSS / FSR / XeSS on, once a frame the renderer works out how the camera moved from the shapes it "
+               "drew. With object motion vectors off (the default) the renderer did all of that maths itself; now a "
+               "helper thread takes about half of it, and the two share it evenly. Same results, same picture. Only "
+               "matters with an upscaler on. Off: as before.",
+               "RSX_VOTE_OFFLOAD", { {"On  (faster)", ""}, {"Off  (old behaviour)", "0"} }, 0);
     // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
     add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
                "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "
