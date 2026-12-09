@@ -161,6 +161,7 @@ $muts = @(
     # (ulp/2, 1.5 ulp] rounds to w - 1 ulp); fnmsubs single rounding (with single inputs the double sum is exact or far from a single
     # tie); 0x3B NaN alpha writes (the fade is never NaN); 00783948 re-emit (same 08E4 value); units 13 / 6 / 4 (texture writes are
     # UNPREDICTED); 0x3B mesh loop with 1690 (a register the guest never writes in the run is inherited, not judged)
+    # alpha-test ties 0x3F (0078B400). Dropped: unit 0 = material +4 (texture writes are UNPREDICTED)
     @('r3_native_tie_main.cpp', 'r == w; j++)', 'false; j++)', 'blend: c[10] eps loop'),
     @('r3_native_tie_main.cpp', 'f32(ld32(cfg + 0x1B8))', 'f32(ld32(cfg + 0x1A8))', 'blend: c[10].w source'),
     @('r3_native_tie_main.cpp', 'ld32(cfg + 0x188), ld32(cfg + 0x198)', 'ld32(cfg + 0x198), ld32(cfg + 0x188)', 'blend: c[10] xy order'),
@@ -185,7 +186,14 @@ $muts = @(
     @('r3_native_tie_main.cpp', "0x901 - ld16(r.inst + 0xE6);$nl        instance(ctx, s, r.inst, r.m0);$nl        s.packet(r.k);$nl        c4(ctx, s, r.inst);$nl        alpha(", "0x900 - ld16(r.inst + 0xE6);$nl        instance(ctx, s, r.inst, r.m0);$nl        s.packet(r.k);$nl        c4(ctx, s, r.inst);$nl        alpha(", 'blend 0x3A: 1834'),
     @('r3_native_tie_main.cpp', "r.lm, true);$nl            meshes(s, r.m0, r.mask, r.lod, r.inst, 1);", "r.lm, true);$nl            meshes(s, r.m0, r.mask, r.lod, r.inst, 2);", 'blend 0x3A: inline mesh loop (1690)'),
     @('r3_native_tie_main.cpp', "ld32(0x00CF5858u), 0xFFFFFFFFu);$nl    s.call(2);", "ld32(0x00CF5868u), 0xFFFFFFFFu);$nl    s.call(2);", 'blend 0x3B: formats 0x00CF5858'),
-    @('r3_native_tie_main.cpp', "0xFFFFFFFFu);$nl    s.call(2);", "0xFFFFFFFFu);$nl    s.call(1);", 'blend 0x3B: CALL 2')
+    @('r3_native_tie_main.cpp', "0xFFFFFFFFu);$nl    s.call(2);", "0xFFFFFFFFu);$nl    s.call(1);", 'blend 0x3B: CALL 2'),
+    @('r3_native_tie_main.cpp', 's.vp(ld32(0x00FE84ACu));', 's.vp(ld32(0x00FE84B0u));', 'alpha-test 0x3F: VP 0x00FE84AC'),
+    @('r3_native_tie_main.cpp', 's.fp(ld32(0x00FCAD00u));', 's.fp(ld32(0x00FCAD04u));', 'alpha-test 0x3F: FP 0x00FCAD00'),
+    @('r3_native_tie_main.cpp', 'ld32(0x00CF5858u), 3);', 'ld32(0x00CF5858u), 7);', 'alpha-test 0x3F: formats mask 3'),
+    @('r3_native_tie_main.cpp', 's.reg[0x1834] = 0x901 - e6;', 's.reg[0x1834] = 0x900 - e6;', 'alpha-test 0x3F: 1834'),
+    @('r3_native_tie_main.cpp', "& 0x100), false);$nl        meshes(s, r.m0, r.mask, r.lod, r.inst, 0);", "& 0x200), false);$nl        meshes(s, r.m0, r.mask, r.lod, r.inst, 0);", 'alpha-test 0x3F: fade bit 0x100'),
+    @('r3_native_tie_main.cpp', "if (!c10(s)) { s.unsupported = true; return false; }$nl    const uint32_t pool = ld32(0x012C8D18u), mats", "if (false) { s.unsupported = true; return false; }$nl    const uint32_t pool = ld32(0x012C8D18u), mats", 'alpha-test 0x3F: c[10]'),
+    @('r3_native_tie_main.cpp', "s.reg[0x1680] = 0x80000000u; s.reg[0x1684] = 0x80000008u;$nl    s.formats", "s.reg[0x1680] = 0x80000000u; s.reg[0x1684] = 0x80000004u;$nl    s.formats", 'alpha-test 0x3F: 1684')
 )
 
 $caught = 0; $total = 0; $rows = @()
@@ -203,7 +211,7 @@ for ($k = 0; $k -lt $muts.Count; $k++) {
     $out = & powershell -NoProfile -File "$here\run_harness.ps1" -NoExtract -Src $mutdir 2>&1 | Out-String
     $rc = $LASTEXITCODE
     $total++
-    $ok = $rc -ne 0
+    $ok = $rc -ne 0 -and $out -match '\| FAIL |run\(s\) differ'
     if ($ok) { $caught++ }
     $line = ($out -split "`n" | Where-Object { $_ -match '^Result:|MISMATCH|FAIL' } | Select-Object -First 1)
     $rows += ('{0,2} {1,-7} {2} :: {3}' -f $k, ($(if ($ok) { 'caught' } else { 'MISSED' })), $m[3], "$line".Trim())

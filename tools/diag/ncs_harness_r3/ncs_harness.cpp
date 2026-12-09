@@ -103,6 +103,7 @@ void func_0078D8E8(ppu_context* ctx);
 void func_0078E028(ppu_context* ctx);
 void func_0078DC88(ppu_context* ctx);
 void func_00789E58(ppu_context* ctx);
+void func_0078B400(ppu_context* ctx);
 void func_0078C500(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
@@ -987,6 +988,33 @@ int main(int argc, char** argv)
         dist(0, 39.0f); dist(1, 30.0f); dist(2, 64.0f);
         recs({{0, A, 0, 0, 0, 0, 0x102}, {0, B, 1, 1, 1, 0, 0x107}, {0, B, 0, 1, 2, 1, 0x107}, {0, A, 1, 2, 3, 0, 0x106}});
         ok &= run(k++, 0x3B, 4, 0x00EF7BF0, func_0078C500);
+    }
+    /* 115 / 116: bucket 0x3F (0078B400, OPD 0x00EF7BE0): VP [0x00FE84AC], FP [0x00FCAD00], unit 0 = [material] on a
+       material change (the gctx +0x1C cache), 1834 on +0xE6 changes from 0, the fade alpha, masks; 116 deferral, ring
+       FP and unit 0 already holding the first record's texture */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(0);
+        static const uint32_t ids3f[2] = {48, 49};
+        W32(0x00FE84AC, vpobj(3, 5, 2, ids3f)); W32(0x00FCAD00, fpobj(9, 0, false));
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 5, 300, 9);
+        W16(C + 0x28, 0);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 3, 1, 5, 3, 0); inst_main(2, false, 3, 2, 6, 0xFFFF, 0);
+        inst_main(3, false, 0, 6, 7, 1, 0);
+        dist(0, 33.0f); dist(1, 33.1f); dist(2, 170.0f); dist(3, 250.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x100}, {0, A, 1, 1, 1, 1, 0x100}, {0, B, 0, 1, 2, 3, 0x000}, {0, C, 2, 2, 3, 2, 0x100},
+              {0, C, 0, 2, 4, 0, 0x100}, {0, A, 0, 3, 5, 1, 0x100}, {0, B, 1, 0, 6, 0, 0x000}});
+        ok &= run(k++, 0x3F, 7, 0x00EF7BE0, func_0078B400);
+    }
+    {
+        Opt o; o.deferral = true; fresh(o); main_setup(true); blend_cfg(1);
+        static const uint32_t ids3f[3] = {5, 20, 44};
+        W32(0x00FE84AC, vpobj(1, 4, 3, ids3f)); W32(0x00FCAD00, fpobj(7, 12, false));
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 1, 3, 5, 2, 0); inst_main(2, true, 2, 1, 2, 0xFFFF, 0);
+        W32(GCTX + 0x1C, R32(MATS + 0 * 0x80));
+        dist(0, 35.0f); dist(1, 47.5f); dist(2, 20.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x100}, {0, A, 1, 0, 1, 0, 0x100}, {0, B, 0, 1, 2, 1, 0x100}, {0, B, 1, 2, 3, 0, 0x100}});
+        ok &= run(k++, 0x3F, 4, 0x00EF7BE0, func_0078B400);
     }
     shrub_frames(fresh, ok);
     shrubmain_frames(fresh, main_setup, ok);
