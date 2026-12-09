@@ -157,30 +157,9 @@ extern uint8_t* vm_base;
 static inline void vm_raw_ld16(void* dst, uint64_t ea) {   /* quadword-aligned */
     uint64_t lo = VM_RAW_LD(uint64_t, ea), hi = VM_RAW_LD(uint64_t, ea + 8);
     memcpy(dst, &lo, 8); memcpy((uint8_t*)dst + 8, &hi, 8); }
-/* stvx / stvxl / dcbz on a line an SPU has reserved take the same out-of-line
- * path as a scalar store (lock-line lock, lost-reservation event, wake), as a
- * Cell store from any unit kills the line's reservation. One flag test while
- * no SPU holds a reservation. PPU_VEC_STORE_COH=0 = old raw stores. */
-extern volatile int g_spu_coh_armed;
-#ifdef PPU_FIXED_BOUNDS
-extern unsigned char* const g_spu_coh_bitmap_p;
-#else
-extern unsigned char* g_spu_coh_bitmap_p;
-#endif
-extern int vm_raw_st_coh;
-void vm_raw_store_coh(uint32_t ea, const void* src, uint32_t n);
-static inline int vm_raw_line_reserved(uint32_t ea) {
-    if (!g_spu_coh_armed || !vm_raw_st_coh) return 0;
-    const uint32_t l = ea >> 7;
-    return (g_spu_coh_bitmap_p[l >> 3] >> (l & 7)) & 1u; }
 static inline void vm_raw_st16(uint64_t ea, const void* src) {
-    if (vm_raw_line_reserved((uint32_t)ea)) { vm_raw_store_coh((uint32_t)ea, src, 16); return; }
     uint64_t lo, hi; memcpy(&lo, src, 8); memcpy(&hi, (const uint8_t*)src + 8, 8);
     VM_RAW_ST(uint64_t, ea, lo); VM_RAW_ST(uint64_t, ea + 8, hi); }
-static inline void vm_raw_zero128(uint64_t ea) {           /* dcbz, line-aligned */
-    static const uint8_t z[128] = {0};
-    if (vm_raw_line_reserved((uint32_t)ea)) { vm_raw_store_coh((uint32_t)ea, z, 128); return; }
-    memset(vm_base + (uint32_t)ea, 0, 128); }
 extern int      vm_inline_ok;
 /* PS3_PPU_FMADDS_INTERP (runtime/ppu/ppu_loader.cpp), read once at start-up. */
 extern int      ppu_fp_fmadds_interp;
@@ -321,6 +300,41 @@ static inline void vm_write64_inl(uint64_t a, uint64_t v)
 #define vm_write32(a, v) vm_write32_inl((a), (v))
 #define vm_write64(a, v) vm_write64_inl((a), (v))
 #endif
+
+/* Raw-form guest stores (stvx / stvxl / dcbz, the stve*x element stores,
+ * stvlx / stvrx and their l forms, stwbrx / sthbrx / stdbrx) to a line an SPU
+ * has reserved take the same out-of-line path as a scalar store (lock-line
+ * lock, lost-reservation event, wake): on a Cell a store from any unit kills
+ * the line's reservation. One flag test while no SPU holds a reservation.
+ * PPU_VEC_STORE_COH=0 = the old raw stores. Kept below the hooked part of this
+ * header so tools/hooks/r3.json's line anchors still match. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern int vm_raw_st_coh;
+void vm_raw_store_coh(uint32_t ea, const void* src, uint32_t n);
+#ifdef __cplusplus
+}
+#endif
+static inline int vm_raw_line_reserved(uint32_t ea, uint32_t n) {
+    if (!g_spu_coh_armed || !vm_raw_st_coh) return 0;
+    const uint32_t l0 = ea >> 7, l1 = (ea + n - 1) >> 7;
+    if ((g_spu_coh_bitmap_p[l0 >> 3] >> (l0 & 7)) & 1u) return 1;
+    return l1 != l0 && ((g_spu_coh_bitmap_p[l1 >> 3] >> (l1 & 7)) & 1u); }
+static inline void vm_coh_st16(uint64_t ea, const void* src) {   /* quadword-aligned */
+    if (vm_raw_line_reserved((uint32_t)ea, 16)) { vm_raw_store_coh((uint32_t)ea, src, 16); return; }
+    vm_raw_st16(ea, src); }
+static inline void vm_coh_zero128(uint64_t ea) {                 /* dcbz, line-aligned */
+    static const uint8_t z[128] = {0};
+    if (vm_raw_line_reserved((uint32_t)ea, 128)) { vm_raw_store_coh((uint32_t)ea, z, 128); return; }
+    memset(vm_base + (uint32_t)ea, 0, 128); }
+static inline void vm_coh_st_bytes(uint64_t ea, const void* src, uint32_t n) {   /* within one quadword */
+    if (!n) return;
+    if (vm_raw_line_reserved((uint32_t)ea, n)) { vm_raw_store_coh((uint32_t)ea, src, n); return; }
+    memcpy(vm_base + (uint32_t)ea, src, n); }
+#define VM_COH_RAW_ST(T, ea, val) do { T _cv = (val); \
+    if (vm_raw_line_reserved((uint32_t)(ea), sizeof(T))) vm_raw_store_coh((uint32_t)(ea), &_cv, sizeof(T)); \
+    else VM_RAW_ST(T, ea, _cv); } while (0)
 
 /* Syscall handler */
 #ifdef __cplusplus
@@ -2866,12 +2880,11 @@ class PPULifter:
             vs = int(ops[0][1:]) if ops[0].startswith("v") else _reg_idx(ops[0])
             ra, rb = _reg_idx(ops[1]), _reg_idx(ops[2])
             if mn.startswith("stvl"):
-                loop = "for (uint32_t i = 0; i < 16u - sh; i++) m[sh + i] = s[i];"
+                st = "vm_coh_st_bytes(ea, s, 16u - sh);"
             else:
-                loop = "for (uint32_t i = 16u - sh; i < 16u; i++) m[i - (16u - sh)] = s[i];"
+                st = "vm_coh_st_bytes(ea & ~0xFULL, s + (16u - sh), sh);"
             return (f"{{ uint64_t ea = {_xea(ra, rb)}; uint32_t sh = (uint32_t)(ea & 0xF); "
-                    f"uint8_t* m = vm_base + (uint32_t)(ea & ~0xFULL); "
-                    f"const uint8_t* s = (const uint8_t*)&ctx->vr[{vs}]; {loop} }}")
+                    f"const uint8_t* s = (const uint8_t*)&ctx->vr[{vs}]; {st} }}")
 
         if mn == "lwaux":
             rd, ra, rb = _reg_idx(ops[0]), _reg_idx(ops[1]), _reg_idx(ops[2])
@@ -2881,7 +2894,7 @@ class PPULifter:
         if mn == "stdbrx":
             rs, ra, rb = _reg_idx(ops[0]), _reg_idx(ops[1]), _reg_idx(ops[2])
             return (f"{{ uint64_t ea = {_xea(ra, rb)}; uint64_t raw = ctx->gpr[{rs}]; "
-                    f"VM_RAW_ST(uint64_t, ea, raw); }}")   # host LE = byte-reversed
+                    f"VM_COH_RAW_ST(uint64_t, ea, raw); }}")   # host LE = byte-reversed
 
         # ------- String word load/store -------
         # NB bytes (lswi: NB field, 0 = 32; lswx: XER[25:31]) move between memory
@@ -2918,7 +2931,7 @@ class PPULifter:
             rs, ra, rb = _reg_idx(ops[0]), _reg_idx(ops[1]), _reg_idx(ops[2])
             return (f"{{ uint64_t ea = {_xea(ra,rb)}; "
                     f"uint32_t raw = (uint32_t)ctx->gpr[{rs}]; "
-                    f"VM_RAW_ST(uint32_t, ea, raw); }}")
+                    f"VM_COH_RAW_ST(uint32_t, ea, raw); }}")
 
         if mn == "lhbrx":
             rd, ra, rb = _reg_idx(ops[0]), _reg_idx(ops[1]), _reg_idx(ops[2])
@@ -2939,7 +2952,7 @@ class PPULifter:
             rs, ra, rb = _reg_idx(ops[0]), _reg_idx(ops[1]), _reg_idx(ops[2])
             return (f"{{ uint64_t ea = {_xea(ra,rb)}; "
                     f"uint16_t raw = (uint16_t)ctx->gpr[{rs}]; "
-                    f"VM_RAW_ST(uint16_t, ea, raw); }}")
+                    f"VM_COH_RAW_ST(uint16_t, ea, raw); }}")
 
         # ------- Load algebraic -------
         if mn == "lwax":
@@ -2976,7 +2989,7 @@ class PPULifter:
             ra = _reg_idx(ops[0])
             rb = _reg_idx(ops[1])
             return (f"{{ uint64_t ea = ({_xea(ra,rb)}) & ~0x7FULL; "
-                    f"vm_raw_zero128(ea); }}")
+                    f"vm_coh_zero128(ea); }}")
 
         if mn in ("dcbt", "dcbtst", "dcbf", "dcbst", "dcba", "icbi"):
             return f"/* {mn}: cache hint, no-op */;"
@@ -3074,7 +3087,7 @@ class PPULifter:
             ra = _reg_idx(ops[1])
             rb = _reg_idx(ops[2])
             return (f"{{ uint64_t ea = ({_xea(ra,rb)}) & ~0xFULL; "
-                    f"vm_raw_st16(ea, &ctx->vr[{vs}]); }}")
+                    f"vm_coh_st16(ea, &ctx->vr[{vs}]); }}")
 
         # Cell unaligned vector loads (CBEA / AltiVec): lvlx loads bytes
         # [EA&15 .. 15] of the aligned quadword left-justified into vD and
@@ -3123,7 +3136,7 @@ class PPULifter:
             return (f"{{ uint64_t ea = {_xea(ra,rb)}; "
                     f"ea &= ~{size - 1}ULL; "
                     f"{{ uint{size*8}_t _e; memcpy(&_e, (const uint8_t*)&ctx->vr[{vs}] + (ea & 15), {size}); "
-                    f"VM_RAW_ST(uint{size*8}_t, ea, _e); }} }}")
+                    f"VM_COH_RAW_ST(uint{size*8}_t, ea, _e); }} }}")
 
         if mn == "lvsl" or mn == "lvsr":
             vd = int(ops[0][1:]) if ops[0].startswith("v") else _reg_idx(ops[0])

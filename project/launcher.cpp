@@ -966,7 +966,7 @@ static void register_test_options()
                "sleeps, and then its short hand-offs pay a Windows wake-up too. On: it spins on every hand-off wait. "
                "Uses a little more CPU while jobs wait. Only the timing changes.",
                "PORT_SPU_LR_SPIN_ADAPT", { {"Off", ""}, {"On", "0"} }, 0);
-    // ppu_loader.cpp PPU_VEC_STORE_COH (default 1): stvx / dcbz on an SPU-reserved line wake the SPU like a scalar store
+    // ppu_loader.cpp PPU_VEC_STORE_COH (default 1): stvx / stve*x / stvlx / stvrx / st*brx / dcbz on an SPU-reserved line wake the SPU like a scalar store
     add_option(SEC_PC, "t_vecstorecoh", "Vector stores wake waiting jobs  (accuracy)",
                "On the PS3 any store by the main processor to a memory line a processor job is watching tells that job "
                "at once. The 16-byte vector stores and the cache-line clear did not, so such a job only noticed on its "
