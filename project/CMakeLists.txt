@@ -507,6 +507,7 @@ add_executable(${PROJECT_NAME}
     r3_native_tie.cpp # R3_NATIVE: tie pre-pass family 007867A0
     r3_native_tie_main.cpp # R3_NATIVE: tie main pass families 00788678 / 0078BCCC
     r3_native_tie_far.cpp # R3_NATIVE: far-range tie wrappers 0078D8E8 / 0078E028 / 0078DC88
+    r3_native_shrub.cpp # R3_NATIVE: shrub family 00792D40 / 00799248
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
     ${RECOMP_SOURCES}

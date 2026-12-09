@@ -338,6 +338,8 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
     return true;
 }
 
+#include "ncs_harness_shrub.inc"
+
 int main(int argc, char** argv)
 {
     if (argc < 3) { fprintf(stderr, "usage: ncs_harness <out dir> <EBOOT.elf>\n"); return 2; }
@@ -633,6 +635,8 @@ int main(int argc, char** argv)
         dist(0, 39.0f); dist(1, 30.0f); dist(2, 64.0f);
         recs({{0, A, 0, 0, 0, 0, 0x102}, {0, B, 1, 1, 1, 0, 0x107}, {0, B, 0, 1, 2, 1, 0x107}, {0, A, 1, 2, 3, 0, 0x106}});
         ok &= run(k++, 0x3B, 4, 0x00EF7BF0, func_0078C500);
-    }    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    }
+    shrub_frames(fresh, ok);
+    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }

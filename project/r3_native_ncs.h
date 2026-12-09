@@ -222,5 +222,6 @@ bool tie_blend_3b(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, 
 bool tie_far_06(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_tie_far.cpp */
 bool tie_far_27(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool tie_far_28(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool shrub_pass(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_far(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub.cpp */
 
 } // namespace r3nv
