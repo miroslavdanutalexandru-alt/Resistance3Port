@@ -1065,6 +1065,13 @@ static void register_test_options()
                "now copied together, each to its own slot, in one break. Same values, same picture. Off: one copy and "
                "pass break per object, as before.",
                "RSX_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
+    add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
+               "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
+               "a multisampled image, whose full lookup brings in the newly drawn samples first. 'Send only changed "
+               "textures per draw' keeps its own list of the textures changed since the last hand-over, so nothing "
+               "else can clear it and leave a stale texture on a draw. Same picture. Off: the old checks.",
+               "RSX_TEXFLICKER_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
