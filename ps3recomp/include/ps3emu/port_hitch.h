@@ -214,6 +214,125 @@ static __inline void port_hitch_guest_wait_ctx(const void* ctx, uint32_t lr, int
 }
 
 /* ------------------------------------------------------------------------- */
+/* R3_LABEL_BUBBLE_DIAG=1 (diagnostic only, default off; off = one load and branch at each site): what the
+ * RSX is doing while the frame loop waits on its frame-fence label (R3 label 0x41), and how each FIFO-idle
+ * "bubble" ends. Written by rsx::thread (state, deferred labels, idle polls, bubble ends, NV406E acquire
+ * waits), by SPU DMA / the cellGcm HLE (PUT stamps) and by the frame loop (fence-wait classes); printed every
+ * 5 s as [lbub] by project main.cpp. Times are rdtsc ticks. */
+enum port_lbub_cat {
+    LB_RUN = 0,       /* RSX decoding / executing commands                                   */
+    LB_ACQ,           /* RSX inside an NV406E semaphore acquire                              */
+    LB_IDLE_FENCE,    /* FIFO at PUT, the fence label's release deferred behind ZCULL reports */
+    LB_IDLE_DEFER,    /* FIFO at PUT, other label writes deferred (fence not among them)      */
+    LB_IDLE_NONE,     /* FIFO at PUT, nothing deferred: nothing queued for the RSX to run     */
+    LB_SPIN,          /* FIFO parked on a jump-to-self                                       */
+    LB_COUNT
+};
+typedef struct port_lbub_state {
+    volatile int      on;
+    volatile int64_t  tick_ms;         /* rdtsc ticks per ms (main.cpp calibrates), 0 = not yet  */
+    volatile uint32_t fence_ea;        /* frame loop: label slot its fence waits on            */
+    volatile uint32_t rsx_state;       /* rsx::thread: FIFO::state (0 running 1 empty 2 spinning 3 nop 4 lock 5 paused) */
+    volatile uint32_t rsx_acq;         /* rsx::thread: 1 + label index of the acquire it waits in, 0 = none */
+    volatile uint32_t defer_n;         /* rsx::thread: deferred label writes queued            */
+    volatile uint32_t defer_fence;     /* rsx::thread: fence_ea is among them                  */
+    volatile int64_t  idle_t0;         /* rsx::thread: rdtsc the current bubble began, 0 = running */
+    volatile int64_t  last_poll;       /* rsx::thread: rdtsc of the last idle poll             */
+    volatile int64_t  poll_gap_max;    /* longest gap between two idle polls                   */
+    volatile uint64_t poll_gap_1ms;    /* idle poll gaps >= 1 ms (a hidden sleep in the idle loop) */
+    volatile uint64_t polls;
+    volatile int64_t  hle_put_t;       /* rdtsc of the last cellGcm HLE store to the control PUT */
+    volatile int64_t  spu_put_t;       /* rdtsc of the last SPU DMA store to the control page  */
+    volatile uint64_t spu_ctrl_n;      /* SPU DMA stores to the GCM control page               */
+    volatile uint64_t spu_lab_n;       /* SPU DMA stores to the label page                     */
+    volatile uint64_t spu_fence_n;     /* ... covering the fence label slot                    */
+    volatile uint64_t end_n[3];        /* bubble ends by last PUT writer: 0 PPU guest store, 1 cellGcm HLE, 2 SPU DMA */
+    volatile int64_t  end_lag[3];      /* summed stamp -> RSX resumed (HLE / SPU only)         */
+    volatile int64_t  end_lag_max[3];
+    volatile uint64_t end_spin_n;      /* bubbles that were a jump-to-self park ended by a rewrite */
+    volatile int64_t  end_idle;        /* summed bubble length                                 */
+    volatile int64_t  end_idle_max;
+    volatile uint32_t end_word[4];     /* fifo[GET] (the command run) at the last 4 bubble ends */
+    volatile uint32_t end_word_n;
+    volatile int64_t  cat[LB_COUNT];   /* frame loop: fence-wait time by RSX state (QPC ticks)  */
+    volatile uint64_t cat_n[LB_COUNT];
+    volatile int64_t  acq_t[256];      /* rsx::thread: NV406E acquire wait by label            */
+    volatile uint32_t acq_n[256];
+    volatile uint32_t put_last;        /* rsx::thread: last PUT value the puller read          */
+    volatile uint64_t put_n;           /* PUT advances the puller saw (guest moves between two reads merge) */
+    volatile uint64_t put_bytes;       /* bytes they exposed (moves across a JUMP not counted)  */
+    volatile int64_t  fence_done_t;    /* frame loop: rdtsc its 0x41 fence was seen satisfied   */
+    volatile int64_t  spin_t;          /* fence done -> FIFO reached PUT (the FUN_00734a30 GET==PUT spin) */
+    volatile uint64_t spin_n;
+    volatile int64_t  ppu_wait_t0;     /* frame loop: rdtsc its 0x41 fence wait began, 0 = not waiting */
+    volatile int64_t  overlap_t;       /* RSX idle while the frame loop waits on 0x41 (rdtsc)   */
+    volatile int64_t  drain_t;         /* frame loop: usleep in the FUN_007E5808 GET==PUT drains (QPC) */
+    volatile uint64_t drain_n;
+    volatile int64_t  defidle_t;       /* rsx::thread: FIFO idle with the fence release deferred (rdtsc) */
+} port_lbub_state;
+#ifdef __cplusplus
+__declspec(selectany) port_lbub_state g_port_lbub = {};
+#else
+__declspec(selectany) port_lbub_state g_port_lbub = { 0 };
+#endif
+/* frame loop usleep end (sys_timer.c): guest call site, wait length (QPC ticks); set by project main.cpp */
+typedef void (*port_lbub_sample_fn)(const void* ctx, uint32_t lr, int64_t qpc);
+__declspec(selectany) port_lbub_sample_fn g_port_lbub_sample = 0;
+
+/* rsx::thread, FIFO at PUT (or parked on a jump-to-self) */
+static __inline void port_lbub_idle_poll(uint32_t st)
+{
+    const int64_t t = (int64_t)__rdtsc();
+    if (!g_port_lbub.idle_t0) {
+        g_port_lbub.idle_t0 = t;
+        const int64_t fd = g_port_lbub.fence_done_t;
+        if (fd && t > fd) { g_port_lbub.spin_t = g_port_lbub.spin_t + (t - fd); g_port_lbub.spin_n = g_port_lbub.spin_n + 1; }
+        g_port_lbub.fence_done_t = 0;
+    }
+    else {
+        const int64_t gap = t - g_port_lbub.last_poll;
+        if (gap > g_port_lbub.poll_gap_max) g_port_lbub.poll_gap_max = gap;
+        if (g_port_lbub.tick_ms && gap >= g_port_lbub.tick_ms) g_port_lbub.poll_gap_1ms = g_port_lbub.poll_gap_1ms + 1;
+    }
+    g_port_lbub.last_poll = t;
+    g_port_lbub.polls = g_port_lbub.polls + 1;
+    g_port_lbub.rsx_state = st;
+}
+
+/* rsx::thread, PUT read by the puller */
+static __inline void port_lbub_put_seen(uint32_t put)
+{
+    const uint32_t l = g_port_lbub.put_last;
+    if (put == l) return;
+    g_port_lbub.put_last = put;
+    g_port_lbub.put_n = g_port_lbub.put_n + 1;
+    if (put - l < 0x1000000u) g_port_lbub.put_bytes = g_port_lbub.put_bytes + (put - l);
+}
+
+/* rsx::thread, the puller left the idle state running `word` */
+static __inline void port_lbub_resume(uint32_t word, int was_spin)
+{
+    const int64_t t0 = g_port_lbub.idle_t0;
+    g_port_lbub.rsx_state = 0;
+    if (!t0) return;
+    const int64_t t = (int64_t)__rdtsc(), idle = t - t0;
+    { const int64_t pw = g_port_lbub.ppu_wait_t0; if (pw) g_port_lbub.overlap_t = g_port_lbub.overlap_t + (t - (pw > t0 ? pw : t0)); }
+    const int64_t hs = g_port_lbub.hle_put_t, ss = g_port_lbub.spu_put_t;
+    int w = 0; int64_t st = 0;
+    if (ss > t0 && ss >= hs) { w = 2; st = ss; } else if (hs > t0) { w = 1; st = hs; }
+    g_port_lbub.end_n[w] = g_port_lbub.end_n[w] + 1;
+    if (w) {
+        g_port_lbub.end_lag[w] = g_port_lbub.end_lag[w] + (t - st);
+        if (t - st > g_port_lbub.end_lag_max[w]) g_port_lbub.end_lag_max[w] = t - st;
+    }
+    if (was_spin) g_port_lbub.end_spin_n = g_port_lbub.end_spin_n + 1;
+    g_port_lbub.end_idle = g_port_lbub.end_idle + idle;
+    if (idle > g_port_lbub.end_idle_max) g_port_lbub.end_idle_max = idle;
+    { const uint32_t k = g_port_lbub.end_word_n; g_port_lbub.end_word[k & 3] = word; g_port_lbub.end_word_n = k + 1; }
+    g_port_lbub.idle_t0 = 0;
+}
+
+/* ------------------------------------------------------------------------- */
 /* rsx::thread CPU time by category, only with PORT_HITCH_LOG=1 (PORT_RSX_CPU_PROF: unset = 1 frame in 8;
  * 1 = every frame; N = 1 in N; 0 = off).
  * Exclusive time: the thread is always in exactly one category. Scopes (port_rcpu_scope) switch the current one
