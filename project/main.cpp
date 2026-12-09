@@ -973,12 +973,16 @@ int main(int argc, char** argv)
                                               /* rsx::thread busy vs wait per frame in the [hitch] 5 s line, and every
                                                * long flip split ("[hitch] rsx flip": decode, state, ... vs fifo-idle /
                                                * label / gpu-wait), next to the [spu-jobs] lines: RSX decode vs SPU limit */
-                                              "PORT_HITCH_RSX_SPLIT" };
+                                              "PORT_HITCH_RSX_SPLIT",
+                                              /* [PROF] guest functions of the main thread: which PPU code feeds the
+                                               * 403/406 job waits (sampled every 2 ms, a few % of that thread) */
+                                              "PPU_PROF_SAMPLE" };
         for (const char* k : k_diag)
             if (!(getenv(k) && *getenv(k))) _putenv_s(k, "1");
+        if (!(getenv("PPU_PROF_MS") && *getenv("PPU_PROF_MS"))) _putenv_s("PPU_PROF_MS", "2");
         fprintf(stderr, "[perf-diag] PORT_PERF_DIAG=1: hitch/spike + wait sites, SPU job timing, SPU sched stats, "
                         "renderer profiler, GPU time, frame-time report (+ R3: rsx::thread busy/wait split, SPU wait stats, native-job and "
-                        "job-wait-help counters)\n");
+                        "job-wait-help counters, PPU main-thread sampler)\n");
     }
     g_port_hitch_site_name = r3_wait_site_name;
     g_port_hitch_site_key = r3_wait_site_key;
