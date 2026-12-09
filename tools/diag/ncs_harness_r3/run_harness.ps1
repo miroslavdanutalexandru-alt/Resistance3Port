@@ -35,7 +35,9 @@ $lobj = "$gen\lifted.obj"
 $relift = -not (Test-Path $lobj) -or (Get-Item "$gen\lifted.cpp").LastWriteTime -gt (Get-Item $lobj).LastWriteTime
 # content-keyed objects: a source is recompiled only when it, a header it may see, or the flags changed (mutants
 # rebuild one or two objects instead of all of them)
-$hdr = (@(Get-ChildItem "$Src\*.h", "$here\*.h", "$here\*.inc" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$root\project\r3_native*.h") |
+# (the recompiler / runtime headers too: a relift or a ps3recomp change must not reuse objects built against stale ones)
+$hdr = (@(Get-ChildItem "$Src\*.h", "$here\*.h", "$here\*.inc" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$root\project\r3_native*.h") +
+        @(Get-ChildItem "$root\recompiled\*.h", "$root\ps3recomp\runtime\ppu\*.h", "$root\ps3recomp\include\*.h" -ErrorAction SilentlyContinue) |
     Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA1).Hash }) -join ''
 $keys = @{}
 function Cc($srcf, $obj, $extra) {
