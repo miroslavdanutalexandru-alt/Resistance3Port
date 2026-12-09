@@ -2751,8 +2751,9 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
          * this loop polls. A 1 ms timed sleep is 1-2 ms at best on Windows --
          * per dependent job batch, and a York frame chains many (physics ->
          * collision -> animation -> draw sort), with the main thread asleep
-         * waiting on each. SPURS_KERNEL_SPIN=1 (default) polls with a yield
-         * instead; =0 restores the timed sleep. */
+         * waiting on each. SPURS_KERNEL_SPIN=1 (test, default 0) polls with a
+         * yield instead; 0 = the 1 ms timed sleep, cut short by the HLE
+         * kicks (ReadyCountStore, workload signal, SPURS_TARGETED_WAKE). */
         { static int spin = -1;
           if (spin < 0) { const char* e = getenv("SPURS_KERNEL_SPIN"); spin = e ? atoi(e) : 0; }
           if (spin) {

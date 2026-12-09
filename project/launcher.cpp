@@ -960,6 +960,17 @@ static void register_test_options()
                "long idle waits (where spinning never helps) switch the spin off for the short hand-offs between jobs "
                "403 and 406 too, so they pay a Windows wake-up again. Only the timing changes. Off: one decision per lane.",
                "PORT_SPU_LR_SPIN_SITE", { {"Off", ""}, {"On", "1"} }, 0);
+    // cellSpurs.c SPURS_KERNEL_SPIN=1 (test, default 0): the SPURS coordinator polls with a yield instead of a 1 ms sleep
+    add_option(SEC_PC, "t_spurskspin", "Job scheduler busy polling  (performance test)",
+               "The thread that hands new work to the processor jobs normally checks for it about once per millisecond. "
+               "On: it checks continuously, so work the game posts without telling it starts sooner. Uses more CPU "
+               "while the game runs. Only the timing changes.",
+               "SPURS_KERNEL_SPIN", { {"Off", ""}, {"On", "1"} }, 0);
+    // cellSpurs.c SPURS_IDLE_BACKOFF_MAX=0 (test, default 4): idle-polled workloads are re-polled on every pass
+    add_option(SEC_PC, "t_spursbackoff", "Job scheduler without idle back-off  (performance test)",
+               "Job lists with nothing to do are normally checked less and less often (up to about 16 ms apart). "
+               "On: they are checked on every pass. Only the timing changes.",
+               "SPURS_IDLE_BACKOFF_MAX", { {"Off", ""}, {"On", "0"} }, 0);
     // sys_timer.c R3_JOBWAIT_HELP (napping SPU pollers woken by the store they wait for / the game thread's job wait)
     add_option(SEC_PC, "t_jobhelp", "Wake waiting jobs early  (performance)",
                "The game thread often waits for processor jobs that are themselves waiting for new data and take short naps "
