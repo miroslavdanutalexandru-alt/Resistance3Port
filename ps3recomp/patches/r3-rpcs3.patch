@@ -7086,10 +7086,10 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..2824e05 100644
+index 7cb1137..4ed1b84 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-@@ -3,22 +3,101 @@
+@@ -3,22 +3,110 @@
  #include "nv47_sync.hpp"
  
  #include "Emu/RSX/RSXThread.h"
@@ -7105,7 +7105,7 @@ index 7cb1137..2824e05 100644
  {
  	namespace nv406e
  	{
-+		static int r3_frame_label_fast()
++		int r3_frame_label_fast()
 +		{
 +			static const int v = []
 +			{
@@ -7116,6 +7116,15 @@ index 7cb1137..2824e05 100644
 +				return m;
 +			}();
 +			return v;
++		}
++
++		bool r3_label_queued(context* ctx, u32 address)
++		{
++			for (const auto& d : RSX(ctx)->m_r2_deferred_labels)
++			{
++				if (d.address == address) return true;
++			}
++			return false;
 +		}
 +
 +		// R3_SEMWAIT_ZCULL (default 1, 0 = off): while an acquire waits, keep retiring the queued ZCULL/report writes.
@@ -7191,7 +7200,7 @@ index 7cb1137..2824e05 100644
  		}
  
  		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
-@@ -38,8 +117,27 @@ namespace rsx
+@@ -38,8 +126,30 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
@@ -7199,7 +7208,10 @@ index 7cb1137..2824e05 100644
 +			// A queued release to this label can sit behind a stale value that already equals arg (label reset /
 +			// SPU clear, R3 label 77); passing on it would let that release land after the RSX moved on.
 +			RSX(ctx)->r2_poll_deferred_labels(false);
-+			if (RSX(ctx)->r2_has_deferred_labels())
++			// R3_FRAME_LABEL_FAST=1: an acquire that already passes and has no queued release to its own label does not
++			// wait for the GPU (front end on real HW; 12-09 B run: ~6 ms blocking drains here once the RSX stopped idling)
++			if (RSX(ctx)->r2_has_deferred_labels() &&
++				!(r3_frame_label_fast() == 1 && sema == arg && !r3_label_queued(ctx, addr)))
 +			{
 +				RSX(ctx)->r2_poll_deferred_labels(true);
 +			}
@@ -7219,7 +7231,7 @@ index 7cb1137..2824e05 100644
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +147,39 @@ namespace rsx
+@@ -49,13 +159,39 @@ namespace rsx
  
  				return;
  			}
@@ -7263,7 +7275,7 @@ index 7cb1137..2824e05 100644
  
  			while (sema != arg)
  			{
-@@ -71,6 +195,46 @@ namespace rsx
+@@ -71,6 +207,46 @@ namespace rsx
  					break;
  				}
  
@@ -7310,7 +7322,7 @@ index 7cb1137..2824e05 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +253,15 @@ namespace rsx
+@@ -89,6 +265,15 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -7326,7 +7338,7 @@ index 7cb1137..2824e05 100644
  						break;
  					}
  				}
-@@ -106,6 +279,14 @@ namespace rsx
+@@ -106,6 +291,14 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -7341,7 +7353,7 @@ index 7cb1137..2824e05 100644
  			RSX(ctx)->fifo_wake_delay();
  			RSX(ctx)->performance_counters.idle_time += (get_system_time() - start);
  		}
-@@ -146,6 +327,26 @@ namespace rsx
+@@ -146,6 +339,24 @@ namespace rsx
  				arg = 1;
  			}
  
@@ -7356,9 +7368,7 @@ index 7cb1137..2824e05 100644
 +				fast && (addr == ctx->fw.label_addr + 0x400 || addr == ctx->fw.label_addr + 0x410) &&
 +				(fast == 1 || !(RSX(ctx)->zcull().has_pending() && RSX(ctx)->zcull().r2_has_critical())))
 +			{
-+				bool same_queued = false;
-+				for (const auto& d : RSX(ctx)->m_r2_deferred_labels) same_queued |= (d.address == addr);
-+				if (!same_queued)
++				if (!r3_label_queued(ctx, addr))
 +				{
 +					util::write_gcm_label<false, false>(ctx, reg, addr, arg);
 +					return;
@@ -7506,10 +7516,10 @@ index e6f0a4b..b40b2eb 100644
  				util::write_gcm_label<true, true>(ctx, reg, addr, arg);
  			}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-index 11910b8..eff0d05 100644
+index 11910b8..b5d84f9 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-@@ -3,9 +3,31 @@
+@@ -3,27 +3,94 @@
  #include "util/types.hpp"
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/Host/MM.h"
@@ -7540,8 +7550,15 @@ index 11910b8..eff0d05 100644
 +
  namespace rsx
  {
++	namespace nv406e
++	{
++		int r3_frame_label_fast(); // R3PORT R3_FRAME_LABEL_FAST mode (nv406e.cpp)
++		bool r3_label_queued(context* ctx, u32 address);
++	}
++
  	namespace util
-@@ -14,16 +36,55 @@ namespace rsx
+ 	{
+ 		template <bool FlushDMA, bool FlushPipe>
  		static void write_gcm_label(context* ctx, u32 type, u32 address, u32 data)
  		{
  			// Ensure atomic seq-cst memory ordering for FIFO GET updates
@@ -7598,7 +7615,7 @@ index 11910b8..eff0d05 100644
  					// It's a no-op to write the same value (although there is a delay in real-hw so it's more accurate to allow GPU label in this case)
  					// There is no possible way for the guest to know that the label has been processed so we can skip MM sync here.
  					return;
-@@ -41,6 +102,20 @@ namespace rsx
+@@ -41,6 +108,20 @@ namespace rsx
  						g_fxo->get<rsx::dma_manager>().sync();
  					}
  
@@ -7619,12 +7636,15 @@ index 11910b8..eff0d05 100644
  					if constexpr (FlushPipe)
  					{
  						// Syncronization point, may be associated with memory changes without actually changing addresses
-@@ -58,8 +133,18 @@ namespace rsx
+@@ -58,8 +139,21 @@ namespace rsx
  					return;
  				}
  			}
-+			else if (RSX(ctx)->r2_has_deferred_labels())
++			else if (RSX(ctx)->r2_has_deferred_labels() &&
++				!(nv406e::r3_frame_label_fast() == 1 && !nv406e::r3_label_queued(ctx, address)))
 +			{
++				// R3_FRAME_LABEL_FAST=1: the flip semaphore (NV406E, front end on real HW) may pass queued back-end labels
++				// unless one of them targets the same address (12-09 B run: ~6 ms GPU wait here every frame)
 +				// R2PORT: keep label order; the flip semaphore lands after the queued labels
 +				RSX(ctx)->r2_poll_deferred_labels(true);
 +			}
