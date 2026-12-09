@@ -50,7 +50,7 @@ for ($k = 0; $k -lt $muts.Count; $k++) {
     $out = & powershell -NoProfile -File "$here\run_harness.ps1" -NoExtract -Src $mutdir 2>&1 | Out-String
     $rc = $LASTEXITCODE
     $total++
-    $ok = $rc -ne 0
+    $ok = $rc -ne 0 -and $out -match '\| FAIL |run\(s\) differ'
     if ($ok) { $caught++ }
     $line = ($out -split "`n" | Where-Object { $_ -match '^Result:|MISMATCH|FAIL' } | Select-Object -First 1)
     $rows += ('{0,2} {1,-7} {2} :: {3}' -f $k, ($(if ($ok) { 'caught' } else { 'MISSED' })), $m[3], "$line".Trim())
