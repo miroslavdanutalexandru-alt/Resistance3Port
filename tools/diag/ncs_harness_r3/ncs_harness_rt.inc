@@ -392,8 +392,9 @@ template <class Fresh> static void rt12_frames(Fresh fresh, bool& ok)
     { Rt12Opt r; r.pcur = 0x01000000; r.pres = 0x10; run(r); }
     /* 376: the downsample chain ([G+4]): unsupported */
     { Rt12Opt r; r.g4 = 1; run(r); }
-    /* 377: ring FPs (08E4 unpredicted), a 25-bit x (vcfux rounding), w > 0xFFFF (the u16 quad corner), z = -0 */
-    { Rt12Opt r; r.ring = true; r.x = 0x1000001; r.w = 0x10101; r.h = 3; r.z = 0x80000000u; run(r); }
+    /* 377: ring FPs (08E4 unpredicted), a 25-bit x (vcfux rounding), w > 0xFFFF (the u16 quad corner), z = -0, MSAA
+       bits 0x8 only (the & 0xF test) */
+    { Rt12Opt r; r.aa = 8; r.ring = true; r.x = 0x1000001; r.w = 0x10101; r.h = 3; r.z = 0x80000000u; run(r); }
     /* 378: w / h = 0 (log2 of 0, 1 / 0 in the mapping), the blur pass */
     { Rt12Opt r; r.w = 0; r.h = 0; r.x = 7; r.g38 = 1; run(r); }
 }

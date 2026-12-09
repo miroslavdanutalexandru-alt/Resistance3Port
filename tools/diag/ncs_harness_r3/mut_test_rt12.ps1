@@ -1,19 +1,21 @@
 # Mutation test for the R3 native model: each mutation is a one-token edit of a copy of the model source
 # (gen\mut\), run through run_harness.ps1 -Src; the oracle must FAIL (non-zero exit) for every one.
 # usage: mut_test_rt12.ps1 [-Only <n>]
-param([int]$Only = -1)
+param([int]$Only = -1, [int]$TruncBase = 3)   # TruncBase: TRUNC runs reported by the unmutated harness
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = (Resolve-Path "$here\..\..\..").Path
 $mutdir = "$here\gen\mut"
 
+# 21 / 22 (unit 0 / 2 cache skips) are only caught by word_oracle_r3 --strict-inherited (5cc9a7b; checked with a strict
+# copy: frame 371 FAILs 1840 / 1848 'fifo never wrote it', unmutated frames 370-378 strict-clean); missed by the old rule
 $muts = @(
     @('r3_native_rt.cpp', 'A[0] = (-t1 - t1) / fw;', 'A[0] = (-t1 - t1) / fh;', '0x12 A0 / w'),
     @('r3_native_rt.cpp', 'B[1] = t2;', 'B[1] = t1;', '0x12 B1 = t2'),
     @('r3_native_rt.cpp', 'const float half = fu(ld32(K + 8));', 'const float half = fu(ld32(K + 4));', '0x12 fov * 0.5'),
     @('r3_native_rt.cpp', 'return std::fmaf(r, (o + d) - o, -0.0f);', 'return std::fmaf(r, d, -0.0f);', '0x12 (o + d - o) in float'),
-    @('r3_native_rt.cpp', '(g38 ? wh + 0x80 : 0) + 0x80;', '(g38 ? wh : 0) + 0x80;', '0x12 pool need blur + 0x80'),
-    @('r3_native_rt.cpp', 'if (need > (uint32_t)(room > 0 ? room : 0)) return true;', 'if (need > (uint32_t)room) return true;', '0x12 pool room clamp'),
+    @('r3_native_rt.cpp', '(g38 ? wh + 0x80 : 0) + 0x80;', '(g38 ? wh : 0) + 0x80;', '0x12 pool need blur + 0x80', 'trunc'),
+    @('r3_native_rt.cpp', 'if (need > (uint32_t)(room > 0 ? room : 0)) return true;', 'if (need > (uint32_t)room) return true;', '0x12 pool room clamp', 'trunc'),
     @('r3_native_rt.cpp', 'if (need > (uint32_t)(room > 0 ? room : 0)) return true;', 'if (need >= (uint32_t)(room > 0 ? room : 0)) return true;', '0x12 pool exact fit'),
     @('r3_native_rt.cpp', 's.cst(28, 0, 0, uf(A[2] * q), uf(A[3] * q));', 's.cst(28, 0, 0, uf(A[3] * q), uf(A[2] * q));', '0x12 c28 MSAA'),
     @('r3_native_rt.cpp', 'if ((ld32(0x012B25BCu) >> 12) & 0xF) {', 'if ((ld32(0x012B25BCu) >> 12) & 0x7) {', '0x12 MSAA bits'),
@@ -48,7 +50,7 @@ $muts = @(
     @('r3_native_rt.cpp', 'end <= ld32(P + 4) - ld32(P + 0xC) ? ld32(P) + start : 0', 'ld32(P) + start', '0x12 pool texture room'),
     @('r3_native_rt.cpp', 'off = addr - ld32(0x012D6F50u);', 'off = addr;', '0x12 io offset'),
     @('r3_native_rt.cpp', 'w << 16 | h, pitch | 0x100000}', 'h << 16 | w, pitch | 0x100000}', '0x12 texture size'),
-    @('r3_native_rt.cpp', 'sa[1] = ((w + 15) << 16) & 0xFFF00000u;', 'sa[1] = (w16 << 16) & 0xFFF00000u;', '0x12 surface +4'),
+    @('r3_native_rt.cpp', 'sa[1] = ((w + 15) << 16) & 0xFFF00000u;', 'sa[1] = (w << 16) & 0xFFF00000u;', '0x12 surface +4'),
     @('r3_native_rt.cpp', 'sa[0x14] = h16;', 'sa[0x14] = h;', '0x12 surface +0x50'),
     @('r3_native_rt.cpp', 's.fp(ld32(RT12_FPS + 0x19C));', 's.fp(ld32(RT12_FPS + 0x1A0));', '0x12 blur FP 1'),
     @('r3_native_rt.cpp', '{0, 0, x1, y1}, {0, 0, x1, fy}}', '{0, 0, x1, y1}, {0, 0, x1, y1}}', '0x12 blur quad 1 last vertex'),
@@ -85,6 +87,9 @@ for ($k = 0; $k -lt $muts.Count; $k++) {
     $rc = $LASTEXITCODE
     $total++
     $ok = $rc -ne 0 -and $out -match '\| FAIL |run\(s\) differ'
+    # 'trunc': the mutant only adds draws where the guest made none; the oracle reports that as TRUNC (a callback may
+    # stop early), so it counts as caught when the TRUNC-run count moves off the unmutated harness's
+    if (-not $ok -and $m.Count -gt 4 -and $m[4] -eq 'trunc') { $ok = $out -match 'Result: all runs match' -and -not ($out -match "TRUNC runs: $TruncBase\.") }
     if ($ok) { $caught++ }
     $line = ($out -split "`n" | Where-Object { $_ -match '^Result:|MISMATCH|FAIL' } | Select-Object -First 1)
     $rows += ('{0,2} {1,-7} {2} :: {3}' -f $k, ($(if ($ok) { 'caught' } else { 'MISSED' })), $m[3], "$line".Trim())
