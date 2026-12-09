@@ -1133,12 +1133,14 @@ static void register_test_options()
                "frame. On: that memory is kept and reused. Same reports, same picture. Off: freed and requested every time (old).",
                "RSX_ZCULL_RECYCLE", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
     // RSXFIFO.cpp run_FIFO + port_fifo_direct.h: settings-only command packets written straight into the renderer state (RSX_FIFO_DIRECT)
-    add_option(SEC_PC, "t_fifodirect", "Direct renderer command path  (performance, test)",
+    // default on since wip/r3-rsx-state (new key: a saved t_fifodirect= was the old default Off); RSX_FIFO_DIRECT_GUARD self-check
+    add_option(SEC_PC, "t_fifodirect2", "Direct renderer command path  (performance, test)",
                "Most of the game's graphics command packets only store a setting. On: such a packet is written "
                "straight into the renderer's state in one step, and filler (NOP) words no longer send the renderer "
-               "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
+               "back to its main loop. Every other command takes the normal path, and one packet in 256 is checked "
+               "against it (the direct path turns itself off if they ever differ). Off: every packet goes through "
                "the full command reader (old).",
-               "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+               "RSX_FIFO_DIRECT", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // port_guest_kick.h: RSX label / report / REF / flip / GET-reached-PUT writes wake parked guest polls (RSX_LABEL_KICK,
     // default on since r3-rsx-wake; load_settings migrates files without labelkick_default=)
     add_option(SEC_PC, "t_labelkick", "Wake the game when the renderer signals  (performance, test)",
@@ -1172,6 +1174,13 @@ static void register_test_options()
                "visibility counts are estimated instead of waiting for the graphics card each frame (no effect on "
                "6+ cores). Off: exact counts on every CPU, as before.",
                "PORT_SCARCE_ZCULL_APPROX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r2rsx_bridge.cpp: RSX_ZCULL_COUNT=approx on every CPU (RPCS3 "ZCULL Accuracy: Approximate", #15928); A/B test, default off
+    add_option(SEC_PC, "t_zcullcount", "Approximate visibility counts on every CPU (test)",
+               "Test switch for a speed comparison. On: light / flare / object visibility counts are \"any pixel visible\" "
+               "instead of exact pixel counts on every CPU, as RPCS3's ZCULL Accuracy: Approximate (relaxed order kept). "
+               "Not exact: flares can show at full strength through wall gaps and fewer hidden objects are skipped. "
+               "Off (default): exact counts.",
+               "RSX_ZCULL_COUNT", { {"Off  (exact, default)", ""}, {"On  (approximate, test)", "approx"} }, 0, {}, "rpcs3");
     // stubs.cpp (#33): chapter-end fios wait escape (func_00922304 hook)
     // spu_channels.c spu_overlay_note_get: a small SPU DMA read looks up its source address instead of checking all 33 code entries (SPU_OVL_GET_FAST)
     add_option(SEC_PC, "t_ovlget_fast", "Faster SPU memory reads  (performance, test)",
