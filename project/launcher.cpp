@@ -1528,7 +1528,7 @@ static void register_test_options()
                "The graphics thread hands each object's motion-vector work to a helper thread and waits for it. The helper "
                "ran at normal priority, below the game's own threads, so in busy scenes (thousands of draws a frame) "
                "it could be pushed off its core while the graphics thread sat waiting for it. On: the helper runs one "
-               "level above the graphics thread. Off: normal priority, as before.",
+               "level above the graphics thread (at most above normal) while it works, on processors with 8 or more threads. Off: normal priority, as before.",
                "RSX_LANE_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp om_lane_join_slow: RSX_LANE_STEAL (a join runs a lane job the helper has not started)
     add_option(SEC_PC, "t_lanesteal", "Faster busy scenes: no waiting for an idle helper  (performance)",
