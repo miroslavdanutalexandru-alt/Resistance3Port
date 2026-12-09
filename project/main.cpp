@@ -898,6 +898,49 @@ static void r3_renderer_migrate(void)
     if (const char* fsr = getenv("RSX_FSR"); fsr && !strcmp(fsr, "3")) _putenv("RSX_FSR=1");
 }
 
+#include "ps3emu/port_hitch.h"   /* g_port_hitch_site_name / g_port_hitch_site_key: named wait sites */
+/* R3 frame-loop guest wait sites, "class:name" in the [hitch] top field (as R2's [spike] cause).
+ * Sources: Ghidra of FUN_00734a30 (frame kick), func_0073439C (label 0x41 fence), func_007E5808
+ * (GET != PUT drain), func_0082C190 (SpuJob::SyncJob), r3_hot.cpp r3_occ_wait; PERF_R23 Q47. */
+struct r3_site { uint32_t key; const char* name; };
+static const r3_site k_r3_job_handles[] = {   /* FUN_0082be20 submit handle -> job (FUN_0082c190(&handle) waits) */
+    { 0x00F23F70u, "spu:job-wait:igMobyBsphereUpdate" }, { 0x00FE90C0u, "spu:job-wait:igCaustics" },
+    { 0x00F1F050u, "spu:job-wait:igAnimVert" },          { 0x0125CBA0u, "spu:job-wait:igBucketer" },
+    { 0x00F243E8u, "spu:job-wait:igRenderMats" },        { 0x00FF42C0u, "spu:job-wait:igDiffuseCubeMaps" },
+    { 0x00F1EFF0u, "spu:job-wait:igAnim" },              { 0x00F1F100u, "spu:job-wait:igCollBroad" },
+    { 0x00F1F108u, "spu:job-wait:igCollNarrow" },        { 0x00F1F210u, "spu:job-wait:igDynamicJoint" },
+    { 0x00F23D30u, "spu:job-wait:igLooseAtt" },          { 0x00FE9938u, "spu:job-wait:igR2O" },
+    { 0x00FF4578u, "spu:job-wait:igNav" },               { 0x00FF4BA0u, "spu:job-wait:igPhysManifold" },
+    { 0x00F23F50u, "spu:job-wait:igMobyConsts" },        { 0x00FED010u, "spu:job-wait:igGuppyConsts" },
+};
+static const char* r3_wait_site_name(uint32_t key)
+{
+    for (const r3_site& s : k_r3_job_handles) if (s.key == key) return s.name;
+    switch (key) {
+    case 0x00734BB0u: case 0x00734DE4u:                  /* FUN_00734a30: end-of-frame fence on label 0x41 */
+    case 0x0073C138u: case 0x0073C30Cu: case 0x0073C4A4u: return "rsx:frame-label";
+    case 0x00274E64u: return "rsx:occlusion-report";     /* r3_occ_wait (func_0074EAB0) */
+    case 0x0077F7FCu: case 0x0077F884u:                  /* FUN_0077f4b4: drain, side list, kick, drain */
+    case 0x00734D7Cu: case 0x007354F4u: case 0x007C9134u: case 0x007C9234u: case 0x006EF908u: case 0x006F5A24u:
+    case 0x0074BA7Cu: case 0x0073C4DCu: case 0x0073C554u: case 0x0077DCD4u: case 0x0077DCE4u: case 0x003E1010u:
+    case 0x0073C26Cu: case 0x003E1114u: case 0x0073C42Cu: case 0x003E13D0u: case 0x003E1470u: case 0x003E6D78u:
+    case 0x003E7074u: case 0x003E66DCu: return "rsx:fifo-drain";   /* func_007E5808 callers: GET != PUT */
+    case 0x0082C340u: case 0x0082C35Cu: return "spu:job-wait";     /* func_0082C190, handle not in the table */
+    default: return nullptr;
+    }
+}
+/* At the shared job-wait usleep (lr 0x0082C340, r30 = 0x01338780, r31 = &handle; the r3_jobwait_watch
+ * guards) a known handle keys the wait by job instead of the one call site. */
+static uint32_t r3_wait_site_key(const void* vctx, uint32_t lr)
+{
+    if (lr != 0x0082C340u) return 0;
+    const ppu_context* ctx = (const ppu_context*)vctx;
+    if ((uint32_t)ctx->gpr[30] != 0x01338780u) return 0;
+    const uint32_t h = (uint32_t)ctx->gpr[31];
+    for (const r3_site& s : k_r3_job_handles) if (s.key == h) return h;
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) {
@@ -937,6 +980,8 @@ int main(int argc, char** argv)
                         "renderer profiler, GPU time, frame-time report (+ R3: rsx::thread busy/wait split, SPU wait stats, native-job and "
                         "job-wait-help counters)\n");
     }
+    g_port_hitch_site_name = r3_wait_site_name;
+    g_port_hitch_site_key = r3_wait_site_key;
     port_cpu_profile_init();
     /* [cores]: the physical-core count (PORT_CORE_SCARCE, PORT_CORE_SCARCE_BELOW), reported at start-up
      * as in the Fall of Man port, where it picks the RSX frame clock's idle wait. */
