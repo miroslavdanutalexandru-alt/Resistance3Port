@@ -72,6 +72,14 @@ const Family k_families[] = {
     { 0x0076B9C8u, fixed_geom_cond }, /* fixed geometry, conditional render, bucket 0x40 */
     { 0x0072B870u, list_quads },    /* list family (QUADS), bucket 0xA */
     { 0x007E4D08u, particles },     /* particles, bucket 0x58 */
+    { 0x007D1BF8u, moby_prepass },  /* moby pre-pass, buckets 8 / 0xF / 0x14 (r3_native_moby.cpp) */
+    { 0x007D37A4u, moby_main },     /* moby main pass, bucket 0x2A */
+    { 0x007D4220u, moby_blend },    /* moby blended pass, bucket 0x3C */
+    { 0x00788678u, tie_main_23 },   /* tie main pass, bucket 0x23 (r3_native_tie_main.cpp) */
+    { 0x0078BCCCu, tie_main_24 },   /* tie main pass, bucket 0x24 */
+    { 0x0078D8E8u, tie_far_06 },    /* far-range tie wrappers: bucket 6 (pre-pass) (r3_native_tie_far.cpp) */
+    { 0x0078E028u, tie_far_27 },    /* bucket 0x27 (main 0x23) */
+    { 0x0078DC88u, tie_far_28 },    /* bucket 0x28 (main 0x24) */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }

@@ -317,6 +317,51 @@ void ps3_guest_mem_notify(uint32_t ea)
     }
 }
 void (*volatile g_guest_mem_notify)(uint32_t ea) = ps3_guest_mem_notify;
+/* ps3_guest_mem_park (ps3_waitstat.h): a native poll (R3 occ_native_wait, project\r3_hot.cpp) parks on the same
+ * block event as the PS3_USLEEP_PARK path, so RSX_LABEL_KICK wakes it when the report lands instead of on its
+ * next ~30 us timer lap (in practice 0.5 ms or more on a loaded CPU). Ordering as in the usleep path: the waiter
+ * arms, then re-reads the sequence and *nz; the writer stores, fences, then reads the armed flags. */
+int ps3_guest_mem_park(const volatile uint64_t* nz, uint32_t usec)
+{
+#ifdef _WIN32
+    static PS3_TLS long t_ps = -1;
+    static PS3_TLS HANDLE t_pt;
+    if (t_ps == -1) {
+        t_ps = -2;
+        long i;
+        for (;;) {
+            i = s_blk_used;
+            if (i >= USLEEP_BLOCK_SLOTS || InterlockedCompareExchange(&s_blk_used, i + 1, i) == i) break;
+        }
+        if (i < USLEEP_BLOCK_SLOTS) {
+            HANDLE ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+            t_pt = CreateWaitableTimerExW(NULL, NULL, 0x00000001u /* MANUAL_RESET */ | 0x00000002u /* HIGH_RESOLUTION */,
+                                          0x1F0003u /* TIMER_ALL_ACCESS */);
+            if (ev && t_pt) { s_blk_ev[i] = ev; MemoryBarrier(); t_ps = i; }
+        }
+    }
+    if (t_ps < 0) return -1;
+    InterlockedIncrement(&s_mem_waiters);
+    const long seq0 = g_guest_mem_seq;
+    if (ps3_mem_notify_coalesce()) InterlockedExchange(&s_mem_armed, 1);   /* after the snapshot */
+    InterlockedExchange(&s_blk_armed[t_ps], 1);
+    InterlockedIncrement(&s_blk_waiters);
+    int r = 1;
+    if (g_guest_mem_seq == seq0 && !*nz) {
+        LARGE_INTEGER due; due.QuadPart = -((LONGLONG)usec * 10);
+        SetWaitableTimer(t_pt, &due, 0, NULL, NULL, FALSE);
+        HANDLE hs[2] = { s_blk_ev[t_ps], t_pt };
+        r = WaitForMultipleObjects(2, hs, FALSE, 5) == WAIT_OBJECT_0;
+    }
+    InterlockedDecrement(&s_blk_waiters);
+    if (!InterlockedExchange(&s_blk_armed[t_ps], 0)) WaitForSingleObject(s_blk_ev[t_ps], 0);   /* drop a late SetEvent */
+    InterlockedDecrement(&s_mem_waiters);
+    return r;
+#else
+    (void)nz; (void)usec;
+    return -1;
+#endif
+}
 /* Plain SPU DMA PUTs (spu_dma.h). PS3_USLEEP_NOTIFY covered only SPU atomics
  * (PUTLLC/PUTLLUC); a job kernel that reports completion with a plain PUT left
  * the PPU poll (R2's job wait at 0x006B8D3C: usleep(128)) sleeping out its
@@ -836,7 +881,7 @@ int64_t sys_timer_usleep(ppu_context* ctx)
         }
         if (ws) { LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
                   ws->long_n++; ws->long_qpc += (unsigned long long)(t1.QuadPart - ws_t0.QuadPart);
-                  port_hitch_guest_wait((uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
+                  port_hitch_guest_wait_ctx(ctx, (uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
     } else if (usec > 0) {
         /* Sub-millisecond sleep. Sleep()/waitable timers round up to the
          * ~0.5-1 ms scheduler quantum, far too coarse for a guest that relies
@@ -953,7 +998,7 @@ int64_t sys_timer_usleep(ppu_context* ctx)
         }
         if (ws) { LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
                   ws->short_n++; ws->short_qpc += (unsigned long long)(t1.QuadPart - ws_t0.QuadPart);
-                  port_hitch_guest_wait((uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
+                  port_hitch_guest_wait_ctx(ctx, (uint32_t)ctx->lr, t1.QuadPart - ws_t0.QuadPart); }
     }
 #else
     if (usec > 0) {

@@ -44,8 +44,8 @@ static inline __m256i dup128(u128 v)
 }
 /* PS3_SPU_ACCURATE_XFLOAT (default on): xf_in keeps exponent-255 operands and
  * the mode 4 / 6 ops go through xa_fma / xa_fnms, which add the helpers'
- * rare-lane guard (exact lane redo when an operand or the result has
- * |x| >= FLT_MAX), as the lifted spu_fma / spu_fnms do. Modes 8 / 9 (level 2,
+ * rare-lane guard (exact lane redo when the result has |x| >= FLT_MAX, which
+ * any exponent-255 operand forces), as the lifted spu_fma / spu_fnms do. Modes 8 / 9 (level 2,
  * off by default) still assume clamped operands and decline in accurate mode.
  * Off: xf_in clamps (old behaviour) and the guard's cold path is a no-op. */
 static inline __m256 xf_in(__m256i x) { return spu__xf8_in(x); }
