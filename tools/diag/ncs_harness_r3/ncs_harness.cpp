@@ -90,6 +90,9 @@ void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd);
 void func_007867A0(ppu_context* ctx);
 void func_00788678(ppu_context* ctx);
 void func_0078BCCC(ppu_context* ctx);
+void func_0078D8E8(ppu_context* ctx);
+void func_0078E028(ppu_context* ctx);
+void func_0078DC88(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -559,6 +562,33 @@ int main(int argc, char** argv)
         inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 0, 3, 4, 0xFFFF, 0);
         recs({{0, A, 0, 0, 0, 0, 0x06}, {0, A, 0, 1, 1, 1, 0x02}});
         ok &= v ? run(k++, 0x24, 2, 0x00EF7BE8, func_0078BCCC) : run(k++, 0x23, 2, 0x00EF7BC8, func_00788678);
+    }
+    /* 107-109: the far-range wrappers (bucket 6 0078D8E8 -> 007867A0, 0x27 0078E028 -> 00788678, 0x28 0078DC88 ->
+       0078BCCC): viewport / clip / scale from cfg2 +0x20..0x34 / +0x48 (k = [0x0078D8E0] = 0.5 in the image: the products are exact) */
+    auto far_cfg = [&](uint32_t v) {
+        W32(CFG2 + 0x20, 3 + v); W32(CFG2 + 0x24, 5 + 2 * v); W32(CFG2 + 0x30, 957 - v); W32(CFG2 + 0x34, 701 + 3 * v);
+        W32(CFG2 + 0x48, fbits(0.9921875f - 0.0703125f * v));
+    };
+    {
+        Opt o; o.ring_fp = false; fresh(o); far_cfg(0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x30, 8);
+        inst(0, false, 0, 0, 4); inst(1, false, 1, 3, 5);
+        recs({{0, A, 0, 0, 0, 1, 0}, {0, B, 1, 1, 1, 0, 0}, {6, A, 0, 0, 2, 2, 0}, {1, B, 0, 1, 3, 0, 0}});
+        ok &= run(k++, 0x06, 4, 0x00EF7C00, func_0078D8E8);
+    }
+    {
+        Opt o; fresh(o); main_setup(false); far_cfg(1);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 3, 1, 5, 3, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {2, B, 1, 1, 1, 1, 0x06}, {0, B, 0, 0, 2, 0, 0x11}});
+        ok &= run(k++, 0x27, 3, 0x00EF7C10, func_0078E028);
+    }
+    {
+        Opt o; fresh(o); main_setup(false); far_cfg(2);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 3, 1, 5, 3, 0x6);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {0, B, 1, 1, 1, 1, 0x16}, {0, A, 0, 0, 2, 0, 0x04}});
+        ok &= run(k++, 0x28, 3, 0x00EF7C08, func_0078DC88);
     }
     moby_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);

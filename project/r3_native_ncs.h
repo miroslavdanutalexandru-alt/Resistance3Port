@@ -220,5 +220,8 @@ bool moby_main(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs
 bool moby_blend(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool tie_main_23(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie_main.cpp */
 bool tie_main_24(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool tie_far_06(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_tie_far.cpp */
+bool tie_far_27(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool tie_far_28(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 
 } // namespace r3nv

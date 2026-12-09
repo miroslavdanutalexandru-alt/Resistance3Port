@@ -24,7 +24,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 00788678 0078BCCC 007D1BF8 007D37A4 007D4220
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 007D1BF8 007D37A4 007D4220
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -41,9 +41,10 @@ clang-cl $flags -I"$Src" $inc /c "$Src\r3_native.cpp" /Fo"$gen\r3_native.obj" ||
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie.cpp" /Fo"$gen\r3_native_tie.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_moby.cpp" /Fo"$gen\r3_native_moby.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie_main.cpp" /Fo"$gen\r3_native_tie_main.obj" || exit /b 1
+clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie_far.cpp" /Fo"$gen\r3_native_tie_far.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\pixel_replay.cpp" /Fo"$gen\pixel_replay.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_moby.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$gen\r3_native_moby.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
