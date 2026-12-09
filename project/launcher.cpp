@@ -1480,6 +1480,19 @@ static void register_test_options()
                "For the freeze at the end of the Mississippi chapter: logs a [levelend] line to logs\\run.log each "
                "time the game waits more than 5 seconds for the level to finish. Off: nothing is logged.",
                "R3_LEVELEND_DIAG", { {"Off", ""}, {"On", "1"} }, 0);
+    // r3_fifodiff.cpp: FIFO-diff capture for the native-renderer research (tmp NATIVE_RE.md §14)
+    add_option(SEC_PC, "fifodiff", "FIFO-diff capture  (renderer research)",
+               "For one research run only, then turn it Off again. Press the Pause key in the game (for example in a "
+               "big fight) and the next 3 frames are recorded to logs\\fifodiff: the graphics commands each part of "
+               "the scene drawing wrote, next to the game data they came from (20-100 MB per frame). The game "
+               "stutters for a moment while a frame is written. Send the whole logs\\fifodiff folder (zipped) and "
+               "logs\\run.log. Changes nothing on screen. Off: nothing recorded.",
+               "R3_FIFO_DIFF", { {"Off", ""}, {"On  (Pause key records 3 frames)", "1"} }, 0);
+    // r3_native.cpp: native renderer, Sprint 1 (tmp NATIVE_RE.md §14)
+    add_option(SEC_PC, "native_r", "Native renderer  (experimental, in development)",
+               "Work in progress on a faster native graphics path. Nothing is drawn natively yet. \"Markers\" only "
+               "tags the game's scene drawing. Changes nothing on screen. Off: the normal renderer, nothing changed.",
+               "R3_NATIVE", { {"Off", ""}, {"Markers", "1"} }, 0);
 }
 // Controls page
 static void register_input_options()

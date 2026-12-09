@@ -1659,6 +1659,56 @@
      "        if (r3_levelend_escape(ctx)) return;"
     ]
    }
+  ],
+  "func_006C28E4": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_006C28E4(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int g_r3fd_on; extern \"C\" void r3fd_cb(ppu_context*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); extern \"C\" void r3fd_cb_end(ppu_context*, uint32_t, uint32_t);   /* R3: FIFO-diff trace, R3_FIFO_DIFF (project/r3_fifodiff.cpp) */",
+     "extern \"C\" int g_r3nv_on; extern \"C\" void r3nv_run(ppu_context*, uint32_t, uint32_t, uint32_t);   /* R3: native-renderer run markers, R3_NATIVE (project/r3_native.cpp) */",
+     "void func_006C28E4(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 290,
+    "ctx": "        ctx->gpr[4] = R_4 = ppc_rldicl(R_5, 0, 32);",
+    "rm": [],
+    "add": [
+     "        if (__builtin_expect(g_r3fd_on, 0)) r3fd_cb(ctx, 2, (uint32_t)R_28, vm_read32(R_3 + 0xC), (uint32_t)R_3, (uint32_t)R_4);   /* R3: FIFO-diff, record run */",
+     "        if (__builtin_expect(g_r3nv_on, 0)) r3nv_run(ctx, 1, (uint32_t)R_28, vm_read32(R_3 + 0xC));   /* R3: native renderer, run begin marker */"
+    ]
+   },
+   {
+    "at": 291,
+    "ctx": "        ctx->lr = R_lr = 0x006C2C74; if (1) { ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL; }",
+    "rm": [],
+    "add": [
+     "        if (__builtin_expect(g_r3fd_on, 0)) r3fd_cb_end(ctx, 2, (uint32_t)R_28);",
+     "        if (__builtin_expect(g_r3nv_on, 0)) r3nv_run(ctx, 0, (uint32_t)R_28, 0);   /* R3: native renderer, run end marker */"
+    ]
+   },
+   {
+    "at": 435,
+    "ctx": "        ctx->gpr[4] = R_4 = R_5 | 0x0;",
+    "rm": [],
+    "add": [
+     "        if (__builtin_expect(g_r3fd_on, 0)) r3fd_cb(ctx, 1, (uint32_t)R_28, vm_read32(R_16 + 0xA8), (uint32_t)R_3, (uint32_t)R_4);   /* R3: FIFO-diff, bucket override cb(records, n) */",
+     "        if (__builtin_expect(g_r3nv_on, 0)) r3nv_run(ctx, 1, (uint32_t)R_28, vm_read32(R_16 + 0xA8));   /* R3: native renderer, run begin marker */"
+    ]
+   },
+   {
+    "at": 436,
+    "ctx": "        ctx->lr = R_lr = 0x006C2E84; if (1) { ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx); _RCX_RL; }",
+    "rm": [],
+    "add": [
+     "        if (__builtin_expect(g_r3fd_on, 0)) r3fd_cb_end(ctx, 1, (uint32_t)R_28);",
+     "        if (__builtin_expect(g_r3nv_on, 0)) r3nv_run(ctx, 0, (uint32_t)R_28, 0);   /* R3: native renderer, run end marker */"
+    ]
+   }
   ]
  },
  "preamble": [],
