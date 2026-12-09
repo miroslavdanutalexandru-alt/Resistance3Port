@@ -2343,7 +2343,7 @@ index 618711f..7c3579b 100644
  
  #if (ENABLE_SURFACE_CACHE_DEBUG)
 diff --git a/rpcs3/Emu/RSX/Common/texture_cache.cpp b/rpcs3/Emu/RSX/Common/texture_cache.cpp
-index 28d765f..7d413e1 100644
+index 28d765f..b2ac06c 100644
 --- a/rpcs3/Emu/RSX/Common/texture_cache.cpp
 +++ b/rpcs3/Emu/RSX/Common/texture_cache.cpp
 @@ -4,17 +4,38 @@
@@ -2413,11 +2413,11 @@ index 28d765f..7d413e1 100644
  		auto src = get_ptr<const char>(hash_range.start);
  		auto data64 = reinterpret_cast<const u64*>(src);
  
-+		// R3PORT: RSX_TEX_HASH_FAST (default 0). Sections under 4 KB are hash-protected and every texture lookup that
++		// R3PORT: RSX_TEX_HASH_FAST (default on, 0 = old). Sections under 4 KB are hash-protected and every texture lookup that
 +		// returns one re-hashes it. The upstream hash is one serial multiply chain (~4 cycles per 8 bytes); this one runs
 +		// 4 independent chains and folds them, ~2x faster at 4 KB. Only ever compared with a hash made by this same
 +		// function in this session (protect() stores it, sync() checks it), so the choice is fixed at start-up.
-+		static const bool r3_lanes = [] { const char* e = std::getenv("RSX_TEX_HASH_FAST"); return e && *e == '1'; }();
++		static const bool r3_lanes = [] { const char* e = std::getenv("RSX_TEX_HASH_FAST"); return !(e && *e == '0'); }();
 +		if (r2prof::enabled) [[unlikely]]
 +		{
 +			r2prof::addx(r2prof::hash_syncs);
@@ -20683,7 +20683,7 @@ index 2bfead6..2acd97d 100644
  		}
  	};
 diff --git a/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp b/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
-index 8687a68..520ea96 100644
+index 8687a68..046eaf1 100644
 --- a/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKProgramPipeline.cpp
 @@ -5,8 +5,11 @@
@@ -21037,7 +21037,7 @@ index 8687a68..520ea96 100644
 +
 +		namespace
 +		{
-+			// R3PORT RSX_PUSH_DELTA (default 0 = off): when the command buffer still holds this table's previous push (same
++			// R3PORT RSX_PUSH_DELTA (default on, 0 = old): when the command buffer still holds this table's previous push (same
 +			// layout, nothing bound or pushed in between), push only the slots written since then. Push descriptors are
 +			// incremental (vkCmdPushDescriptorSet: the other bindings keep their pushed values until the set is disturbed),
 +			// so the bound content equals a full push; the driver records 1-3 descriptors per draw instead of all of them.
@@ -21046,7 +21046,7 @@ index 8687a68..520ea96 100644
 +				static const bool on = []
 +				{
 +					const char* v = std::getenv("RSX_PUSH_DELTA");
-+					return v && v[0] == '1';
++					return !(v && v[0] == '0');
 +				}();
 +				return on;
 +			}

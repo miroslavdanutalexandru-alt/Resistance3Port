@@ -1010,12 +1010,12 @@ static void register_test_options()
                "and the reuse turns itself off on any difference. Validate: always does the full lookup and only "
                "reports differences (for testing). Off: the full lookup every time, as before.",
                "RSX_TEX_RT_REUSE", { {"Off  (old)", ""}, {"On  (faster, self-checked)", "1"}, {"Validate (test)", "2"} }, 0);
-    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (RSX_TEX_HASH_FAST)
-    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance, test)",
+    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (RSX_TEX_HASH_FAST, default on since r3-rsx-cpu)
+    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance)",
                "Small textures (under 4 KB) are checked for changes by reading them through a checksum on every use. "
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
-               "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+               "RSX_TEX_HASH_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // VKR2Upscaler.cpp om_cpu_scope: objmv CPU-time counter only read when printed (RSX_AA_QUIET_TIMERS)
     add_option(SEC_PC, "t_quiet_timers", "Fewer clock reads per draw with DLSS/FSR  (performance)",
                "With DLSS / FSR / XeSS and object motion on, the renderer read the clock twice for every moving-object "
@@ -1045,12 +1045,12 @@ static void register_test_options()
                "Needs 8 or more CPU threads (on smaller CPUs it costs about as much as it saves, so On does nothing there; "
                "Force runs it anyway). Off: the old behaviour.",
                "R3_RSX_MT", { {"Off  (old)", ""}, {"On  (8+ CPU threads, test)", "1"}, {"Force  (test)", "2"} }, 0);
-    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (RSX_PUSH_DELTA, needs RSX_VK_PUSH_DESC on)
-    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance, test)",
+    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (RSX_PUSH_DELTA, needs RSX_VK_PUSH_DESC on; default on since r3-rsx-cpu)
+    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance)",
                "With Cheaper texture binding per draw On, the renderer handed all of a draw's textures and buffers to "
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
-               "RSX_PUSH_DELTA", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+               "RSX_PUSH_DELTA", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
