@@ -249,3 +249,6 @@ bool shrub_3e(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_38(ppu_co
      shrub_39(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub2.cpp */
 
 } // namespace r3nv
+
+/* the begin hook of r3nv_run with a given model instead of the k_families lookup (harness: decal_pairs frames) */
+void r3nv_run_with(ppu_context* ctx, uint32_t bucket, uint32_t opd, r3nv::family_fn fn);

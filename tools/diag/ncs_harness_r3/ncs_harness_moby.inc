@@ -114,14 +114,17 @@ static void mb_follows(uint32_t put0, uint32_t put1, uint32_t bucket)
     }
 }
 
-static bool mb_run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd, void (*fn)(ppu_context*))
+/* model_fn: the shadow model is model_fn on model_recs (decal_pairs on an uncompacted pair list) instead of r3nv_run's */
+static bool mb_run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd, void (*fn)(ppu_context*), r3nv::family_fn model_fn = nullptr,
+                   uint32_t model_recs = 0)
 {
     g_frame = k;
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.gpr[1] = STACK; ctx.gpr[2] = R32(opd + 4); ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x2E000000;
     px_begin();
-    r3nv_run(&ctx, 1, bucket, opd);
+    if (model_fn) { ppu_context m = ctx; m.gpr[3] = model_recs; r3nv_run_with(&m, bucket, opd, model_fn); }
+    else r3nv_run(&ctx, 1, bucket, opd);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
     fn(&g);

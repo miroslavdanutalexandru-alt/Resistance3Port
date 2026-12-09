@@ -14,6 +14,7 @@
 #include <vector>
 #include "ppu_recomp.h"
 #include "r3_native_rec.h"
+#include "r3_native_ncs.h"   /* r3nv::decal_pairs / r3nv_run_with (decal pair frames) */
 
 /* ------------------------------------------------------------------ guest memory: 4 GB reserved, committed on touch */
 extern "C" {

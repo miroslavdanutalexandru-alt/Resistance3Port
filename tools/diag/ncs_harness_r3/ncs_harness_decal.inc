@@ -108,6 +108,22 @@ static uint32_t dc_tex(uint32_t k)
     return t;
 }
 
+/* the same records as an uncompacted 0x56 pair list (what 00727C5C sees): +0 {0x56, sub, a, b, decal OPD}, +0x10 {0x56,
+   sub, u16 0x30, u16 p5, 0, group OPD 0x00EF7D10}; the guest gets the compacted list (dc_recs) */
+static const uint32_t DC_PAIRS = RECS + 0x40000;
+static void dc_pairs(const std::vector<DcRec>& v)
+{
+    for (size_t i = 0; i < v.size(); i++) {
+        const uint32_t p = DC_PAIRS + (uint32_t)i * 0x20;
+        W16(p, 0x56); W16(p + 2, (uint32_t)i % 3); W32(p + 4, v[i].a); W32(p + 8, v[i].b); W32(p + 0xC, v[i].opd);
+        W16(p + 0x10, 0x56); W16(p + 0x12, (uint32_t)i % 3); W16(p + 0x14, 0x30); W16(p + 0x16, 0x1230 + (uint32_t)i);
+        W32(p + 0x18, 0); W32(p + 0x1C, 0x00EF7D10u);
+    }
+    dc_recs(v, 0x30);
+}
+
+static bool dc_pairs_model(ppu_context*, uint32_t, uint32_t recs, uint32_t n, r3nv::Ncs& s) { return r3nv::decal_pairs(s, recs, n); }
+
 void func_007D623C(ppu_context* ctx);
 
 template <class Fresh> static void decal_frames(Fresh fresh, bool& ok)
@@ -223,5 +239,23 @@ template <class Fresh> static void decal_frames(Fresh fresh, bool& ok)
         const uint32_t I = mb_inst(0, true, false);
         dc_recs({{OPD_TA, A, dc_b(0, I, false, 0)}, {OPD_TB, A, dc_b(1, I, false, 0)}, {OPD_TC, A, dc_b(2, I, false, 0)}}, 0x30);
         ok &= mb_run(k++, 0x30, 3, OPD_DC, func_007D623C);
+    }
+    /* 645: decal_pairs (stride 0x20, the next OPD at +0x2C) on the pair list of 642's records plus same-OPD runs
+       across pair boundaries; the guest runs the compacted list */
+    {
+        Opt o; fresh(o); mb_common(); dc_setup();
+        dc_obj(0, 0, 0, 1, 0x24); dc_obj(1, 1, 0, 2, 0x30); dc_obj(2, 1, 1, 3, 0x40); dc_obj(3, 0, 0, 1, 0x60);
+        dc_obj(4, 1, 0, 2, 0x18); dc_obj(5, 2, 0, 0, 0x50); dc_obj(6, 3, 0, 4, 0x33);
+        const uint32_t T0 = dc_tex(0), T1 = dc_tex(1), T2 = dc_tex(2);
+        dc_mat(0, 1, T0, T1); dc_mat(1, 2, T0, 0); dc_mat(3, 3, 0, T2); dc_mat(4, 4, T2, T2); dc_mat(5, 2, T0, 0); dc_mat(6, 5, T1, T1);
+        const uint32_t W0 = dc_w(0, 0.5f, 0.25f, 0);
+        const uint32_t A0 = dc_a(0, {{0, 4}, {4, 1}, {5, 2}}, 0x5, false, {W0}), A1 = dc_a(1, {{4, 3}, {0, 2}}, 0x3, true, {W0}),
+                       A2 = dc_a(2, {{3, 4}}, 1, false, {W0});
+        const uint32_t IA = mb_inst(0, true, false), IB = mb_inst(1, false, true), IC = mb_inst(2, true, true);
+        const uint32_t B0 = dc_b(0, IA, false, 0), B1 = dc_b(1, IB, false, 0), B2 = dc_b(2, IC, true, 0);
+        const std::vector<DcRec> v = {{OPD_TC, A0, B1}, {OPD_TA, A0, B0}, {OPD_TA, A1, B1}, {OPD_TB, A1, B0}, {OPD_TB, A0, B2},
+                                      {OPD_TC, A1, B0}, {OPD_TC, A2, B2}, {OPD_TA, A2, B2}, {OPD_TB, A2, B1}};
+        dc_pairs(v);
+        ok &= mb_run(k++, 0x30, (uint32_t)v.size(), OPD_DC, func_007D623C, dc_pairs_model, DC_PAIRS);
     }
 }

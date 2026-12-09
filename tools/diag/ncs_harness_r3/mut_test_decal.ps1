@@ -2,9 +2,9 @@
 # source (gen\mut\), run through run_harness.ps1 -Src; the oracle must FAIL (non-zero exit) for every one.
 # Not judgeable at word level: epilogue-only state after the last draw (0328 / 0A70 / 0310 / 1738 / c[7] restore); the first
 # 1750 = 2 of 007101E8's zero-format path (a later 1750 = 2 in the same path: an equivalent mutant at state level); 0070E890's
-# texture value caches (a repeated texture write leaves the same state). Dropped after the 60-mutation sweep as equivalent at
-# state level: an extra 1750 = 2 before 007101E8's objects (the guest never writes 1750 before that draw, so it has no
-# baseline); 007124D8's alpha fsel >= vs > (k0 = 0.0: only -0 differs, and alpha is only compared with th) and clamp >= vs >
+# texture value caches (a repeated texture write leaves the same state). Dropped after the 60-mutation sweep:
+# undetectable by the oracle (not equivalent): an extra 1750 = 2 before 007101E8's objects (the guest never writes 1750
+# before that draw, so the oracle has no baseline for it); equivalent at state level: 007124D8's alpha fsel >= vs > (k0 = 0.0: only -0 differs, and alpha is only compared with th) and clamp >= vs >
 # (f1 == k1 returns 1.0 either way); fp_full / vp_force cache bypass (a re-emitted identical program leaves the same state).
 # usage: mut_test_decal.ps1 [-Only <n>]
 param([int]$Only = -1)
@@ -74,11 +74,18 @@ $muts = @(
     @('r3_native_decal.cpp', 's.reg[0x1840 + 4 * u] = ld32(d + 0x1C);', 's.reg[0x1840 + 4 * u] = ld32(d + 0x18);', 'tex 1840 word'),
     @('r3_native_decal.cpp', 'ld32(0x012B6500u) + 0x80u * ld16(obj + 8);', 'ld32(0x012B6500u) + 0x80u * ld16(obj + 0xA);', 'material index'),
     @('r3_native_decal.cpp', 't1 = ld32(mat + 4);', 't1 = ld32(mat + 8);', 'unit 1 texture'),
+    @('r3_native_decal.cpp', 'return d.run(pairs, n, 0x20);', 'return d.run(pairs, n);', 'pairs stride'),
+    @('r3_native_decal.cpp', 'ld32(rec + stride + 0xC) != prev', 'ld32(rec + 0x10 + 0xC) != prev', 'pairs next OPD'),
     @('r3_native_decal.cpp', 'if (t1 && t1 != g1) { tex_inline(1, t1); g1 = t1; }', 'if (t1 && t1 != g0) { tex_inline(1, t1); g1 = t1; }', 'unit 1 cache'),
     @('r3_native_decal.cpp', 's.reg[0x1750] = 2; s.reg[0x1754] = 2;
         if (!objects(5', 's.reg[0x1754] = 2;
         if (!objects(5', 'E890 1750')
 )
+# a mutant that turns a judged run into an unsupported (SKIPPED) one is caught too: compare the SKIPPED count with the
+# unmutated model's
+$ps = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
+function Skipped([string]$o) { if ($o -match 'SKIPPED runs: (\d+)') { [int]$Matches[1] } else { 0 } }
+$base = Skipped (& $ps -NoProfile -File "$here\run_harness.ps1" -NoExtract 2>&1 | Out-String)
 $caught = 0; $total = 0; $rows = @()
 for ($k = 0; $k -lt $muts.Count; $k++) {
     if ($Only -ge 0 -and $k -ne $Only) { continue }
@@ -91,10 +98,10 @@ for ($k = 0; $k -lt $muts.Count; $k++) {
     if ($idx -lt 0) { Write-Host "mutation $k pattern not found: $($m[1])"; exit 2 }
     $src = $src.Substring(0, $idx) + $m[2] + $src.Substring($idx + $m[1].Length)
     [IO.File]::WriteAllText($f, $src)
-    $out = & powershell -NoProfile -File "$here\run_harness.ps1" -NoExtract -Src $mutdir 2>&1 | Out-String
+    $out = & $ps -NoProfile -File "$here\run_harness.ps1" -NoExtract -Src $mutdir 2>&1 | Out-String
     $rc = $LASTEXITCODE
     $total++
-    $ok = $rc -ne 0
+    $ok = $rc -ne 0 -or (Skipped $out) -ne $base
     if ($ok) { $caught++ }
     $line = ($out -split "`n" | Where-Object { $_ -match '^Result:|MISMATCH|FAIL' } | Select-Object -First 1)
     $rows += ('{0,2} {1,-7} {2} :: {3}' -f $k, ($(if ($ok) { 'caught' } else { 'MISSED' })), $m[3], "$line".Trim())
