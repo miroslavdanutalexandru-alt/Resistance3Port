@@ -67,6 +67,7 @@ const Family k_families[] = {
     { 0x007D1BF8u, moby_prepass },  /* moby pre-pass, buckets 8 / 0xF / 0x14 (r3_native_moby.cpp) */
     { 0x007D37A4u, moby_main },     /* moby main pass, bucket 0x2A */
     { 0x007D4220u, moby_blend },    /* moby blended pass, bucket 0x3C */
+    { 0x007D623Cu, decal_custom },  /* per-record callbacks, bucket 0x5C (r3_native_decal.cpp) */
     { 0x00788678u, tie_main_23 },   /* tie main pass, bucket 0x23 (r3_native_tie_main.cpp) */
     { 0x0078BCCCu, tie_main_24 },   /* tie main pass, bucket 0x24 */
     { 0x0078D8E8u, tie_far_06 },    /* far-range tie wrappers: bucket 6 (pre-pass) (r3_native_tie_far.cpp) */

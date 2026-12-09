@@ -50,7 +50,18 @@ int ppu_stdcx64(uint64_t a, uint64_t e, uint64_t v) { if (vm_read64(a) != e) ret
 uint64_t ppu_timebase_now(void) { return 0; }
 
 static int g_bad = 0;
-void ps3_indirect_call(ppu_context* c) { fprintf(stderr, "harness: indirect call to %08llX (ctr)\n", (unsigned long long)c->ctr); g_bad++; }
+/* 007D623C's per-record callbacks (bctrl through the record's OPD; declared by the lifted header) */
+void ps3_indirect_call(ppu_context* c) {
+    switch ((uint32_t)c->ctr) {
+    case 0x007101E8u: func_007101E8(c); return;
+    case 0x00711418u: func_00711418(c); return;
+    case 0x007124D8u: func_007124D8(c); return;
+    case 0x0070D7B0u: func_0070D7B0(c); return;
+    case 0x0070E038u: func_0070E038(c); return;
+    case 0x0070E890u: func_0070E890(c); return;
+    }
+    fprintf(stderr, "harness: indirect call to %08llX (ctr)\n", (unsigned long long)c->ctr); g_bad++;
+}
 void ps3_indirect_call_to(ppu_context*, uint32_t t) { fprintf(stderr, "harness: indirect call to %08X\n", t); g_bad++; }
 void ps3_hle_call(unsigned nid, ppu_context*) { fprintf(stderr, "harness: HLE call %08X\n", nid); g_bad++; }
 void lv2_syscall(ppu_context* c) { fprintf(stderr, "harness: syscall %llu\n", (unsigned long long)c->gpr[11]); g_bad++; }
@@ -353,6 +364,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
 }
 
 #include "ncs_harness_moby.inc"
+#include "ncs_harness_decal.inc"
 
 int main(int argc, char** argv)
 {
@@ -591,6 +603,7 @@ int main(int argc, char** argv)
         ok &= run(k++, 0x28, 3, 0x00EF7C08, func_0078DC88);
     }
     moby_frames(fresh, ok);
+    decal_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;

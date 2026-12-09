@@ -218,6 +218,9 @@ bool tie_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, N
 bool moby_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_moby.cpp */
 bool moby_main(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool moby_blend(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool decal_custom(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_decal.cpp */
+/* 007D623C on an uncompacted 0x56 pair list (0x20 apart; for the guppy dispatcher 00727C5C's decal groups) */
+bool decal_pairs(Ncs& s, uint32_t pairs, uint32_t n);                                     /* r3_native_decal.cpp */
 bool tie_main_23(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie_main.cpp */
 bool tie_main_24(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool tie_far_06(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_tie_far.cpp */
