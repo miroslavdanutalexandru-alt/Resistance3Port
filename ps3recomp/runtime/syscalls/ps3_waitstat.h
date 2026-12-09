@@ -24,6 +24,10 @@ int ps3_perf_on(const char* name, int def);
 extern volatile long g_guest_mem_seq;
 void ps3_guest_mem_notify(uint32_t ea);
 void ps3_guest_mem_notify_put(uint32_t ea);   /* SPU plain PUT; PS3_USLEEP_NOTIFY_PUT */
+/* Park the calling host thread until *nz != 0, the next guest-memory notify (SPU PUT/atomic, RSX label / report /
+ * GET-idle kick) or usec on a high-resolution timer (5 ms cap). *nz is re-read after arming, so a write that lands
+ * before the park is not missed. 1 = ready or woken, 0 = timer, -1 = unavailable (no slot / not Windows). */
+int ps3_guest_mem_park(const volatile uint64_t* nz, uint32_t usec);
 
 /* PS3_USLEEP_WATCH: the game recognises a short sys_timer_usleep made by one
  * of its poll loops (ctx = the ppu_context of the caller). Returns 0 = not a
