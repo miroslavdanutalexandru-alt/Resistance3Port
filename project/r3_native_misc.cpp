@@ -241,6 +241,48 @@ void formats6(Ncs& s, uint32_t tab, uint32_t n, uint32_t mask)
     s.reg[0x1FC0] = freq;
 }
 
+/* rows made earlier in this run (not in memory yet) */
+using Made = std::map<uint32_t, std::array<uint32_t, 192>>;
+
+/* 0072B098(obj, mat = [0x012B6500] + u16(obj+0x30) * 0x80), shared by 0xA / 0x41: tex 0 = mat[0], 1680 / 1684 / 1688 =
+   obj[0x50] + 0 / 6 / 0xA, 168C = obj[0x54], 1FF8 = mat.b24, c80..82 = obj[0..0x2C], c32..79 = 48 rows (see wave_rows) */
+uint32_t list_object(ppu_context* ctx, Ncs& s, uint32_t obj, Made& made)
+{
+    const uint32_t mat = ld32(0x012B6500u) + ld16(obj + 0x30) * 0x80, vb = ld32(obj + 0x50);
+    s.texture(0, ld32(mat));
+    s.reg[0x1680] = vb; s.reg[0x1684] = vb + 6; s.reg[0x1688] = vb + 0xA; s.reg[0x168C] = ld32(obj + 0x54);
+    s.reg[0x1FF8] = ld8(mat + 0x24);
+    for (uint32_t j = 0; j < 3; j++) s.cst_ea(80 + j, obj + 16 * j);
+    const uint32_t b25 = ld8(mat + 0x25);
+    auto it = made.find(obj);
+    if (b25 == 0x7F || b25 == 0x80 || (it == made.end() && ld32(obj + 0x3C) == ld32(0x012B1FD4u))) {
+        const uint32_t src = b25 == 0x7F || b25 == 0x80 ? 0x012AF320u : ld32(obj + 0x38);
+        for (uint32_t j = 0; j < 48; j++) s.cst_ea(32 + j, src + 16 * j);
+    } else {
+        if (it == made.end()) {
+            it = made.emplace(obj, std::array<uint32_t, 192>{}).first;
+            wave_rows(ctx, mat, it->second.data());
+        }
+        const uint32_t* r = it->second.data();
+        for (uint32_t j = 0; j < 48; j++) s.cst(32 + j, r[4 * j], r[4 * j + 1], r[4 * j + 2], r[4 * j + 3]);
+    }
+    return mat;
+}
+
+/* one list record's draw: QUADS DRAW_ARRAYS [dat]..[dat+4] in 256-vertex words; a zero count: unsupported */
+bool list_draw(Ncs& s, uint32_t dat)
+{
+    s.reg[0x1714] = 0;
+    const uint32_t first = ld32(dat), cnt = ld32(dat + 4) - first;
+    if (!cnt || cnt > 0x7FF00u) { s.unsupported = true; return false; }
+    std::vector<uint32_t> w;
+    uint32_t v = first | 0xFF000000u;
+    for (uint32_t b = 0; b < cnt >> 8; b++, v += 0x100) w.push_back(v);
+    if (cnt & 0xFF) w.push_back((v & 0xFFFFFFu) | ((cnt & 0xFF) - 1) << 24);
+    s.draw_arrays(8, w.data(), (uint32_t)w.size());
+    return true;
+}
+
 } // namespace
 
 /* 0072B870 (bucket 0xA, R2's 0062713C list family; NATIVE_RE §14.14): nothing unless the gate [[0x00F1F070]+0x1C];
@@ -261,43 +303,64 @@ bool list_quads(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n
     s.vp(ld32(VPTAB + 0x260));
     s.fp(ld32(FPTAB + 0xBE4));
     if (!n || room() < 0x8000u) return true;
-    const uint32_t frame = ld32(0x012B1FD4u);
-    std::map<uint32_t, std::array<uint32_t, 192>> made;   /* rows made earlier in this run (not in memory yet) */
+    Made made;
     uint32_t prev = 0;
     for (uint32_t i = 0; i != n; i++) {
         const uint32_t rec = recs + 0x10 * i, obj = ld32(rec + 4), dat = ld32(rec + 8);
         if (obj != prev) {
             if (!ea_ok(obj)) { s.unsupported = true; return false; }
-            const uint32_t mat = ld32(0x012B6500u) + ld16(obj + 0x30) * 0x80, vb = ld32(obj + 0x50);
-            s.texture(0, ld32(mat));
-            s.reg[0x1680] = vb; s.reg[0x1684] = vb + 6; s.reg[0x1688] = vb + 0xA; s.reg[0x168C] = ld32(obj + 0x54);
-            s.reg[0x1FF8] = ld8(mat + 0x24);
-            for (uint32_t j = 0; j < 3; j++) s.cst_ea(80 + j, obj + 16 * j);
-            const uint32_t b25 = ld8(mat + 0x25);
-            auto it = made.find(obj);
-            if (b25 == 0x7F || b25 == 0x80 || (it == made.end() && ld32(obj + 0x3C) == frame)) {
-                const uint32_t src = b25 == 0x7F || b25 == 0x80 ? 0x012AF320u : ld32(obj + 0x38);
-                for (uint32_t j = 0; j < 48; j++) s.cst_ea(32 + j, src + 16 * j);
-            } else {
-                if (it == made.end()) {
-                    it = made.emplace(obj, std::array<uint32_t, 192>{}).first;
-                    wave_rows(ctx, mat, it->second.data());
-                }
-                const uint32_t* r = it->second.data();
-                for (uint32_t j = 0; j < 48; j++) s.cst(32 + j, r[4 * j], r[4 * j + 1], r[4 * j + 2], r[4 * j + 3]);
-            }
+            const uint32_t mat = list_object(ctx, s, obj, made);
             s.texture(1, ld32(mat + 4));
             prev = obj;
         }
         for (uint32_t j = 0; j < 5; j++) s.cst_ea(88 + j, dat + 0x60 + 16 * j);
-        s.reg[0x1714] = 0;
-        const uint32_t first = ld32(dat), cnt = ld32(dat + 4) - first;
-        if (!cnt || cnt > 0x7FF00u) { s.unsupported = true; return false; }
-        std::vector<uint32_t> w;
-        uint32_t v = first | 0xFF000000u;
-        for (uint32_t b = 0; b < cnt >> 8; b++, v += 0x100) w.push_back(v);
-        if (cnt & 0xFF) w.push_back((v & 0xFFFFFFu) | ((cnt & 0xFF) - 1) << 24);
-        s.draw_arrays(8, w.data(), (uint32_t)w.size());
+        if (!list_draw(s, dat)) return false;
+    }
+    return true;
+}
+
+/* 0072BCB4 (bucket 0x41, OPD 0x00EF7A28; the 0xA list family's second pass, bound when +0x60 == 1; NATIVE_RE §16i):
+   no gate; 0304 = 1, 0308 / 030C = 0x202 / 0, 183C = 0, formats6 as 0xA, VP [VPTAB + 0x264]; the FPs [FPTAB + 0xBE8] /
+   [+0xBEC] get their constant slot 6 patched in memory from 0x012B3230 (no words); 00761230(1, 0, 0): units 6 / 5 /
+   13; per record {_, obj [+4], dat [+8]} (stride 0x10) after the room check:
+     obj != the previous one (0 at the start): 0072B098(obj, mat); unit 2 = mat[2], unit 3 = mat[3] (inline 1A00 +
+       0x20 * unit, 7 words, and 1840 + 4 * unit, each only when gctx+0x1C + 4 * unit differs); obj.b35 != 0 or
+       [0x012AF314] != 0: unit 1 = mat[1] and FP [FPTAB + 0xBE8], else FP [FPTAB + 0xBEC]; constant slots 1..4 of the
+       FP are patched in memory from mat+0x38.. (no words; a patched FP is copied to the ring: 08E4 unpredicted); 00B79884
+     c83..92 = dat[0x10..] (00BAA2A0), 1714 x3 = 0 (non-incrementing), QUADS DRAW_ARRAYS as 0xA, 1808 = 0
+   The epilogue (0304 = 0, 183C = 1, formats bits >= 3 -> 2) comes after the last draw: not judged. */
+bool list_quads2(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
+{
+    if (!ea_ok(recs)) { s.unsupported = true; return false; }
+    s.reg[0x0304] = 1; s.reg[0x0308] = 0x202; s.reg[0x030C] = 0; s.reg[0x183C] = 0;
+    formats6(s, ld32(0x00CF5904u), ld32(0x00CF5900u), ~0u);
+    s.vp(ld32(VPTAB + 0x264));
+    s.texture(6, ld8(ld32(0x00F1F070u) + 0x1C) ? 0x012B2914u : 0x012B2220u);
+    s.texture(5, 0x012B2200u);
+    s.texture(13, 0x012B2200u);
+    if (!n || room() < 0x8000u) return true;
+    auto unit = [&](uint32_t u, uint32_t t) {
+        if (s.tex[u] == t) return;
+        s.tex[u] = t;
+        for (uint32_t j = 0; j < 7; j++) s.reg[0x1A00 + 0x20 * u + 4 * j] = ld32(t + 4 * j);
+        s.reg[0x1840 + 4 * u] = ld32(t + 0x1C);
+    };
+    Made made;
+    uint32_t prev = 0;
+    for (uint32_t i = 0; i != n; i++) {
+        const uint32_t rec = recs + 0x10 * i, obj = ld32(rec + 4), dat = ld32(rec + 8);
+        if (obj != prev) {
+            if (!ea_ok(obj)) { s.unsupported = true; return false; }
+            const uint32_t mat = list_object(ctx, s, obj, made);
+            unit(2, ld32(mat + 8));
+            unit(3, ld32(mat + 0xC));
+            uint32_t f = FPTAB + 0xBEC;
+            if (ld8(obj + 0x35) || ld32(0x012AF314u)) { unit(1, ld32(mat + 4)); f = FPTAB + 0xBE8; }
+            s.fp(ld32(f));
+            prev = obj;
+        }
+        for (uint32_t j = 0; j < 10; j++) s.cst_ea(83 + j, dat + 0x10 + 16 * j);
+        if (!list_draw(s, dat)) return false;
     }
     return true;
 }

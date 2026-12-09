@@ -96,6 +96,7 @@ void func_0076F190(ppu_context* ctx);
 void func_0076B3F8(ppu_context* ctx);
 void func_0076B9C8(ppu_context* ctx);
 void func_0072B870(ppu_context* ctx);
+void func_0072BCB4(ppu_context* ctx);
 void func_007E4D08(ppu_context* ctx);
 void func_00788678(ppu_context* ctx);
 void func_0078BCCC(ppu_context* ctx);
@@ -698,6 +699,74 @@ int main(int argc, char** argv)
         Opt o; fresh(o); lq_setup(lmats);
         lq_recs({{1, 0, 0x10}, {2, 0x40, 0}});
         ok &= run(k++, 0x0A, v ? 0 : 2, 0x00EF7A20, func_0072B870);
+    }
+
+    /* ---- list family, bucket 0x41 (0072BCB4, OPD 0x00EF7A28, r3_native_misc.cpp list_quads2), frames 730-735: the 0xA
+       objects / rows, plus units 1-3 (inline, word-judged), the FP pair [0x00FCAA40 + 0xBE8] / [+0xBEC] chosen by obj.b35
+       or [0x012AF314], c83..92 from dat+0x10 */
+    k = 730;
+    auto l41_setup = [&](const std::vector<uint32_t>& omat, uint32_t fpslots, uint32_t g314) {
+        lq_setup(omat);
+        static const uint32_t ids_m[2] = {66, 67};
+        W32(0x00FE8400 + 0x264, vpobj(13, 6, 2, ids_m));
+        W32(0x00FCAA40 + 0xBE8, fpobj(23, fpslots)); W32(0x00FCAA40 + 0xBEC, fpobj(24, fpslots ? 3 : 0));
+        W32(0x012AF314, g314);
+        for (uint32_t w = 0; w < 4; w++) W32(0x012B3230 + 4 * w, 0x32300000u + w);
+        for (uint32_t o = 0; o < omat.size(); o++) W8(OBJS + 0x100 * o + 0x35, o == 1 || o == 4 ? 1 + o : 0);
+    };
+    auto l41_recs = [&](const std::vector<LRec>& v) {
+        lq_recs(v);
+        for (size_t i = 0; i < v.size(); i++)
+            for (uint32_t w = 0; w < 40; w++) W32(DATS + 0x100 * (uint32_t)i + 0x10 + 4 * w, fbits(0.25f * w - 3.0f * i));
+    };
+    /* 730: the 0xA mix (objects 2 / 5 with b35: FP 0xBE8 + unit 1, the rest FP 0xBEC), units 1-3 uncached, plain FPs;
+       731: [0x012AF314] set (FP 0xBE8 + unit 1 for every object), the gate closed (unit 6 0x012B2220), ring FPs (slot 6
+       patched in the prologue, slots 1..4 per object: 08E4 unpredicted), the VP and the first object's units 1-3 cached */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; o.gate = v == 0; fresh(o); l41_setup(lmats, v ? 7 : 0, v ? 0x100 : 0); l41_recs(lmix); lq_cached();
+        if (v) {
+            W32(GCTX + 0x60, R32(0x00FE8400 + 0x264));
+            for (uint32_t u = 1; u < 4; u++) W32(GCTX + 0x1C + 4 * u, R32(MATS + 4 * u));
+        }
+        ok &= run(k++, 0x41, (uint32_t)lmix.size(), 0x00EF7A28, func_0072BCB4);
+    }
+    /* 732: a zero object pointer first (prev = 0: no object call), then objects on materials 0 / 3 with unit 2 cached
+       on material 0 (skipped) and unit 3 on material 3 (written: each unit only when its own cache differs) */
+    {
+        Opt o; fresh(o); l41_setup(lmats, 0, 0);
+        l41_recs({{0, 0x10, 0x30}, {1, 0, 0x24}, {4, 0x8, 0x108}, {4, 0x200, 0x100}, {1, 0x8, 0x8}});
+        W32(GCTX + 0x24, R32(MATS + 8)); W32(GCTX + 0x28, R32(MATS + 3 * 0x80 + 0xC));
+        ok &= run(k++, 0x41, 5, 0x00EF7A28, func_0072BCB4);
+    }
+    /* 733: the room runs out mid-run: TRUNC */
+    {
+        Opt o; fresh(o); l41_setup({0, 3, 5, 0, 3, 5, 0, 3}, 0, 0);
+        std::vector<LRec> big;
+        for (uint32_t i = 0; i < 40; i++) big.push_back({1 + i % 8, 0x100 * i, 0x180});
+        l41_recs(big);
+        W32(0x012D70A4, FIFO + 0x8000 + 0x1400);
+        ok &= run(k++, 0x41, (uint32_t)big.size(), 0x00EF7A28, func_0072BCB4);
+    }
+    /* 734: a zero vertex count: unsupported; 735: n = 0 (prologue only) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); l41_setup(lmats, 0, 0);
+        l41_recs({{1, 0, 0x10}, {2, 0x40, 0}});
+        ok &= run(k++, 0x41, v ? 0 : 2, 0x00EF7A28, func_0072BCB4);
+    }
+    /* 736: no unpredicted word in the run (every 00B7DDA4 unit cached: 0 on one texture shared by all materials, 6 / 5 /
+       13 on the prologue's; plain FPs), so the inline units 1-3 are cover-judged (a missing unit word FAILs) */
+    {
+        Opt o; o.ring_fp = false; fresh(o); l41_setup(lmats, 0, 0); l41_recs(lmix); lq_cached();
+        for (uint32_t m = 0; m < 10; m++) W32(MATS + m * 0x80, texd(77));
+        W32(GCTX + 0x1C, texd(77)); W32(GCTX + 0x1C + 4 * 6, 0x012B2914); W32(GCTX + 0x1C + 4 * 5, 0x012B2200);
+        W32(GCTX + 0x1C + 4 * 13, 0x012B2200);
+        ok &= run(k++, 0x41, (uint32_t)lmix.size(), 0x00EF7A28, func_0072BCB4);
+    }
+    /* 737: room short at the start (0x41 has no gate): prologue only, no draws */
+    {
+        Opt o; fresh(o); l41_setup(lmats, 0, 0); l41_recs(lmix);
+        W32(0x012D70A4, FIFO + 0x7F00);
+        ok &= run(k++, 0x41, (uint32_t)lmix.size(), 0x00EF7A28, func_0072BCB4);
     }
 
     /* particles 0x58 (007E4D08): objects {+0x30 c32, +0x4C / +0x50 vertex buffers, +0x54 texture, +0x5C blend, +0x80 quads,
