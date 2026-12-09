@@ -57442,10 +57442,18 @@ index 6de3e15..205c5c7 100644
  	};
  }
 diff --git a/rpcs3/Emu/RSX/VK/VKResourceManager.cpp b/rpcs3/Emu/RSX/VK/VKResourceManager.cpp
-index 75a5aeb..917f736 100644
+index 75a5aeb..a29dab6 100644
 --- a/rpcs3/Emu/RSX/VK/VKResourceManager.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKResourceManager.cpp
-@@ -250,6 +250,22 @@ namespace vk
+@@ -2,6 +2,7 @@
+ #include "VKResourceManager.h"
+ #include "VKGSRender.h"
+ #include "VKCommandStream.h"
++#include "Emu/RSX/port_prof.h" // R3PORT: [r2rsx-prof] VRAM pressure
+ 
+ namespace vk
+ {
+@@ -250,6 +251,22 @@ namespace vk
  				load_severity = rsx::problem_severity::moderate;
  			}
  
@@ -57468,7 +57476,7 @@ index 75a5aeb..917f736 100644
  			if (load_severity >= rsx::problem_severity::moderate)
  			{
  				// NOTE: For some reason fmt::format with a sized float followed by percentage sign causes random crashing.
-@@ -273,6 +289,37 @@ namespace vk
+@@ -273,10 +290,52 @@ namespace vk
  		return false;
  	}
  
@@ -57505,7 +57513,24 @@ index 75a5aeb..917f736 100644
 +
  	void vmm_check_memory_usage()
  	{
- 		if (const auto load_severity = vmm_determine_memory_load_severity();
+-		if (const auto load_severity = vmm_determine_memory_load_severity();
+-			load_severity >= rsx::problem_severity::moderate)
++		const auto load_severity = vmm_determine_memory_load_severity();
++		if (r2prof::enabled) // R3PORT [r2rsx-prof] VRAM pressure
++		{
++			r2prof::addx(load_severity >= rsx::problem_severity::fatal ? r2prof::vm_chk_fatal :
++				load_severity >= rsx::problem_severity::severe ? r2prof::vm_chk_sev :
++				load_severity >= rsx::problem_severity::moderate ? r2prof::vm_chk_mod : r2prof::vm_chk_low);
++			const auto mem_info = get_current_renderer()->get_memory_mapping();
++			const u64 hr = get_current_mem_allocator()->get_device_local_headroom();
++			r2prof::g.x[r2prof::vm_load_pct].store(static_cast<u64>(get_current_mem_allocator()->get_memory_usage()), std::memory_order_relaxed);
++			r2prof::g.x[r2prof::vm_headroom_mb].store(hr == umax ? 0 : hr / 0x100000, std::memory_order_relaxed);
++			r2prof::g.x[r2prof::vm_used_mb].store(vmm_get_application_memory_usage(mem_info.device_local) / 0x100000, std::memory_order_relaxed);
++		}
++		if (load_severity >= rsx::problem_severity::moderate)
+ 		{
+ 			vmm_handle_memory_pressure(load_severity);
+ 		}
 diff --git a/rpcs3/Emu/RSX/VK/VKShaderInterpreter.cpp b/rpcs3/Emu/RSX/VK/VKShaderInterpreter.cpp
 index 19f3ce9..ddbc2d2 100644
 --- a/rpcs3/Emu/RSX/VK/VKShaderInterpreter.cpp
@@ -61538,7 +61563,7 @@ index ac91c2e..5b71f9c 100644
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
-index 0ecf55d..069c3e3 100644
+index 0ecf55d..6eed001 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 @@ -6,6 +6,25 @@
@@ -61860,7 +61885,36 @@ index 0ecf55d..069c3e3 100644
  	}
  
  	bool texture_cache::is_depth_texture(u32 rsx_address, u32 rsx_size)
-@@ -1565,9 +1691,28 @@ namespace vk
+@@ -1559,15 +1685,57 @@ namespace vk
+ 			return any_released;
+ 		}
+ 
++		// R3PORT RSX_VRAM_MODERATE_KEEP (default 0 = upstream): at 3x resolution scale the frame-end check reports
++		// "moderate" whenever less than 256 MB x scale^2 (2.3 GB) of VRAM is free, and every such frame upstream destroys
++		// the whole temp-image pool and temp-subresource cache, so the next frame re-creates them (~1 ms per fresh image,
++		// mostly in the driver). 1 = a moderate check keeps them while the real VRAM budget (VK_EXT_memory_budget) still
++		// has RSX_VRAM_MODERATE_KEEP_MB (default 1024) MB free; severe / fatal and out-of-memory still empty them.
++		if (severity == rsx::problem_severity::moderate)
++		{
++			static const bool keep = [] { const char* e = std::getenv("RSX_VRAM_MODERATE_KEEP"); return e && *e == '1'; }();
++			static const u64 keep_bytes = [] { const char* e = std::getenv("RSX_VRAM_MODERATE_KEEP_MB"); return (e && *e ? std::strtoull(e, nullptr, 10) : 1024ull) * _1M; }();
++			if (keep && !vk::vmm_in_oom_emergency())
++			{
++				const u64 hr = vk::get_current_mem_allocator()->get_device_local_headroom();
++				if (hr != umax && hr >= keep_bytes)
++				{
++					r2prof::addx(r2prof::vm_keep_skips);
++					return any_released;
++				}
++			}
++		}
++		r2prof::addx(r2prof::tc_pool_wipes);
++		r2prof::addx(r2prof::tc_pool_wipe_kb, m_cached_memory_size / 1024);
++		r2prof::addx(r2prof::tc_temp_wipes, m_temporary_subresource_cache.size());
++
+ 		std::unique_lock lock(m_cache_mutex, std::defer_lock);
+ 		if (!lock.try_lock())
+ 		{
  			rsx_log.warning("Unable to remove temporary resources because we're already in the texture cache!");
  			return any_released;
  		}
@@ -61889,7 +61943,7 @@ index 0ecf55d..069c3e3 100644
  		any_released |= !m_cached_images.empty();
  		for (auto& img : m_cached_images)
  		{
-@@ -1575,6 +1720,7 @@ namespace vk
+@@ -1575,6 +1743,7 @@ namespace vk
  		}
  		m_cached_images.clear();
  		m_cached_memory_size = 0;
@@ -61897,7 +61951,7 @@ index 0ecf55d..069c3e3 100644
  
  		any_released |= !m_temporary_subresource_cache.empty();
  		for (auto& e : m_temporary_subresource_cache)
-@@ -1596,18 +1742,63 @@ namespace vk
+@@ -1596,18 +1765,63 @@ namespace vk
  			purge_unreleased_sections();
  		}
  
@@ -67420,10 +67474,10 @@ index 0000000..62af424
 +}
 diff --git a/rpcs3/Emu/RSX/port_prof.h b/rpcs3/Emu/RSX/port_prof.h
 new file mode 100644
-index 0000000..0eeba95
+index 0000000..2ad2bf3
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_prof.h
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,393 @@
 +#pragma once
 +
 +// R2PORT: R2_RSX_PROF=1 counters for the Resistance 2 port. The bridge (r2rsx_bridge.cpp) sets
@@ -67595,6 +67649,11 @@ index 0000000..0eeba95
 +		ts_hit, ts_hit_dyn, ts_miss, ts_nocache, ts_miss_ns, ts_prov_ns, ts_pool_hit, ts_fresh, ts_fresh_ns,
 +		ts_bg_n, ts_bg_ns, ts_why_surf, ts_why_frame, ts_why_new, ts_cpu_cyc, ts_wall_cyc, ts_trim_imgs, ts_trim_kb,
 +		ts_pool_imgs, ts_pool_kb, ts_recycle_kept,
++		// R3PORT VRAM pressure: frame-end checks by severity (low / moderate / severe / fatal), the last allocator load (%),
++		// budget headroom (MB) and own device-local use (MB); texture-cache temp-pool wipes (+KB), temp-subresource cache
++		// wipes, moderate wipes skipped by RSX_VRAM_MODERATE_KEEP
++		vm_chk_low, vm_chk_mod, vm_chk_sev, vm_chk_fatal, vm_load_pct, vm_headroom_mb, vm_used_mb,
++		tc_pool_wipes, tc_pool_wipe_kb, tc_temp_wipes, vm_keep_skips,
 +		// R3PORT upload_texture split (ns): RSX_TEX_SLOT_MEMO probe (+hits), attribute derivation, lock + search-memo probe,
 +		// mip-chain gather (+n), CPU upload (+n: upload_image_from_cpu and its setup), the rest
 +		ut_slot_ns, ut_slot_hit, ut_attr_ns, ut_tsm_ns, ut_mip_ns, ut_mip_n, ut_cpu_ns, ut_cpu_n,

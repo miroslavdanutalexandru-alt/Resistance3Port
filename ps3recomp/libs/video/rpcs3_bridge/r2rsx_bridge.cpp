@@ -1075,6 +1075,13 @@ namespace
 						dx(r2prof::ts_cpu_cyc) * 100.0 / std::max(dx(r2prof::ts_wall_cyc), 1.0), ops.empty() ? "-" : ops.c_str(),
 						dx(r2prof::ts_trim_imgs) / fr, dx(r2prof::ts_trim_kb) / fr, static_cast<double>(p1.x[r2prof::ts_pool_imgs]),
 						static_cast<double>(p1.x[r2prof::ts_pool_kb]) / 1024.0, dx(r2prof::ts_recycle_kept) / fr);
+					bp("[r2rsx-prof]   VRAM pressure: frame-end checks low %.0f, moderate %.0f, severe %.0f, fatal %.0f | allocator load %llu%%, "
+						"budget headroom %llu MB, own VRAM %llu MB | temp-pool wipes %.2f/f (%.0f MB/f), temp-subresource entries wiped %.1f/f, "
+						"moderate wipes kept (RSX_VRAM_MODERATE_KEEP) %.0f\n",
+						dx(r2prof::vm_chk_low), dx(r2prof::vm_chk_mod), dx(r2prof::vm_chk_sev), dx(r2prof::vm_chk_fatal),
+						static_cast<unsigned long long>(p1.x[r2prof::vm_load_pct]), static_cast<unsigned long long>(p1.x[r2prof::vm_headroom_mb]),
+						static_cast<unsigned long long>(p1.x[r2prof::vm_used_mb]), dx(r2prof::tc_pool_wipes) / fr, dx(r2prof::tc_pool_wipe_kb) / 1024.0 / fr,
+						dx(r2prof::tc_temp_wipes) / fr, dx(r2prof::vm_keep_skips));
 					const double un = std::max(dx(r2prof::tex_upl_n), 1.0);
 					bp("[r2rsx-prof]   upload_texture split us/call: slot memo %.2f (hits %.0f%%), attributes %.2f, lock+lookup %.2f (search %.2f), "
 						"mip gather %.2f (%.1f/f), CPU upload %.2f (%.2f/f)\n",
