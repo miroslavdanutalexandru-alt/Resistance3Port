@@ -7,6 +7,8 @@
 # Also left out: the epsilon loop's first-half doubling (f8 = f1 + f1; without it the loop tries the same steps k1, 2k1,
 # 4k1, ... once more each, so the first step that moves w, and c[10].w, are the same: an equivalent mutant), dropping
 # the r21-only release of unit 15 (it only loses the 1BEC = 0 prediction: the unit stays unpredicted, never wrong).
+# 007CFAB8 / 007CEB20 are the shared r3nv::moby model (r3_native_moby.cpp); their internals are mutated by
+# mut_test_moby.ps1. Here only the call site (arguments, per-group cache) is mutated.
 # usage: mut_test_guppy.ps1 [-Only <n>]
 param([int]$Only = -1)
 $ErrorActionPreference = 'Stop'
@@ -38,25 +40,16 @@ $muts = @(
     @('r3_native_guppy.cpp', 'if (mx > k1) {', 'if (mx > k2) {', 'c20 threshold'),
     @('r3_native_guppy.cpp', 'mx = ((double)mx - (double)da >= 0) ? mx : da;', '', 'c20 alpha delta'),
     @('r3_native_guppy.cpp', 's.cst(20, 0x3F800000u, 0x3F800000u', 's.cst(20, 0x3F000000u, 0x3F800000u', 'c20 prologue'),
-    @('r3_native_guppy.cpp', 'uf(fu(ld32(mat + 0x34)) * fu(ld32(W + 0x2C)))', 'ld32(mat + 0x34)', 'c21.y scale'),
-    @('r3_native_guppy.cpp', 's.cst(22, ld32(mat + 0x78), ld32(mat + 0x3C), 0, 0);', 's.cst(22, ld32(mat + 0x3C), ld32(mat + 0x78), 0, 0);', 'c22 order'),
-    @('r3_native_guppy.cpp', '(ld8(mat + 0x23) & 2) == 0', '(ld8(mat + 0x23) & 1) == 0', '183C bit'),
-    @('r3_native_guppy.cpp', 'b0 = ~0u; b4 = ~0u; c0 = 0;', 'b0 = ~0u; b4 = 1; c0 = 0;', '183C tracker reset'),
-    @('r3_native_guppy.cpp', 'ld32(FPT + 4 * (0x1E2 + lowb))', 'ld32(FPT + 4 * (0x1E3 + lowb))', 'FP base 0x1E2'),
-    @('r3_native_guppy.cpp', '8 * r19 + 4 + 2 *', '8 * r19 + 3 + 2 *', 'FP set 0x1B6'),
-    @('r3_native_guppy.cpp', '((lowb & 0x10) != 0) + r21));', '((lowb & 0x8) != 0) + r21));', 'FP set lowb bit'),
-    @('r3_native_guppy.cpp', 'fp = ld32(FPT + 4 * (0x262 + lowb));', 'fp = ld32(FPT + 4 * (0x263 + lowb));', 'FP r19 0x262'),
-    @('r3_native_guppy.cpp', 'fp = ld32(FPT + 4 * 0x2C2);', 'fp = ld32(FPT + 4 * 0x2C3);', 'FP light 0x2C2'),
-    @('r3_native_guppy.cpp', 'const bool r21 = (lowb & 6) && ld32(W + 0x20);', 'const bool r21 = (lowb & 2) && ld32(W + 0x20);', 'r21 lowb mask'),
-    @('r3_native_guppy.cpp', 'const bool r19 = r21 && ld32(W + 0x24);', 'const bool r19 = r21;', 'r19 base'),
-    @('r3_native_guppy.cpp', 'bool changed = matchg || fp != c0 ||', 'bool changed = true ||', 'unchanged path'),
     @('r3_native_guppy.cpp', 's.reg[0x1A0C + 0x20 * u] = 0;', 's.reg[0x1A08 + 0x20 * u] = 0;', 'release register'),
-    @('r3_native_guppy.cpp', '} else if (flags & 2) { release(15);', '} else if (flags & 2) { release(7);', 'unit 15 release (r21 only)'),
     @('r3_native_guppy.cpp', 's.reg[0x0A70] = 0;', 's.reg[0x0A70] = 1;', 'prologue 0A70'),
     @('r3_native_guppy.cpp', 's.reg[0x0310] = 1;', 's.reg[0x0310] = 0;', 'prologue 0310'),
     @('r3_native_guppy.cpp', '(ld16(W + 4) & 0x8000) != 0, (int32_t)ld32(W + 0x18)', '(ld16(W + 4) & 0x4000) != 0, (int32_t)ld32(W + 0x18)', 'viewport swap bit'),
     @('r3_native_guppy.cpp', 'const uint32_t lod = w4 & 0xF,', 'const uint32_t lod = w4 & 0x3,', 'LOD bits'),
     @('r3_native_guppy.cpp', 'ld32(opd) != GUP_CODE', 'false', 'foreign OPD'),
+    @('r3_native_guppy.cpp', 'fc = moby::FabCache{};', '', 'per-group FabCache reset'),
+    @('r3_native_guppy.cpp', 'matid, lowb, 6, light ? sp + 0xA0 : 0)', 'matid, lowb, 6, 0)', 'cfab8 light argument'),
+    @('r3_native_guppy.cpp', 'matid, lowb, 6,', 'matid, lowb & 0xF9, 6,', 'cfab8 p4 argument'),
+    @('r3_native_guppy.cpp', 'if (s.tex[u] != t0[u]) {', 'if (false) {', 'forget stale unit words'),
     @('r3_native_guppy.cpp', 'if (hi < 0x8000) break;', 'if (hi < 0x4000) break;', 'room stop')
 )
 $caught = 0; $total = 0; $rows = @()

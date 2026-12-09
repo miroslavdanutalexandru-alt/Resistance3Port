@@ -20,13 +20,15 @@
  *         8 / 15, c[21], c[22], 183C); 007CEB20 (the moby draw leaf).
  *         Epilogue: c[10] = sp+90..9C, 0A70 = 1, 0310 = 0, 183C = 1, 1738 = 0, vertex arrays 3+ off, units 7 / 15
  *         released by the flags [0x012CAB00].
- * 007CEB20 / 007CFAB8: private copies of accuracy-cpu's models until r3_native_moby_leaf.h (r3nv::moby::ceb20 /
- * cfab8) lands; the copy of 007CEB20 is Prepass::leaf of r3_native_moby.cpp (a355074) verbatim.
+ * 007CEB20 / 007CFAB8: the shared models r3nv::moby::Leaf::ceb20 / cfab8 (r3_native_moby.h, accuracy-cpu's), with
+ * p5 = 6 and light = sp+A0 when lit.
  * Unsupported (not judged): a group of another OPD, a room near a threshold, an unreadable cached segment, skinned
  * meshes the SPU fills.
  * RE: tmp\audit\native\r3\guppy\d_7c5c.txt, d_7AC0.txt, d_5500.txt, d_FAB8.txt, g4.c, g_1230.c, d_5780.txt.
  */
-#include "r3_native_ncs.h"
+#include "r3_native_moby.h"
+
+#include <cstring>
 
 void func_00762F34(ppu_context* ctx);   /* out[4] (r3) = the s16 x4 at r4 * 1 / [0x012B64D0] (pure leaf) */
 
@@ -36,10 +38,8 @@ namespace {
 
 inline float fu(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
 inline uint32_t uf(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
-inline uint32_t al16(uint32_t v) { return (v + 0xFu) & ~0xFu; }
 
-/* ---- private copy of the moby leaf model (r3_native_moby.cpp a355074); to be replaced by r3nv::moby::ceb20 ---- */
-
+/* c[19] = 00762F34(in): run on a copy of the context with its output below the stack */
 void c19_leaf(ppu_context* ctx, uint32_t in, uint32_t* out)
 {
     const uint32_t r1 = (uint32_t)ctx->gpr[1];
@@ -52,173 +52,23 @@ void c19_leaf(ppu_context* ctx, uint32_t in, uint32_t* out)
     for (uint32_t i = 0; i < 4; i++) out[i] = ld32(out_ea + 4 * i);
 }
 
-void transposed_rows(Ncs& s, uint32_t id, uint32_t m, uint32_t rows)
-{
-    for (uint32_t j = 0; j < rows; j++) s.cst(id + j, ld32(m + 4 * j), ld32(m + 0x10 + 4 * j), ld32(m + 0x20 + 4 * j), ld32(m + 0x30 + 4 * j));
-}
-
-void viewport(Ncs& s, uint32_t V, uint32_t z38)
-{
-    transposed_rows(s, 8, V + 0x180, 4);
-    const uint32_t x = ld32(V + 0x20), y = ld32(V + 0x24), w = ld32(V + 0x30), h = ld32(V + 0x34);
-    const uint32_t sh = ld32(0x00410C10u) & 31;
-    const float k = fu(ld32(0x00410C14u));
-    s.reg[0x0A00] = w << sh | x;
-    s.reg[0x0A04] = h << sh | y;
-    s.reg[0x0394] = 0;
-    s.reg[0x0398] = 0x3F800000u;
-    const float sw = (float)w * k, sy = (float)h * k;
-    s.reg[0x0A20] = uf((float)x + sw);
-    s.reg[0x0A24] = uf((float)y + sy);
-    s.reg[0x0A28] = 0;
-    s.reg[0x0A2C] = 0;
-    s.reg[0x0A30] = uf(sw);
-    s.reg[0x0A34] = uf(sy) ^ ld32(0x00410C18u);
-    s.reg[0x0A38] = z38;
-    s.reg[0x0A3C] = 0;
-    if (ld32(0x012B1F60u) > 1) s.cst_ea(7, V + 0x130);
-}
-
-bool apply_words(Ncs& s, const std::vector<uint32_t>& w)
-{
-    std::map<uint32_t, std::array<uint32_t, 4>> cv;
-    std::map<uint32_t, uint32_t> cm;
-    uint32_t load = 0;
-    for (size_t i = 0; i < w.size();) {
-        const uint32_t v = w[i];
-        if (v == 0x00020000u) {
-            for (const auto& [id, m] : cm) {
-                if (m != 0xF) {
-                    const auto it = s.c.find(id);
-                    if (it == s.c.end()) return false;
-                    for (uint32_t j = 0; j < 4; j++) if (!(m >> j & 1)) cv[id][j] = it->second[j];
-                }
-                s.c[id] = cv[id];
-            }
-            return true;
-        }
-        if ((v & 3) || (v & 0xA0000000u)) return false;
-        const uint32_t m = v & 0xFFFC, n = (v >> 18) & 0x7FF;
-        const bool ni = (v & 0x40000000u) != 0;
-        if (i + 1 + n > w.size()) return false;
-        for (uint32_t j = 0; j < n; j++) {
-            const uint32_t mj = ni ? m : m + 4 * j, x = w[i + 1 + j];
-            if (mj >= 0x2000) return false;
-            if (mj == 0x1EFC) load = x;
-            else if (mj >= 0x1F00 && mj < 0x1F80) {
-                const uint32_t q = load * 4 + (mj - 0x1F00) / 4;
-                cv[q / 4][q % 4] = x;
-                cm[q / 4] |= 1u << (q % 4);
-            } else if (mj == 0x1808 || mj == 0x1824 || mj == 0x1814 || mj == 0x1818 || mj == 0x17C8 || mj == 0x1800) return false;
-            else if (mj != 0x0100) s.reg[mj] = x;
-        }
-        i += 1 + n;
-    }
-    return false;
-}
-
-/* the per-run state of the leaf: the room bounds and the segment slots / segments built in this run */
-struct Leaf {
-    uint32_t lim = 0, slack = 0, put0 = 0, worst = 0;
-    std::map<uint32_t, uint32_t> slots;
-    std::map<uint32_t, std::vector<uint32_t>> segs;
-
-    void room(uint32_t& lo, uint32_t& hi) const
-    {
-        const int32_t h = (int32_t)((lim & ~0xFu) - al16(put0));
-        const int32_t l = (int32_t)(((lim - slack) & ~0xFu) - al16(put0 + worst));
-        hi = h < 0 ? 0u : (uint32_t)h;
-        lo = l < 0 || h < 0 ? 0u : (uint32_t)l;
-    }
-
-    bool seg_words(uint32_t mesh, uint32_t inst, int32_t skin, std::vector<uint32_t>& w) const
-    {
-        w = {0x00141EFCu, 0x12u, ld32(inst), ld32(inst + 4), ld32(inst + 8), ld32(inst + 0xC)};
-        const uint32_t list = ld32(mesh + 0x20), bones = ld32(inst + 0x10);
-        if (!list) {
-            w.push_back(0x00341EFCu); w.push_back(0x20u);
-            for (uint32_t j = 0; j < 12; j++) w.push_back(ld32(bones + 4 * j));
-        } else {
-            if (ld32(skin != -1 ? 0x012FAE48u : 0x012CAA90u) < 0x1000) return false;
-            const uint32_t n = ld8(mesh + 0xC);
-            for (uint32_t i = 0; i < n; i++) {
-                const uint32_t b = bones + 0x30 * (uint32_t)ld16(list + 2 * i);
-                w.push_back(0x00341EFCu); w.push_back(0x20u + 3 * i);
-                for (uint32_t j = 0; j < 12; j++) w.push_back(ld32(b + 4 * j));
-            }
-        }
-        const uint32_t ib = ld32(inst + 0x18);
-        w.push_back(0x00041738u); w.push_back((ld32(inst + 0x14) + ld32(mesh + 4)) & 0x7FFFFFFFu);
-        w.push_back(0x0008181Cu); w.push_back(ib & 0x1FFFFFFFu); w.push_back(ib >> 31 | 0x10u);
-        w.push_back(0x00020000u);
-        return true;
-    }
-};
-
-/* 007CEB20(mesh, inst, lod, vpswap, skin, ctx 0) */
-bool ceb20(Leaf& L, Ncs& s, uint32_t mesh, uint32_t inst, uint32_t lod, bool vpswap, int32_t skin)
-{
-    const uint32_t cfg = ld32(0x00F1F070u);
-    if (vpswap) viewport(s, ld32(cfg + 0x14), ld32(ld32(cfg + 0x14) + 0x38));
-    const uint32_t cache = ld32(inst + 0x1C), slot = cache + ((ld8(mesh + 0xE) << 2) & 0x3FC);
-    uint32_t val = 0;
-    if (cache) {
-        const auto it = L.slots.find(slot);
-        val = it != L.slots.end() ? it->second : ld32(slot);
-    }
-    std::vector<uint32_t> w;
-    if (val) {
-        const auto it = L.segs.find(val);
-        if (it != L.segs.end()) w = it->second;
-        else {
-            const uint32_t ea = (val & 0x7FFFFFFFu) + ld32(0x012D6F54u);
-            for (uint32_t i = 0; i < 0x1000; i++) {
-                if (!ea_ok(ea + 4 * i)) return false;
-                w.push_back(ld32(ea + 4 * i));
-                if (w.back() == 0x00020000u) break;
-            }
-        }
-    } else {
-        const uint32_t list = ld32(mesh + 0x20);
-        const uint32_t size = al16(al16(list ? ld8(mesh + 0xC) * 0x38u : 0x38u) + 0x47);
-        uint32_t lo, hi;
-        L.room(lo, hi);
-        if (lo > size + 0x8400) {
-            if (!L.seg_words(mesh, inst, skin, w)) return false;
-            L.lim = (L.lim - size) & ~0xFu;
-            val = (L.lim - ld32(0x012D6F54u)) | 0x80000000u;
-            L.segs[val] = w;
-            if (cache) L.slots[slot] = val;
-        } else if (hi > size + 0x8400) return false;
-    }
-    if (val && !apply_words(s, w)) return false;
-    s.reg[0x1714] = 0;
-    const uint32_t first = ld32(mesh) + ld16(mesh + 0x10 + 4 * lod), cnt = ld16(mesh + 0x12 + 4 * lod);
-    s.draw(first, cnt, false);
-    L.worst += 4 * ((cnt + 255) / 256);
-    if (vpswap) viewport(s, ld32(cfg + 0x10), 0x3F800000u);
-    return true;
-}
-
 /* ---- the guppy pass ---- */
 
 enum : uint32_t {
     FPT = 0x00FCAA40u, VPT = 0x00FE8400u, KTAB = 0x007D54E4u, GUP_CODE = 0x007D5500u,
-    TEXFLAGS = 0x012CAB00u, MATS_PTR = 0x012B6500u,
+    MATS_PTR = 0x012B6500u,
 };
 
 struct Gup {
     ppu_context* ctx;
     Ncs& s;
-    Leaf L;
-    uint32_t flags = 0;          /* [0x012CAB00]: bit 0 unit 7, bit 1 unit 15 bound by 007CFAB8 */
+    moby::Leaf L;                /* the shared 007CEB20 state; L.cab00 = [0x012CAB00] (bit 0 unit 7, bit 1 unit 15) */
+    moby::FabCache fc;           /* 007CFAB8's caches: sp+B0 / C0 / B4 / B8 / BC */
+    uint32_t sp = 0;             /* 007D5500's r1 */
     uint32_t a0[4] = {};         /* 007D5500's sp+A0..AC (they outlive the call: the same frame for every group) */
     uint32_t K[7] = {};
 
-    /* 007CFAB8's stack arguments (sp+B0 / B4 / C0; B8 / BC stay -1.0f) */
-    uint32_t b0 = ~0u, b4 = ~0u, c0 = 0;
-
-    Gup(ppu_context* c, Ncs& n) : ctx(c), s(n) {}
+    Gup(ppu_context* c, Ncs& n) : ctx(c), s(n), L(n) {}
 
     /* a texture bind (00B7DDA4 / 00BAB91C): not predicted; the unit's words of an earlier token are dropped */
     void tex(uint32_t u, uint32_t t)
@@ -236,50 +86,6 @@ struct Gup {
         if (!s.tex[u]) return;
         s.reg[0x1A0C + 0x20 * u] = 0;
         s.tex[u] = 0;
-    }
-
-    /* 007CFAB8(W, mat, matid, lowb, 6, &B0, &C0, &B4, &B8, &BC, light) */
-    void cfab8(uint32_t W, uint32_t mat, uint32_t matid, uint32_t lowb, bool light)
-    {
-        uint32_t fp = ld32(FPT + 4 * (0x1E2 + lowb));
-        const bool r21 = (lowb & 6) && ld32(W + 0x20);
-        const bool r19 = r21 && ld32(W + 0x24);
-        if (ld16(W + 4) & 0x2000) fp = ld32(FPT + 4 * (0x1B2 + 8 * r19 + 4 + 2 * ((lowb & 0x10) != 0) + r21));
-        const bool matchg = matid != b0;
-        bool changed = matchg || fp != c0 || r19 || fu(ld32(W + 0x30)) != -1.0f || fu(ld32(W + 0x3C)) != -1.0f;
-        if (light) {
-            fp = ld32(FPT + 4 * 0x2C2);
-            changed = true;
-            tex(8, 0x012CAB30u);
-        }
-        if (!changed) {
-            s.fp_program(fp);
-            tex(4, ld32(W + 0xC));
-            return;
-        }
-        if (r21) {
-            tex(7, ld32(W + 0x20) + 0x20 * ld32(mat + 0x40));
-            flags |= 1;
-            if (r19) {
-                tex(15, ld32(W + 0x24) + 0x20 * ld32(mat + 0x40));
-                flags |= 2;
-                fp = ld32(FPT + 4 * (0x262 + lowb));
-            } else if (flags & 2) { release(15); flags &= ~2u; }
-        } else {
-            if (flags & 1) { release(7); flags &= ~1u; }
-            if (flags & 2) { release(15); flags &= ~2u; }
-        }
-        c0 = fp;
-        s.fp(fp);
-        s.cst(21, ld32(mat + 0x30), uf(fu(ld32(mat + 0x34)) * fu(ld32(W + 0x2C))), ld32(mat + 0x60), 0);
-        if (matchg) {
-            b0 = matid;
-            for (uint32_t u = 0; u < 4; u++) tex(u, ld32(mat + 4 * u));
-            s.cst(22, ld32(mat + 0x78), ld32(mat + 0x3C), 0, 0);
-            const uint32_t cull = (ld8(mat + 0x23) & 2) == 0;
-            if (cull != b4) { b4 = cull; s.reg[0x183C] = cull; }
-        }
-        tex(4, ld32(W + 0xC));
     }
 
     /* mode 2's c[10].w: the first value below w the epsilon steps reach (single-precision fadds / fsubs) */
@@ -308,7 +114,7 @@ struct Gup {
         tex(5, 0x012B2200u);
         tex(13, 0x012B2200u);
         s.cst(20, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
-        b0 = ~0u; b4 = ~0u; c0 = 0;
+        fc = moby::FabCache{};
         const uint32_t m = ld32(cfg + 0x10) + 0x180;
         const uint32_t s90[4] = {ld32(m + 8), ld32(m + 0x18), ld32(m + 0x28), ld32(m + 0x38)};
         const float k0 = fu(K[0]), k1 = fu(K[1]), k2 = fu(K[2]), k5 = fu(K[5]), k6 = fu(K[6]);
@@ -317,7 +123,6 @@ struct Gup {
         L.worst += 0x400;
         for (uint32_t i = 0; i < count; i++) {
             const uint32_t p = recs + 0x20 * i;
-            L.slack += 0x4000;                        /* an FP ring copy (00B9C3D4) may carve below the limit */
             {
                 const uint32_t d0 = ld8((ld32(p + 4) & ~0xFu) + 0xD), r6 = (ld32(p + 0xC) >> 2) & 6;
                 const uint32_t va = ld32(VPT + 4 * (0xAE + d0 + r6)), vb = ld32(VPT + 4 * (0xB4 + d0));
@@ -384,8 +189,17 @@ struct Gup {
                 s.cst(20, uf(r), uf(g), uf(b), abits);
             }
             s.cst(19, v19[0], v19[1], v19[2], v19[3]);
-            cfab8(W, mat, matid, lowb, light);
-            if (!ceb20(L, s, mesh, ld32(W), lod, (ld16(W + 4) & 0x8000) != 0, (int32_t)ld32(W + 0x18))) {
+            uint32_t t0[16];
+            memcpy(t0, s.tex, sizeof t0);
+            const bool fab = moby::cfab8(L, fc, W, mat, matid, lowb, 6, light ? sp + 0xA0 : 0);
+            /* the shared Ncs::texture leaves the unit's older predicted words (e.g. release()'s 1AEC = 0) in place */
+            for (uint32_t u = 0; u < 16; u++)
+                if (s.tex[u] != t0[u]) {
+                    for (uint32_t j = 0; j < 8; j++) s.reg.erase(0x1A00 + 0x20 * u + 4 * j);
+                    s.reg.erase(0x1840 + 4 * u);
+                }
+            if (!fab ||
+                !L.ceb20(mesh, ld32(W), lod, (ld16(W + 4) & 0x8000) != 0, (int32_t)ld32(W + 0x18))) {
                 s.unsupported = true;
                 return false;
             }
@@ -393,8 +207,8 @@ struct Gup {
         s.cst(10, s90[0], s90[1], s90[2], s90[3]);
         s.reg[0x0A70] = 1; s.reg[0x0310] = 0; s.reg[0x183C] = 1; s.reg[0x1738] = 0;
         vertex_arrays_off();
-        if (flags & 1) { release(7); flags &= ~1u; }
-        if (flags & 2) { release(15); flags &= ~2u; }
+        if (L.cab00 & 1) { release(7); L.cab00 &= ~1u; }
+        if (L.cab00 & 2) { release(15); L.cab00 &= ~2u; }
         return true;
     }
 
@@ -413,15 +227,11 @@ struct Gup {
             if (!ea_ok(opd) || ld32(opd) != GUP_CODE) { s.unsupported = true; return false; }
         }
         if (recs < end) {
-            const uint32_t c = ld32(0x012D7090u + 4 * ld32(0x012B1FD8u));
-            const uint32_t sp = (uint32_t)ctx->gpr[1] - 0x90 - 0x1E0;
-            if (!ea_ok(c) || !ea_ok(sp)) { s.unsupported = true; return false; }
-            L.put0 = ld32(c + 8);
-            L.lim = ld32(FIFO_LIMIT);
+            sp = (uint32_t)ctx->gpr[1] - 0x90 - 0x1E0;
+            if (!ea_ok(sp) || !L.start()) { s.unsupported = true; return false; }
             L.worst = 0x400;
             for (uint32_t j = 0; j < 4; j++) a0[j] = ld32(sp + 0xA0 + 4 * j);
             for (uint32_t j = 0; j < 7; j++) K[j] = ld32(KTAB + 4 * j);
-            flags = ld32(TEXFLAGS);
         }
         for (uint32_t p = recs; p < end;) {
             const uint32_t opd = ld32(p + 0x1C);
