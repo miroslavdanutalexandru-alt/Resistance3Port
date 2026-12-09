@@ -1607,6 +1607,7 @@ typedef struct {
     int ps3, valid, have;   /* have: buf holds an output (kept after valid expires) */
     uint64_t comp;     /* composite that used it, 0 = not used yet */
 } guard_copy;
+static int s_dlog = 1;   /* [dof-guard] / first-use log lines; with R3_DOF_PS3_GUARDS only under PORT_DIAG / R3_DIAG */
 static int s_guard = 0, s_guard_wait_ms = 10, s_guard_max_ms = 100;
 static guard_copy s_gc[2];
 static SRWLOCK s_gslock = SRWLOCK_INIT;
@@ -1703,7 +1704,7 @@ int r3_dof_guest_guard(uint8_t* sudo, uint32_t size, uint64_t comp)
         c = guard_pick(comp, t.QuadPart);
         if (!c) { s_gtimed_serial = pend; s_gtimed_comp = comp; }
         const long n = InterlockedIncrement(c ? &s_guard_waits : &s_guard_late);
-        if (n <= 16 || !(n & (n - 1))) {
+        if (s_dlog && (n <= 16 || !(n & (n - 1)))) {
             guard_stamp(st, sizeof st);
             fprintf(stderr, "[dof-guard] composite samples the light buffer with no unused job 419 output while serial 0x%X (PS3 path) has not stored label 77: %s after %.2f ms (%ld times, %s)%c",
                     pend, c ? "waited for it" : "still running, not guarded", (double)(t.QuadPart - t0.QuadPart) * 1000.0 / s_qf, n, st, 10);
@@ -1728,7 +1729,7 @@ int r3_dof_guest_guard(uint8_t* sudo, uint32_t size, uint64_t comp)
                 return 0;
             }
             const long n = InterlockedIncrement(&s_guard_none);
-            if (n <= 16 || !(n & (n - 1))) {
+            if (s_dlog && (n <= 16 || !(n & (n - 1)))) {
                 guard_stamp(st, sizeof st);
                 fprintf(stderr, "[dof-guard] composite samples the light buffer (draw tag %llu) with no job 419 output kept and no job pending (%ld times, %ld more with no job 419 in the last %d frames, %s)%c",
                         (unsigned long long)comp, n, s_guard_idle, GUARD_IDLE_FRAMES, st, 10);
@@ -1750,7 +1751,7 @@ int r3_dof_guest_guard(uint8_t* sudo, uint32_t size, uint64_t comp)
     ReleaseSRWLockExclusive(&s_gslock);
     if (nrow) {
         const long n = InterlockedIncrement(&s_guard_fixes);
-        if (n <= 32 || !(n & (n - 1))) {
+        if (s_dlog && (n <= 32 || !(n & (n - 1)))) {
             guard_stamp(st, sizeof st);
             fprintf(stderr, "[dof-guard] composite sample of the light buffer: %u of 352 guest lines (8 KB, lines %u..%u) differ from job 419 serial 0x%X's output (%s, completed %.2f ms earlier) -> restored (%ld of %ld samples, %s)%c",
                     nrow, first, last, serial, ps3 ? "PS3 job" : "PC fast path", age, n, (long)s_guard_checks, st, 10);
@@ -1800,7 +1801,7 @@ static const char* const s_fuse_why[5] = { "ok", "input FP16 lighting texels (pu
 static void fuse_log(uint32_t serial, const char* path, int why, int dark, int sat)
 {
     const long n = InterlockedIncrement(&s_fuse_n);
-    if (n <= 32 || !(n & (n - 1))) {
+    if (s_dlog && (n <= 32 || !(n & (n - 1)))) {
         char st[48]; guard_stamp(st, sizeof st);
         fprintf(stderr, "[dof-fast] R3_DOF_FIRST_USE_GUARD: serial 0x%X (%s, %s): %s (input %d/1000 black, output CoC saturated %d/1000) -> neutral output (sharp scene)%s (%ld times, %ld checks)%c",
                 serial, path, st, s_fuse_why[why], dark, sat, path[0] == 'P' ? ", probe not counted" : "", n, (long)s_fuse_checks, 10);
@@ -1868,8 +1869,11 @@ static void fuse_ps3_check(uint32_t serial)
 }
 
 /* semfix: an SPU stored a label. Label 77 during a probe = job 419 is done. */
+static void ps3g_label(uint32_t val);
+static int s_ps3g;
 static void fast_semfix_hook(uint32_t word, uint32_t val)
 {
+    if (s_ps3g && word == FAST_LABEL && !t_fast_self) ps3g_label(val);   /* R3_DOF_PS3_GUARDS */
     if (word == FAST_LABEL && !t_fast_self && s_fuse_serial) fuse_ps3_check(s_fuse_serial);   /* R3_SEMFIX_CYCLE=0: after the store */
     if (word == FAST_LABEL && !t_fast_self && s_gpend_serial && (!s_label_n || val == s_label_val))
         guard_take(s_gpend_serial, 1);
@@ -2065,7 +2069,7 @@ static void fast_kernel_note(spu_context* ctx, uint32_t owner)
         AcquireSRWLockExclusive(&s_flock);
         if (memcmp(&g, &s_geo, sizeof g) && !r3dof_fast_geom_ok(&g)) {
             static int once;
-            if (!once++) fprintf(stderr, "[dof-fast] kernel 618 block 0x%08X: image %ux%u depth col %u bank %u not usable%c", pe, g.w, g.h, g.zx, g.bank, 10);
+            if (s_dlog && !once++) fprintf(stderr, "[dof-fast] kernel 618 block 0x%08X: image %ux%u depth col %u bank %u not usable%c", pe, g.w, g.h, g.zx, g.bank, 10);
             s_geo_serial = 0;
         } else {
             if (memcmp(&g, &s_geo, sizeof g)) {
@@ -2516,6 +2520,50 @@ static int fast_entry(spu_context* ctx)
     return 1;
 }
 
+/* R3_DOF_PS3_GUARDS (default 1; 0 = old): "Aim blur: PS3 exact" (R3_DOF_GPU_APPROX=0, the default since
+ * 2026-12-07) never runs fast_entry, so the PS3-path defences above (R3_DOF_GUEST_GUARD,
+ * R3_DOF_FIRST_USE_GUARD, R3_DOF_PS3_RSX_GATE, R3_DOF_PS3_FALLBACK_FIX) were all off: the composite decoded
+ * 0x30030000 from guest memory while job 419 wrote it (rows of two frames: "an older frame over the current
+ * one") or before it wrote it (black frame when firing in ADS, the #33 flash). Here they run as they did on
+ * the PS3 path under PC fast once it gave up (24fae06), with no PC fast learning: the first lane of each job
+ * serial waits for the RSX's input blits, starts the guard and arms the first-use check; kernel 618's calls
+ * give the geometry; label-77 stores give the job's store value. Job 419 itself runs unchanged. */
+static uint32_t s_ps3g_cand;
+static int s_ps3g_run;
+
+/* SPU label-77 store (semfix hook): the value the gate and the guard's take expect, after 3 equal stores */
+static void ps3g_label(uint32_t val)
+{
+    if (s_label_n && val == s_label_val) { if (s_label_n < 0x40000000) s_label_n++; return; }
+    if (val == s_ps3g_cand) s_ps3g_run++; else { s_ps3g_cand = val; s_ps3g_run = 1; }
+    if (s_ps3g_run >= 3) { s_label_val = val; s_label_n = s_ps3g_run; }
+}
+
+/* a lane enters job 419 (serial from dof_job_entry): the first lane of a serial arms the guards */
+static void ps3g_entry(spu_context* ctx, uint32_t serial)
+{
+    const uint32_t ea = dof_be32((const uint8_t*)ctx->ls + FAST_DESC);
+    if (!serial || (ea & 127u) || !hj_mem(ea, 128)) return;
+    int seen = 0;
+    AcquireSRWLockShared(&s_flock);
+    for (int i = 0; i < FAST_NREC && !seen; i++) seen = s_frec[i].serial == serial;
+    ReleaseSRWLockShared(&s_flock);
+    if (seen) return;
+    if (s_label_n >= 3) ps3_rsx_gate();
+    AcquireSRWLockExclusive(&s_flock);
+    for (int i = 0; i < FAST_NREC && !seen; i++) seen = s_frec[i].serial == serial;
+    if (seen) { ReleaseSRWLockExclusive(&s_flock); return; }
+    fast_rec* r = &s_frec[s_frec_next++ % FAST_NREC];
+    r->serial = serial; r->ea = ea; r->ended = 0; r->mode = 1;
+    {   /* zero zn / zf / near max / far max: the blur is off this frame (hip fire), see fuse_ps3_check */
+        const uint8_t* pb0 = hj_mem(ea + 0x90u, 0xC0u);
+        r->dof_off = pb0 && !dof_be32(pb0 + 0x10) && !dof_be32(pb0 + 0x14) && !dof_be32(pb0 + 0x58) && !dof_be32(pb0 + 0x78);
+    }
+    ReleaseSRWLockExclusive(&s_flock);
+    guard_begin(serial, 1);
+    if (s_fuse) s_fuse_serial = serial;
+}
+
 /* R3_SEMFIX_CYCLE (default on, spu_channels.c): the job 419 serial an SPU
  * thread last entered tags its label-77 stores (the job's own store, the PC
  * fast path's, and a job manager completion after the job returned), so semfix
@@ -2525,6 +2573,10 @@ static uint32_t s_job_entry_off = 0xFFFFFFFFu;
 static uint32_t dof_store_tag(uint32_t word)
 {
     if (word == FAST_LABEL && t_job_tag && t_job_tag == s_fuse_serial) fuse_ps3_check(t_job_tag);   /* R3_DOF_FIRST_USE_GUARD */
+    /* R3_DOF_PS3_GUARDS: the job's output is complete at its label-77 store (semfix_pre_spu, before the RSX can see
+     * it): keep the copy here. The semfix hook after the store is skipped when the RSX acquire already consumed this
+     * cycle in flight (semfix_note_spu's "already consumed" path), which left the composite without this frame's copy. */
+    if (s_ps3g && word == FAST_LABEL && t_job_tag && t_job_tag == s_gpend_serial) guard_take(t_job_tag, 1);
     return word == FAST_LABEL ? t_job_tag : 0u;
 }
 
@@ -2630,10 +2682,11 @@ static int dof_hook(spu_context* ctx)
             fprintf(stderr, "[ndof] ib img=%d lr=0x%05X pc=0x%05X bias=0x%05X%c", ctx->image_id, lr,
                     (uint32_t)ctx->pc & SPU_LS_MASK, ctx->ls_bias, 10);
     }
-    if (lr == FAST_LINK && !t_in_hook && (s_rsxgate || g_semfix_store_tag_hook)) {
+    if (lr == FAST_LINK && !t_in_hook && (s_rsxgate || g_semfix_store_tag_hook || s_ps3g)) {
         const uint32_t serial = dof_job_entry(ctx);
         if (serial) t_job_tag = serial;
         if (s_rsxgate) dof_rsx_gate(serial);
+        if (s_ps3g && serial) ps3g_entry(ctx, serial);   /* R3_DOF_PS3_GUARDS */
     }
     if (s_fast && lr == FAST_LINK && !t_in_hook && fast_entry(ctx)) return 1;
     if (!dof_is_call_site(lr) || t_in_hook) return 0;
@@ -2641,6 +2694,7 @@ static int dof_hook(spu_context* ctx)
     uint32_t owner, off;
     dof_owner(ctx, pc, &owner, &off);
     if (s_fast && lr == 0x16D8u && (s_fast_state == 0 || s_probe_serial)) fast_kernel_note(ctx, owner);
+    if (s_ps3g && lr == 0x16D8u && owner == FAST_DETILE_IMG) fast_kernel_note(ctx, owner);   /* geometry for the first-use check */
     if (s_graphlog) dof_graphlog(ctx, owner);
     if (s_hostjob && lr == 0x16D8u && !s_hj_off && hj_pre(ctx, owner)) {
         if (s_native && !s_trace && !s_verify && !s_toggle_ticks && s_cap_max <= 0 &&
@@ -2927,6 +2981,31 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
             }
         }
     }
+    s_ps3g = !s_fast && port_native_parse_bool(getenv("R3_DOF_PS3_GUARDS"), 1);
+    if (s_ps3g) {
+        /* R3_DOF_PS3_GUARDS: the PS3-path defences without PC fast (see ps3g_entry) */
+        const size_t img = FAST_NPX * 4;
+        s_fast_state = -1;   /* no PC fast learning: fast_off from a kernel note does nothing */
+        s_fuse = port_native_parse_bool(getenv("R3_DOF_FIRST_USE_GUARD"), 1);
+        s_ps3fix = port_native_parse_bool(getenv("R3_DOF_PS3_FALLBACK_FIX"), 1);
+        s_ps3gate = port_native_parse_bool(getenv("R3_DOF_PS3_RSX_GATE"), 1);
+        s_fgate_ms = env_int("R3_DOF_FAST_RSX_GATE_MS", 20); if (s_fgate_ms < 1) s_fgate_ms = 1;
+        s_guard = port_native_parse_bool(getenv("R3_DOF_GUEST_GUARD"), 1);
+        s_guard_wait_ms = env_int("R3_DOF_GUARD_WAIT_MS", 10); if (s_guard_wait_ms < 0) s_guard_wait_ms = 0;
+        s_guard_max_ms = env_int("R3_DOF_GUARD_MAX_MS", 100); if (s_guard_max_ms < 1) s_guard_max_ms = 1;
+        if (s_fuse && (!(s_wc = (uint8_t*)_aligned_malloc(img, 64)) || !(s_wo = (uint8_t*)_aligned_malloc(img, 64)))) s_fuse = 0;
+        if (s_ps3fix && !(s_pgood = (uint8_t*)_aligned_malloc(img, 64))) s_ps3fix = 0;
+        if (s_guard && (!(s_gc[0].buf = (uint8_t*)_aligned_malloc(R3DOF_FAST_REGION, 64)) || !(s_gc[1].buf = (uint8_t*)_aligned_malloc(R3DOF_FAST_REGION, 64)))) s_guard = 0;
+        g_semfix_spu_hook = fast_semfix_hook;
+        {   /* COMMON: no default logging; the startup line and the guards' log lines only under PORT_DIAG / R3_DIAG */
+            const char* d = getenv("PORT_DIAG");
+            if (!(d && *d)) d = getenv("R3_DIAG");
+            s_dlog = d && *d && *d != '0';
+        }
+        if (s_dlog)
+            fprintf(stderr, "[dof-guard] R3_DOF_PS3_GUARDS=1 (Aim blur: PS3 exact): R3_DOF_GUEST_GUARD=%d (PS3-path sample waits up to %d ms for the job, kept %d ms), R3_DOF_FIRST_USE_GUARD=%d, R3_DOF_PS3_FALLBACK_FIX=%d, R3_DOF_PS3_RSX_GATE=%d (max %d ms)%c",
+                    s_guard, s_guard_wait_ms, s_guard_max_ms, s_fuse, s_ps3fix, s_ps3gate, s_fgate_ms, 10);
+    }
     { extern volatile long* volatile g_semfix_frame_ptr; g_semfix_frame_ptr = &g_port_frame_no; }
     s_rsxgate = port_native_parse_bool(getenv("R3_DOF_WAIT_RSX"), 0);
     {
@@ -2940,7 +3019,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
         s_rsxgate_ms = env_int("R3_DOF_WAIT_RSX_MS", 40); if (s_rsxgate_ms < 1) s_rsxgate_ms = 1;
         fprintf(stderr, "[dof-sync] R3_DOF_WAIT_RSX=1: job 419 starts only after the RSX processed label 77's release (max %d ms)%c", s_rsxgate_ms, 10);
     }
-    if (s_trace || s_cap_max > 0 || s_native || s_verify || s_toggle_ticks || s_graphlog || s_fast || s_rsxgate || g_semfix_store_tag_hook) {
+    if (s_trace || s_cap_max > 0 || s_native || s_verify || s_toggle_ticks || s_graphlog || s_fast || s_ps3g || s_rsxgate || g_semfix_store_tag_hook) {
         g_spu_native_ib_hook = dof_hook;
         fprintf(stderr, "[ndof] hook on: trace=%d capture=%d native=%d job=%d verify=%d toggle=%llds graphlog=%d hostjob=%d%c", s_trace, s_cap_max,
                 s_native, s_native_job, s_verify, s_qf ? s_toggle_ticks / s_qf : 0, s_graphlog, s_hostjob, 10);

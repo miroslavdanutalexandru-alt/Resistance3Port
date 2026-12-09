@@ -869,6 +869,13 @@ static void register_test_options()
                "On: the game's own aim blur waits (at most 20 ms) until the GPU finished the picture it blurs, "
                "so firing while aiming no longer gives black or purple frames. Off: the old behaviour.",
                "R3_DOF_PS3_RSX_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_native_dof.c R3_DOF_PS3_GUARDS (the guards above also with Aim blur: PS3 exact)
+    add_option(SEC_PC, "t_dofps3guards", "Aim blur: PS3 exact keeps its guards",
+               "With Aim blur set to PS3 exact (the default), the aim-blur safety checks (wait for the GPU, keep the "
+               "finished blur image, neutral image on hip fire) were off: while aiming, an older frame could show "
+               "over the current one, and firing could flash a black frame. On: they run as with PC fast. The "
+               "blur itself is unchanged. Off: the old behaviour.",
+               "R3_DOF_PS3_GUARDS", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // port_rbattr.h (renderer, per-draw texture check)
     add_option(SEC_PC, "t_texexpiry", "Faster texture check  (performance)",
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
