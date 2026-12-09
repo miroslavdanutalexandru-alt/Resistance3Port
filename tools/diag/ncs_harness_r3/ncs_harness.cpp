@@ -79,6 +79,8 @@ void func_0078BCCC(ppu_context* ctx);
 void func_0078D8E8(ppu_context* ctx);
 void func_0078E028(ppu_context* ctx);
 void func_0078DC88(ppu_context* ctx);
+void func_00789E58(ppu_context* ctx);
+void func_0078C500(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -458,7 +460,7 @@ int main(int argc, char** argv)
         for (uint32_t m = 0; m < 10; m++) for (uint32_t w = 0; w < 4; w++) W32(MATS + m * 0x80 + 0x50 + 4 * w, fbits(0.5f * w + m));
         for (uint32_t b = 0; b < 3; b++) {
             const uint32_t base = b == 0 ? 0xB2 : b == 1 ? 0x132 : 0x1C2;
-            for (uint32_t i = 0; i < 0x60; i++) {
+            for (uint32_t i = 0; i < 0x80; i++) {   /* 0x60..0x7F: the blended passes' | 0x20 with mat2 */
                 const uint32_t kk = 6 + (i * 7 + b * 3) % 11;
                 W32(0x00FCAA40 + 4 * (base + i), fpobj(kk, ring && (kk & 1) ? 12 : 0, false));
             }
@@ -571,6 +573,66 @@ int main(int argc, char** argv)
         recs({{0, A, 0, 0, 0, 0, 0x02}, {0, B, 1, 1, 1, 1, 0x16}, {0, A, 0, 0, 2, 0, 0x04}});
         ok &= run(k++, 0x28, 3, 0x00EF7C08, func_0078DC88);
     }
-    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    /* 110-114: the blended ties, bucket 0x3A (00789E58, OPD 0x00EF7BD0) / 0x3B (0078C500, OPD 0x00EF7BF0): c[10] from
+       cfg2 +0x188..0x1B8 (w - eps, eps doubled 0 / 1 / several times), the fade alpha (bit 0x100; dist inst +0xEC,
+       mesh +0x28 / +0x2A: a-fade, clamped at 0, b-fade, clamped at 1, neither) into c[20] past the 1/255 threshold */
+    auto blend_cfg = [&](uint32_t v) {
+        static const float ws[4] = {0.5f, 3000.0f, 100000.0f, -7.25f};
+        W32(CFG2 + 0x188, fbits(0.25f + v)); W32(CFG2 + 0x198, fbits(-1.5f * v)); W32(CFG2 + 0x1A8, fbits(8.0f)); W32(CFG2 + 0x1B8, fbits(ws[v]));
+    };
+    auto dist = [&](uint32_t kk, float d) { W32(POOL + kk * 0x100 + 0xEC, fbits(d)); };
+    /* 110: 0x3A: flags 0 / 2 (CALL 1 / 0, 00784F10 + 007844CC / 007848A8 + the inline loop), the alpha cases, a step
+       under the threshold (no write), FP / material changes and repeats (00783948 re-points 08E4), fixed FPs */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 5, 300, 9), Z = mesh(3, 3, 0xFFFF, 0, 9);
+        W16(C + 0x28, 0);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 3, 1, 5, 3, 0); inst_main(2, false, 3, 2, 6, 0xFFFF, 0x5);
+        inst_main(3, false, 0, 6, 7, 1, 0); inst_main(4, false, 1, 0, 4, 2, 0);
+        dist(0, 33.0f); dist(1, 33.1f); dist(2, 170.0f); dist(3, 33.12f); dist(4, 250.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x102}, {0, A, 1, 1, 1, 1, 0x106}, {2, B, 0, 3, 7, 0, 0x10D}, {2, C, 2, 2, 2, 2, 0x111},
+              {0, C, 0, 0, 3, 0, 0x110}, {0, Z, 0, 1, 9, 0, 0x04}, {2, B, 3, 2, 4, 5, 0x11E}, {0, A, 1, 3, 5, 0, 0x11E},
+              {0, A, 0, 1, 6, 1, 0x11E}, {2, C, 1, 4, 1, 0, 0x108}, {2, C, 0, 4, 2, 0, 0x108}, {0, A, 2, 0, 1, 0, 0x08}});
+        ok &= run(k++, 0x3A, 12, 0x00EF7BD0, func_00789E58);
+    }
+    /* 111: 0x3A with ring FPs (00783948's ring copy for an unchanged FP) and deferral */
+    {
+        Opt o; o.deferral = true; fresh(o); main_setup(true); blend_cfg(1);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 1, 3, 5, 2, 0x3); inst_main(2, true, 2, 1, 2, 0xFFFF, 0);
+        dist(0, 35.0f); dist(1, 47.5f); dist(2, 20.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x103}, {0, A, 1, 0, 1, 0, 0x103}, {2, B, 0, 1, 2, 1, 0x10B}, {2, B, 1, 1, 3, 0, 0x10B}, {0, B, 0, 2, 4, 0, 0x119}});
+        ok &= run(k++, 0x3A, 5, 0x00EF7BD0, func_00789E58);
+    }
+    /* 112: 0x3A, a flags & 8 record (00788F10 takes the rest): the run is unsupported (not judged) */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 0, 2, 4, 0xFFFF, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {8, A, 0, 1, 1, 0, 0x02}});
+        ok &= run(k++, 0x3A, 2, 0x00EF7BD0, func_00789E58);
+    }
+    /* 113: 0x3B: mat2 present / absent (FP | 0x40, units 8-0xC), the 00785528 FP-0 fallback under | 0x20, the alpha
+       cases, sel & 6, packets, masks, fixed FPs */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(2);
+        for (uint32_t i = 0; i < 0x80; i += 8) if (i & 0x20) W32(0x00FCAA40 + 4 * (0x1C2 + (i | 0x10)), 0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 6, 300, 9);
+        W16(C + 0x28, 0);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 3, 1, 5, 3, 0x6); inst_main(2, false, 4, 2, 6, 0xFFFF, 0x0); inst_main(3, false, 0, 5, 7, 1, 0xF);
+        dist(0, 33.0f); dist(1, 36.0f); dist(2, 160.0f); dist(3, 161.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x102}, {0, A, 1, 1, 1, 1, 0x116}, {0, B, 0, 2, 7, 0, 0x118}, {0, C, 2, 3, 2, 2, 0x111},
+              {0, B, 0, 0, 3, 0, 0x010}, {0, A, 0, 1, 9, 3, 0x104}, {0, C, 3, 2, 4, 5, 0x11E}, {0, C, 1, 3, 5, 0, 0x100}});
+        ok &= run(k++, 0x3B, 8, 0x00EF7BF0, func_0078C500);
+    }
+    /* 114: 0x3B with ring FPs, deferral and the gate closed (unit 6 the default) */
+    {
+        Opt o; o.deferral = true; o.gate = false; fresh(o); main_setup(true); blend_cfg(3);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 1, 3, 5, 2, 0); inst_main(2, true, 2, 1, 2, 0xFFFF, 0x2);
+        dist(0, 39.0f); dist(1, 30.0f); dist(2, 64.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x102}, {0, B, 1, 1, 1, 0, 0x107}, {0, B, 0, 1, 2, 1, 0x107}, {0, A, 1, 2, 3, 0, 0x106}});
+        ok &= run(k++, 0x3B, 4, 0x00EF7BF0, func_0078C500);
+    }    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }

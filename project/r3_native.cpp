@@ -69,6 +69,8 @@ const Family k_families[] = {
     { 0x0078D8E8u, tie_far_06 },    /* far-range tie wrappers: bucket 6 (pre-pass) (r3_native_tie_far.cpp) */
     { 0x0078E028u, tie_far_27 },    /* bucket 0x27 (main 0x23) */
     { 0x0078DC88u, tie_far_28 },    /* bucket 0x28 (main 0x24) */
+    { 0x00789E58u, tie_blend_3a },  /* blended ties: bucket 0x3A (r3_native_tie_main.cpp) */
+    { 0x0078C500u, tie_blend_3b },  /* bucket 0x3B */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }

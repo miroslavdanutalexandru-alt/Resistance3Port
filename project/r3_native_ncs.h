@@ -217,6 +217,8 @@ void leaf(Ncs& s, uint32_t mesh, uint32_t lod, uint32_t inst);
 bool tie_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie.cpp */
 bool tie_main_23(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie_main.cpp */
 bool tie_main_24(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool tie_blend_3a(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool tie_blend_3b(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool tie_far_06(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_tie_far.cpp */
 bool tie_far_27(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool tie_far_28(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);

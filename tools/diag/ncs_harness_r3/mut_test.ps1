@@ -7,6 +7,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = (Resolve-Path "$here\..\..\..").Path
 $mutdir = "$here\gen\mut"
 
+$nl = "`r`n"
 $muts = @(
     @('r3_native_tie.cpp', 's.cst_ea(36 + j, inst + 0x40', 's.cst_ea(32 + j, inst + 0x40', 'instance block c[36] -> c[32] (R2 slot)'),
     @('r3_native_tie.cpp', 'inst + 0x40 + 0x10 * j', 'inst + 0x30 + 0x10 * j', 'instance block source inst+0x40'),
@@ -79,7 +80,40 @@ $muts = @(
     @('r3_native_tie_far.cpp', 's.reg[0x0A34] = uf(sy) ^ ld32(0x0078D8E4u);', 's.reg[0x0A34] = uf(sy);', 'far: y scale sign'),
     @('r3_native_tie_far.cpp', 's.reg[0x0A38] = uf(fu(one) - fu(mz));', 's.reg[0x0A38] = uf(fu(one));', 'far: z scale'),
     @('r3_native_tie_far.cpp', '    s.reg[0x0A3C] = 0;', '', 'far: 0A3C omitted (draw-0 completeness)'),
-    @('r3_native_tie_far.cpp', 'return tie_main_24(ctx, bucket, recs, n, s);', 'return tie_main_23(ctx, bucket, recs, n, s);', 'far 0x28: target 0078BCCC')
+    @('r3_native_tie_far.cpp', 'return tie_main_24(ctx, bucket, recs, n, s);', 'return tie_main_23(ctx, bucket, recs, n, s);', 'far 0x28: target 0078BCCC'),
+    # blended ties 0x3A / 0x3B (00789E58 / 0078C500); $nl patterns span lines
+    @('r3_native_tie_main.cpp', 'e = e + e;', 'e = e + e + e;', 'blend: c[10] eps doubling'),
+    @('r3_native_tie_main.cpp', 'f32(ld32(cfg + 0x1B8))', 'f32(ld32(cfg + 0x1A8))', 'blend: c[10].w source'),
+    @('r3_native_tie_main.cpp', 'ld32(cfg + 0x188), ld32(cfg + 0x198)', 'ld32(cfg + 0x198), ld32(cfg + 0x188)', 'blend: c[10] xy order'),
+    @('r3_native_tie_main.cpp', 'q >= 0 ? (double)q : d18', '(double)q', 'blend: fade a-path clamp at D18'),
+    @('r3_native_tie_main.cpp', '(fa - dist) / (fa * k8)', '(fa - dist) / fa', 'blend: fade a-path scale K8'),
+    @('r3_native_tie_main.cpp', 'fnmsubs(fb, f32(ld32(POOL3A + 0x10)), dist)', 'fnmsubs(fb, f32(ld32(POOL3A + 8)), dist)', 'blend: fade b-path K10'),
+    @('r3_native_tie_main.cpp', 'x >= 0 ? (double)x : d18', '(double)x', 'blend: fade b-path low clamp'),
+    @('r3_native_tie_main.cpp', 'z >= 0 ? d20 : (double)y', '(double)y', 'blend: fade b-path high clamp'),
+    @('r3_native_tie_main.cpp', 'if (e != 0 && std::isfinite(r)', 'if (false && std::isfinite(r)', 'blend: fnmsubs single rounding'),
+    @('r3_native_tie_main.cpp', 'ld32(rec + 0xC) & 0x100), false', 'ld32(rec + 0xC) & 0x200), false', 'blend 0x3A: fade bit 0x100'),
+    @('r3_native_tie_main.cpp', 'th = f32(ld32(POOL3A + 0xC))', 'th = f32(ld32(POOL3A + 4))', 'blend: alpha threshold'),
+    @('r3_native_tie_main.cpp', '        prev = al;', '', 'blend: alpha tracker update'),
+    @('r3_native_tie_main.cpp', 'ld32(rec + 0xC) & 0x100), true', 'ld32(rec + 0xC) & 0x100), false', 'blend 0x3B: NaN alpha writes'),
+    @('r3_native_tie_main.cpp', '(blend ? 0x20u : 0u)', '(blend ? 0x10u : 0u)', 'blend: FP index bit 0x20'),
+    @('r3_native_tie_main.cpp', 'if (blend && !b) s.fp_program(fp);', '', 'blend: 00783948 FP re-emit'),
+    @('r3_native_tie_main.cpp', 's.reg[0x0310] = 1;', 's.reg[0x0310] = 0;', 'blend: 0310 enable'),
+    @('r3_native_tie_main.cpp', 's.reg[0x0314] = 0x302;', 's.reg[0x0314] = 0x303;', 'blend: 0314 sfactor'),
+    @('r3_native_tie_main.cpp', 's.reg[0x0318] = 0x03030303u;', 's.reg[0x0318] = 0x03020302u;', 'blend: 0318 dfactor'),
+    @('r3_native_tie_main.cpp', 's.reg[0x0A70] = 0; s.reg[0x0310]', 's.reg[0x0A70] = 1; s.reg[0x0310]', 'blend: 0A70'),
+    @('r3_native_tie_main.cpp', "{$nl    s.reg[0x1680] = 0x80000000u; s.reg[0x1684] = 0x80000008u;", "{$nl    s.reg[0x1680] = 0x80000000u; s.reg[0x1684] = 0x80000004u;", 'blend: 1684'),
+    @('r3_native_tie_main.cpp', 's.texture(13, 0x012B2200u);', 's.texture(13, 0x012B2210u);', 'blend: unit 13 default'),
+    @('r3_native_tie_main.cpp', '!= 0 ? 0x012B2914u : 0x012B2220u', '!= 0 ? 0x012B2220u : 0x012B2914u', 'blend: unit 6 gate'),
+    @('r3_native_tie_main.cpp', "s.texture(4, 0x01353F80u + 0x30E0u);$nl    if (!c10(s))", "s.texture(4, 0x01353F80u + 0x30F0u);$nl    if (!c10(s))", 'blend 0x3B: unit 4'),
+    @('r3_native_tie_main.cpp', 'material(s, t, 1, r.inst, r.matid, 0xFFFF,', 'material(s, t, 1, r.inst, r.matid, r.mat2id,', 'blend 0x3A: mat2 forced 0xFFFF'),
+    @('r3_native_tie_main.cpp', 'material(s, t, 1, r.inst, r.matid, 0xFFFF', 'material(s, t, 2, r.inst, r.matid, 0xFFFF', 'blend 0x3A: 007848A8 variant'),
+    @('r3_native_tie_main.cpp', "return false; }$nl            if (r.flags & 2) { s.call(0);", "return false; }$nl            if (r.flags & 2) { s.call(1);", 'blend 0x3A: CALL 0 for flags & 2'),
+    @('r3_native_tie_main.cpp', "if (r.flags & 8) { s.unsupported = true; return false; }$nl            if (r.flags & 2) { s.call(0);", "if (false) { s.unsupported = true; return false; }$nl            if (r.flags & 2) { s.call(0);", 'blend 0x3A: flags & 8 unsupported'),
+    @('r3_native_tie_main.cpp', "0x901 - ld16(r.inst + 0xE6);$nl        instance(ctx, s, r.inst, r.m0);$nl        s.packet(r.k);$nl        c4(ctx, s, r.inst);$nl        alpha(", "0x900 - ld16(r.inst + 0xE6);$nl        instance(ctx, s, r.inst, r.m0);$nl        s.packet(r.k);$nl        c4(ctx, s, r.inst);$nl        alpha(", 'blend 0x3A: 1834'),
+    @('r3_native_tie_main.cpp', "r.lm, true);$nl            meshes(s, r.m0, r.mask, r.lod, r.inst, 1);", "r.lm, true);$nl            meshes(s, r.m0, r.mask, r.lod, r.inst, 2);", 'blend 0x3A: inline mesh loop (1690)'),
+    @('r3_native_tie_main.cpp', "r.lm, true);$nl        c4(ctx, s, r.inst);$nl        meshes(s, r.m0, r.mask, r.lod, r.inst, 0);", "r.lm, true);$nl        c4(ctx, s, r.inst);$nl        meshes(s, r.m0, r.mask, r.lod, r.inst, 1);", 'blend 0x3B: mesh loop without 1690'),
+    @('r3_native_tie_main.cpp', "ld32(0x00CF5858u), 0xFFFFFFFFu);$nl    s.call(2);", "ld32(0x00CF5868u), 0xFFFFFFFFu);$nl    s.call(2);", 'blend 0x3B: formats 0x00CF5858'),
+    @('r3_native_tie_main.cpp', "0xFFFFFFFFu);$nl    s.call(2);", "0xFFFFFFFFu);$nl    s.call(1);", 'blend 0x3B: CALL 2')
 )
 
 $caught = 0; $total = 0; $rows = @()
