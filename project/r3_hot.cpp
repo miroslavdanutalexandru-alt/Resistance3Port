@@ -64,6 +64,7 @@ extern "C" uint64_t r2rsx_occ_nw_arm(void);                   /* rpcs3_bridge: R
 extern "C" int r2rsx_occ_nw_passed(uint64_t seq0);
 extern "C" void r2rsx_occ_nw_disarm(void);
 extern "C" int r2rsx_aa_jitter_cycle(void);                   /* rpcs3_bridge: R3_OCC_FLARE_AVG window, 0 = no jitter */
+extern "C" int ps3_guest_mem_park(const volatile uint64_t* nz, uint32_t usec);   /* sys_timer.c: R3_OCC_WAIT_KICK */
 
 namespace {
 
@@ -98,6 +99,7 @@ std::atomic<long long> g_occ_unproven{0}, g_occ_marked{0}, g_occ_cleared{0};
 std::atomic<long long> g_occ_rep_vis{0}, g_occ_rep_hid{0};   /* R3_OCC_LATE_LOG: reports of ready sets, visible / culled */
 int g_occ_latelog = 0;    /* R3_OCC_LATE_LOG (default 0): 5 s [occ] statistics, culled-report counts */
 int g_occ_gw = 1;         /* RSX_ZCULL_GUEST_WAIT (default 1): name the awaited report to rsx::thread */
+int g_occ_kick = 1;       /* R3_OCC_WAIT_KICK (default 1): occ_native_wait parks on the guest-memory notify */
 int g_sp_on = 0, g_sp_need = 2;   /* RSX_OCC_SPEC_VISIBLE, RSX_OCC_SPEC_NEED (see sp_update_mark) */
 int g_sp_mark = 0;                /* global unproven period: every set read is written visible */
 uint32_t g_sp_mark_frame = 0, g_sp_settle_frame = 0;
@@ -323,7 +325,11 @@ OccSet* occ_set(uint32_t obj, int32_t b)
     return lru;
 }
 
-/* Native poll of a report timestamp (the lifted wait polls with sys_timer_usleep(30)). Returns 1 on timeout. */
+/* Native poll of a report timestamp (the lifted wait polls with sys_timer_usleep(30)). Returns 1 on timeout.
+   R3_OCC_WAIT_KICK=1 (default; 0 = the old plain timer poll): after the 200 us spin it parks on the guest-memory
+   notify (ps3_guest_mem_park) with the same 30 us timer as the fallback, so RSX_LABEL_KICK (the report store in
+   RSXZCULL.cpp) wakes it at once. The lifted wait already parks this way in sys_timer_usleep; only the native
+   waits (R3_OCC_FLARE_AVG / FLARE_HOLD / NOWAIT paths) polled the timer alone. Only the wake time changes. */
 int occ_native_wait(const volatile uint64_t* ts, long long wait_us)
 {
     LARGE_INTEGER f, q0, q; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&q0);
@@ -336,6 +342,7 @@ int occ_native_wait(const volatile uint64_t* ts, long long wait_us)
         if (i < 64) _mm_pause();
         else if (q.QuadPart - q0.QuadPart < f.QuadPart / 5000 || !occ_timer()) SwitchToThread();   /* first 200 us */
         else {   /* then poll every ~30 us like the lifted sys_timer_usleep(30), without burning the core */
+            if (g_occ_kick && ps3_guest_mem_park(ts, 30) >= 0) continue;
             LARGE_INTEGER due; due.QuadPart = -300;
             if (SetWaitableTimer(occ_timer(), &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(occ_timer(), 5);
             else SwitchToThread();
@@ -938,6 +945,7 @@ extern "C" int r3_occ_wait(ppu_context* ctx)
         g_occ_markon = g_occ_vis && !g_occ_partial && g_occ_fence > 0;
         g_occ_latelog = env_int("R3_OCC_LATE_LOG", 0) != 0;
         g_occ_gw = env_int("RSX_ZCULL_GUEST_WAIT", 1) != 0;
+        g_occ_kick = env_int("R3_OCC_WAIT_KICK", 1) != 0;
         g_sp_need = env_int("RSX_OCC_SPEC_NEED", 2);
         if (g_sp_need < 1) g_sp_need = 1;
         /* not with R3_OCC_TIMEOUT_PARTIAL: occ_force_visible then writes landed (possibly stale, culled) values */

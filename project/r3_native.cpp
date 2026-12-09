@@ -64,6 +64,9 @@ uint32_t g_open_bucket = ~0u, g_open_run = 0;
 struct Family { uint32_t emitter; family_fn fn; };
 const Family k_families[] = {
     { 0x007867A0u, tie_prepass },   /* tie pre-pass, buckets 2 / 4 / 0xD (r3_native_tie.cpp) */
+    { 0x007D1BF8u, moby_prepass },  /* moby pre-pass, buckets 8 / 0xF / 0x14 (r3_native_moby.cpp) */
+    { 0x007D37A4u, moby_main },     /* moby main pass, bucket 0x2A */
+    { 0x007D4220u, moby_blend },    /* moby blended pass, bucket 0x3C */
     { 0x00788678u, tie_main_23 },   /* tie main pass, bucket 0x23 (r3_native_tie_main.cpp) */
     { 0x0078BCCCu, tie_main_24 },   /* tie main pass, bucket 0x24 */
     { 0x0078D8E8u, tie_far_06 },    /* far-range tie wrappers: bucket 6 (pre-pass) (r3_native_tie_far.cpp) */

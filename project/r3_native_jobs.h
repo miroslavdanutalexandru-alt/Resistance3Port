@@ -1,4 +1,4 @@
-﻿/* R3 native SPU job kernels (native_hot round, see files/native_hot_r3.md).
+/* R3 native SPU job kernels (native_hot round, see files/native_hot_r3.md).
  *
  * Native host replacements for hot leaf routines of lifted SPU code, run
  * through the same gate / self-check scheme as R2 (project/r2_native_jobs.c).
@@ -20,8 +20,8 @@
  *                      bit 4) turns it on.
  *   R3NJ_K_MT_SEED     igjob_00DD0B00 (job 411) 0xD2B0: MT19937 init_genrand
  *                      (r3_native_j411.c). Fuzz-verified offline
- *                      (scratch\nj411\test_mtseed), OFF by default:
- *                      R3_NATIVE_JOBS_MTSEED=1 (or mask bit 5).
+ *                      (scratch\nj411\test_mtseed) and exact against the lifted
+ *                      0xD2B0; ON by default (R3_SPU_FAST): R3_NATIVE_JOBS_MTSEED=0 drops it.
  *   R3NJ_K_PGS_ROWS    igpic_00DB2D80 (job 408's physics plugin) func 0x20,
  *                      LS 0x1BE0..0x1DC8: the constraint-solver row loop
  *                      (r3_native_pgs.c, a region kernel: r3nj_region, hooked
@@ -51,8 +51,8 @@
  *   R3NJ_K_FILL403     job 403 (igjob_00D7A480) 0x10458: memset's 16-byte loop
  *   R3NJ_K_FILL406     job 406 (igjob_00D9F800) 0x1C00: work-area fill loop
  *                      (r3_native_fill.c, region kernels; the job pair the game
- *                      thread waits on at 0x0082C340). OFF by default:
- *                      R3_NATIVE_JOBS_FILL=1 (or mask bits 11/12) turns them on.
+ *                      thread waits on at 0x0082C340). Plain 16-byte stores, exact;
+ *                      ON by default (R3_SPU_FAST): R3_NATIVE_JOBS_FILL=0 drops them.
  *
  * Switches (read once):
  *   R3_NATIVE_JOBS=1         native kernels on (DEFAULT). 0 = lifted only.
@@ -72,12 +72,13 @@
  *   R3_NATIVE_JOBS_STATS=1   periodic per-kernel counters on stderr.
  *   PORT_NATIVE_EDGE_ZLIB=0  still forces the zlib kernel off (old switch).
  *   R3_NATIVE_JOBS_GEOM=1    adds kernel 4 (job 422 xform) to the default mask.
- *   R3_NATIVE_JOBS_MTSEED=1  adds kernel 5 (job 411 MT seed) to the default mask.
+ *   R3_SPU_FAST=1            (DEFAULT) kernels 5, 11 and 12 in the default mask; 0 = the old set.
+ *   R3_NATIVE_JOBS_MTSEED=0  drops kernel 5 (job 411 MT seed) from the default mask (1 adds it).
  *   R3_NATIVE_JOBS_PGS=1     adds kernel 6 (job 408 solver rows) to the default mask.
  *   R3_NATIVE_JOBS_LSCLEAR=0 drops kernel 7 (job kernel LS fill) from the default mask.
  *   R3_NATIVE_JOBS_BINK_MC=1 adds kernels 8/9 (job 421 byte-add blocks) to it.
  *   R3_NATIVE_JOBS_CULL=1    adds kernel 10 (job 422 triangle cull) to it.
- *   R3_NATIVE_JOBS_FILL=1    adds kernels 11/12 (job 403/406 fill loops) to it.
+ *   R3_NATIVE_JOBS_FILL=0    drops kernels 11/12 (job 403/406 fill loops) from it (1 adds them).
  *
  * A kernel only runs where its gate call is in the lifted code: the hooks are
  * tools/hooks/spu/<module>.json, applied by tools/r3_regen.py (the player's

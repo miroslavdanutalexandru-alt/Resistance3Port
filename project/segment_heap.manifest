@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Merged into the exe manifest by the linker (CMake PORT_SEGMENT_HEAP, default ON; same as upstream RPCS3 06d05fc):
+     use the Windows segment heap (Windows 10 2004+; older Windows ignores it), which scales better than the NT heap
+     when many threads allocate at once. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
+    </windowsSettings>
+  </application>
+</assembly>

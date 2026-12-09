@@ -787,6 +787,12 @@ static void register_test_options()
                "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
                "Off: truncate, as before.",
                "PS3_SPU_DP_NEAREST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_helpers.h spu__dp_enter, PS3_SPU_DP_DENORM (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpdenorm", "CPU maths: SPU double precision keeps tiny results (as on a PS3)",
+               "Accuracy fix. The SPU co-processors produce very small (denormal) double-precision results, and only treat such "
+               "tiny numbers as zero when they are inputs. The port flushed the results to zero as well. "
+               "On: keep tiny results, as on a PS3 (RPCS3 flushes them to zero). Off: flush them to zero, as before.",
+               "PS3_SPU_DP_DENORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
@@ -868,12 +874,12 @@ static void register_test_options()
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
                "Off: the old, slower check.",
                "RSX_TEX_EXPIRY_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
-    // r3_native_j411.c (job 411 MT19937 seed; opt-in in the game, on in this test build)
+    // r3_native_j411.c (job 411 MT19937 seed; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_mtseed", "Native random-number job  (performance)",
                "Job 411's random-number seeding runs as native PC code (about 4x faster; saves roughly 50 ms of "
                "processor time per second of play). It checks itself against the original while playing and switches "
                "itself off on any difference. Off: the original (lifted PS3) code.",
-               "R3_NATIVE_JOBS_MTSEED", { {"On", "1"}, {"Off", ""} }, 0);
+               "R3_NATIVE_JOBS_MTSEED", { {"On", ""}, {"Off", "0"} }, 0);
     // r3_native_pgs.c (job 408 physics solver; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_pgs", "Native physics solver loop  (performance)",
                "The inner loop of the physics solver (job 408: contacts and joints) runs as native PC code. A small "
@@ -897,13 +903,27 @@ static void register_test_options()
                "sees them runs as native PC code, 8 triangles at a time. Self-checked like the other native jobs. "
                "Off: the original (lifted PS3) code.",
                "R3_NATIVE_JOBS_CULL", { {"On", "1"}, {"Off", ""} }, 0);
-    // r3_native_fill.c (jobs 403/406 fill loops, kernels 11/12; off by default)
+    // r3_native_fill.c (jobs 403/406 fill loops, kernels 11/12; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_jobfill", "Native job memory fill  (performance)",
                "The two paired processor jobs the game waits on every frame (403 and 406) spend much of their time "
                "filling memory 16 bytes at a time; this runs those fills as one native memory fill instead. "
                "Self-checked like the other native jobs (switches itself off on any difference). "
                "Off: the original (lifted PS3) code.",
-               "R3_NATIVE_JOBS_FILL", { {"Off", ""}, {"On", "1"} }, 0);
+               "R3_NATIVE_JOBS_FILL", { {"On", ""}, {"Off", "0"} }, 0);
+    // r3_native_jobs.c R3_SPU_FAST (default 1): the exact job 411 seed and job 403/406 fill kernels on by default
+    add_option(SEC_PC, "t_spufast", "Native processor jobs for 60 fps  (performance)",
+               "Turns on by default the native PC versions of the processor-job loops that give exactly the same "
+               "results as the PS3 code: job 411's random-number seeding (about 4x faster) and the memory fills of "
+               "jobs 403 and 406, which the game waits on every frame. Self-checked while playing (any difference "
+               "switches that loop back to the original). The two rows above still turn each one off. "
+               "Off: the old default (these loops run the original lifted PS3 code).",
+               "R3_SPU_FAST", { {"On", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_coherency.c PORT_RSX_WRITE_WAKE (default 1): RSX writes wake SPUs parked on the line (wake only)
+    add_option(SEC_PC, "t_rsxwake", "SPU wake on graphics writes  (performance)",
+               "When the graphics side writes to memory that a waiting SPU job is watching, the job is woken at once "
+               "instead of noticing on its next check up to 1 ms later. The job still decides from the data itself, "
+               "so the game sees exactly the same results, only sooner. Off: only the 1 ms check, as before.",
+               "PORT_RSX_WRITE_WAKE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // spu_channels.c PORT_SPU_LR_SPIN_US (jobs 403/406 hand-off; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_lrspin", "Faster job hand-off  (performance)",
                "Two paired processor jobs (403 and 406) hand work to each other many times per frame. On: a waiting "
@@ -1061,13 +1081,20 @@ static void register_test_options()
                "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
                "the full command reader (old).",
                "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
-    // port_guest_kick.h: RSX label / report / REF / flip writes wake parked guest polls (RSX_LABEL_KICK)
+    // port_guest_kick.h: RSX label / report / REF / flip / GET-reached-PUT writes wake parked guest polls (RSX_LABEL_KICK,
+    // default on since r3-rsx-wake; load_settings migrates files without labelkick_default=)
     add_option(SEC_PC, "t_labelkick", "Wake the game when the renderer signals  (performance, test)",
-               "The game often waits for the renderer to reach a marker by checking it in a loop, and after a "
-               "short while it sleeps between checks. On: the renderer wakes those waits as soon as it writes the "
-               "marker, so the game does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake "
-               "on their timer only (old).",
-               "RSX_LABEL_KICK", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+               "The game often waits for the renderer to reach a marker or finish its commands by checking in a "
+               "loop, and after a short while it sleeps between checks. On: the renderer wakes those waits as soon "
+               "as it writes the marker or runs out of commands, so the game does not sleep out its timer (up to "
+               "~0.5 ms per wait). Off: the waits wake on their timer only (old).",
+               "RSX_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_hot.cpp occ_native_wait: the port's own occlusion waits park on the same wake (R3_OCC_WAIT_KICK)
+    add_option(SEC_PC, "t_occwaitkick", "Wake occlusion waits when the result arrives  (performance, test)",
+               "For lens flares the port waits for the renderer's visibility results itself. On: that wait wakes as "
+               "soon as the result is written (with the setting above). Off: it checks again on a short timer, "
+               "which can oversleep by half a millisecond or more on a busy CPU (old).",
+               "R3_OCC_WAIT_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_loader.cpp ps3_indirect_call_impl: per-thread hit cache on the fast indirect-call path (PPU_ICALL_CACHE)
     add_option(SEC_PC, "t_icallcache", "Faster game function calls  (performance)",
                "The game code calls many of its functions through tables. On: each game thread remembers the "
@@ -1382,6 +1409,13 @@ static void register_test_options()
                "switching between 60 and 30 every few seconds (uneven game steps). On: a "
                "refresh within 2% counts. Off: the old check.",
                "PORT_PACING_REFRESH_TOL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cellAudio.c / audio_limit.h: the output limiter's gain stays continuous (AUDIO_LIMIT_SMOOTH)
+    add_option(SEC_PC, "t_audio_limit_smooth", "Audio crackle fix: smooth loudness limiter",
+               "In loud scenes (explosions, a movie's bass, surround sound folded into stereo) the volume limiter "
+               "turned the sound down in a jump at the start of each 5 ms block, again and again while it was "
+               "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
+               "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
+               "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
@@ -1454,6 +1488,12 @@ static void register_test_options()
                "Writes a [hitch] line to logs\\run.log for every slow frame (and a summary every 5 s), saying where "
                "the time went; frames over 100 ms are always listed. Turn on when you see stutter; Off: nothing is logged.",
                "PORT_HITCH_LOG", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_perf_diag", "Performance diagnostic run (one switch)",
+               "Turns on all the logs needed for a performance report at once: hitch and spike lines with where the "
+               "game waited, SPU job timing, the renderer profiler, GPU time and the frame-time report. Play 3-5 "
+               "minutes in a busy spot, then send logs\\run.log and the frametimes file. Costs a little speed. "
+               "Off: no extra logs.",
+               "PORT_PERF_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_fgdiag", "Frame generation log",
                "Records every presented frame to logs\\fgdiag.txt; press Pause in game to mark a moment with ghosting. "
                "Turn on to report frame-generation ghosting; Off: nothing is recorded.",
@@ -1750,6 +1790,15 @@ static void load_settings()
     // almost always the old default) is dropped once; files written since carry shaders_default=sync and keep it.
     bool shaders_rev = false;
     for (auto& l : lines) if (!strncmp(l.c_str(), "shaders_default=", 16)) shaders_rev = true;
+    // R3_SPU_FAST made t_mtseed / t_jobfill on by default (On = "", Off = "0"). In a file from before it
+    // (no spufast_default=), t_mtseed= was a chosen Off (the old default wrote 1) and stays Off; a saved 1 is On.
+    // t_jobfill= was the old default and takes the new one.
+    bool spufast_rev = false;
+    for (auto& l : lines) if (!strncmp(l.c_str(), "spufast_default=", 16)) spufast_rev = true;
+    // t_labelkick became On="" / Off="0" (default on): in a file without labelkick_default= the old values were
+    // Off="" (the old default, written by every launcher) and On="1"; both now load as the new default On.
+    bool labelkick_rev = false;
+    for (auto& l : lines) if (!strncmp(l.c_str(), "labelkick_default=", 18)) labelkick_rev = true;
     for (auto& l : lines) {
         snprintf(line, sizeof line, "%s", l.c_str());
         char* eq = strchr(line, '=');
@@ -1757,6 +1806,9 @@ static void load_settings()
         *eq = 0;
         char* v = eq + 1;
         if (!strcmp(line, "shaders") && !shaders_rev && !strcmp(v, "async")) continue;
+        if (!spufast_rev && !strcmp(line, "t_mtseed")) v = (char*)(*v ? "" : "0");
+        if (!spufast_rev && !strcmp(line, "t_jobfill") && !strcmp(v, "1")) v = (char*)"";
+        if (!strcmp(line, "t_labelkick") && !labelkick_rev) continue;
         if (!strcmp(line, "precompile")) {   // old values: R2_PRELOAD_BOOT -1 / RSX_PSO_PRECOMPILE 1 = On, empty = Off
             v = (char*)(*v && strcmp(v, "0") ? "1" : "0");
         }
@@ -1780,6 +1832,8 @@ static bool save_settings()
     if (!f) return false;
     for (auto& s : g_set) fprintf(f, "%s=%s\n", s.key, s.choices[s.sel].value);
     fprintf(f, "shaders_default=sync\n");   // see load_settings
+    fprintf(f, "spufast_default=1\n");      // see load_settings
+    fprintf(f, "labelkick_default=1\n");    // see load_settings
     fprintf(f, "gamefiles=%s\n", g_gamefiles.c_str());
     fclose(f);
     f = fopen(path_of("settings.bat").c_str(), "w");

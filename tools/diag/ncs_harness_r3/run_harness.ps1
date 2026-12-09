@@ -1,11 +1,16 @@
 # Offline NCS harness for R3 (NATIVE_RE 14): extract the lifted tie pre-pass, build ncs_harness.exe, run it on the
 # game image + synthetic data, check with word_oracle_r3.py. Nothing here boots the game or touches the build tree;
 # outputs go to tools\diag\ncs_harness_r3\gen\ and out\.
-# usage: run_harness.ps1 [-Elf <EBOOT.elf>] [-NoExtract] [-Src <model source dir>]
+# usage: run_harness.ps1 [-Elf <EBOOT.elf>] [-NoExtract] [-Src <model source dir>] [-Pixels [-PixelsNegative]]
+#   -Pixels: pixel_replay.cpp renders the guest stream and the native records (R3_NATIVE_EMIT) per frame and diffs them
+#            (out\pixels.txt, per-draw record mutations included); -PixelsNegative: the first native draw visible alone
+#            corrupted per frame, every such frame must show a diff (NATIVE_RE 14.15, the R3 port of R2's -Pixels)
 param(
     [string]$Elf = "",
     [switch]$NoExtract,
-    [string]$Src = ""   # folder with the r3_native*.cpp / .h model sources (default project\; mut_test.ps1 passes mutated copies)
+    [string]$Src = "",  # folder with the r3_native*.cpp / .h model sources (default project\; mut_test.ps1 passes mutated copies)
+    [switch]$Pixels,
+    [switch]$PixelsNegative
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -19,7 +24,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 00789E58 0078C500 0078B400
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 00789E58 0078C500 0078B400 007D1BF8 007D37A4 007D4220
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -34,16 +39,19 @@ cd /d "$gen"
 $(if ($relift) { "clang-cl $flags $inc /c `"$gen\lifted.cpp`" /Fo`"$lobj`" || exit /b 1" })
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native.cpp" /Fo"$gen\r3_native.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie.cpp" /Fo"$gen\r3_native_tie.obj" || exit /b 1
+clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_moby.cpp" /Fo"$gen\r3_native_moby.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie_main.cpp" /Fo"$gen\r3_native_tie_main.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie_far.cpp" /Fo"$gen\r3_native_tie_far.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl $flags $inc /c "$here\pixel_replay.cpp" /Fo"$gen\pixel_replay.obj" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$gen\r3_native_moby.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
 $env:R3_NATIVE = 'shadow'
 $env:R3_NATIVE_EMIT = '1'
-Remove-Item Env:R3_NATIVE_RECORD, Env:R3_NATIVE_BUCKETS -ErrorAction SilentlyContinue
+Remove-Item Env:R3_NATIVE_RECORD, Env:R3_NATIVE_BUCKETS, Env:NCS_HARNESS_PIXELS -ErrorAction SilentlyContinue
+if ($Pixels -or $PixelsNegative) { $env:NCS_HARNESS_PIXELS = $(if ($PixelsNegative) { '2' } else { '1' }) }
 & "$gen\ncs_harness.exe" $out $Elf
 $hx = $LASTEXITCODE
 python "$root\tools\diag\word_oracle_r3.py" $out --out "$out\report.txt"
