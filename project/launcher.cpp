@@ -265,7 +265,14 @@ static void register_options()
     add_option(SEC_RENDER_QUALITY, "texdump", "Dump textures",
                "Writes every texture the game uploads to texdump\\ (DDS / PNG) for making a texture pack. Slow; "
                "leave off for play.",
-               "RSX_TEXDUMP", { {"Off", ""}, {"On", "1"}, {"Menus / HUD only  (for HD UI pack)", "ui"} }, 0, {}, "rpcs3");
+               "RSX_TEXDUMP", { {"Off", ""}, {"On", "1"}, {"Menus / HUD only  (for HD UI pack)", "ui"},
+                               {"Hashes only  (fast, for textures_hd)", "hashes"} }, 0, {}, "rpcs3");
+    add_option(SEC_RENDER_QUALITY, "texhd", "HD texture pack (textures_hd)",
+               "Loads modder HD textures from textures_hd\\<hash>.dds (BC7 or the game's DXT format, 1x to 8x the "
+               "original size, all mip levels). Files load in the background: a texture shows its original look for "
+               "a moment, then switches. Textures with no file are untouched. Dump textures > Hashes only lists the "
+               "hashes (texdump\\hashes.tsv). Off = the PS3 textures. New and experimental.",
+               "RSX_TEXTURES_HD", { {"Off  (PS3 original)", ""}, {"On  (textures_hd)", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "hdui", "HD UI pack",
                "Loads the AI-upscaled menu / HUD textures from mods\\hd_ui, made on this PC from your game files by "
                "Saves & tools > Create HD UI pack. Missing or damaged files fall back to the game's own textures. "
@@ -276,6 +283,13 @@ static void register_options()
                "ghosting and smearing. Cons: a small GPU cost; cloth and other dynamic meshes only get partial motion. "
                "Off uses camera motion only.",
                "RSX_DLSS_OBJMV", { {"Off", "0"}, {"On", "1"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp RSX_FSR_FX_REACTIVE: effect-draw coverage as FSR 3.1's reactive mask (remaster, opt-in)
+    add_option(SEC_RENDER_QUALITY, "fsr_fxreactive", "FSR: steadier smoke and sparks (reactive mask)",
+               "FSR only (Anti-aliasing = AMD FSR). On: smoke, fire, sparks and muzzle flashes are marked in FSR's "
+               "reactive mask, as Resistance 1 does and DLSS already gets, so FSR leans on the current frame there "
+               "instead of dragging them along the surface behind them (less smearing and trailing). In Resistance 3 the effect test also catches some blended decals, which can look less stable. "
+               "Off: as before.",
+               "RSX_FSR_FX_REACTIVE", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_RENDER_QUALITY, "dlsspreset", "DLSS preset",
                "Which DLSS model to use (bundled SDK presets). Auto: the CNN model E on RTX 20/30 cards, NVIDIA's "
                "choice on newer ones. NVIDIA default: K (transformer) for DLAA / Quality / Balanced, M for "
@@ -400,6 +414,20 @@ static void register_pc_options()
                "little more. Smaller: tighter sound, but may crackle on a busy CPU.",
                "PORT_AUDIO_BUFFER_MS", { {"Auto", ""}, {"80 ms", "80"}, {"100 ms", "100"}, {"150 ms", "150"},
                                          {"200 ms", "200"} }, 0);
+    add_option(SEC_PC, "spatial", "Headphone 3D audio",
+               "Remaster option, off by default. Sends the game's 7.1 mix to Windows Spatial Sound (eight static bed "
+               "channels), so Windows Sonic for Headphones, Dolby Atmos or DTS Headphone:X turn it into 3D sound on "
+               "headphones. Turn a spatial format on first: Windows Sound settings > your headphones > Spatial "
+               "sound. Without one the port logs it and plays the normal output. Off = the normal stereo/surround "
+               "output.",
+               "PORT_SPATIAL_AUDIO", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "fullrange", "Full dynamic range",
+               "Remaster option, off by default. The games have no compressor of their own; the port's safety "
+               "limiter pulls the volume down whenever the mix would clip and lets it come back over about 0.3 s, so "
+               "big explosions pump. On gives the whole mix 6 dB of headroom first, so loud and quiet parts keep "
+               "their original distance and the limiter only catches rare peaks. Sound is quieter overall: turn "
+               "Windows or your amplifier up to match.",
+               "PORT_AUDIO_FULL_RANGE", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAudio.c audio_mix_one_block (ps3emu/port_pc_extras.h pcx_audio_apply); also F9 > More PC Options
     add_option(SEC_PC, "volume", "Master volume",
                "All game sound, on top of the game's own volume options (also in game: F9 and Options).",
@@ -445,7 +473,7 @@ static void register_pc_options()
                "that does (144 -> 120 Hz) while the game has focus. Not needed with G-Sync / FreeSync. Experimental: the screen goes black on every switch, which also happens when you alt-tab.",
                "PORT_REFRESH_SWITCH", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "overlay", "Performance overlay",
-               "Frame rate, frame time and GPU draw statistics in a corner of the game window. F3 shows or hides it "
+               "Frame rate, frame time and GPU draw statistics (with NVIDIA Reflex on: PC latency too) in a corner of the game window. F3 shows or hides it "
                "in game. Not visible in exclusive fullscreen.",
                "R2_OVERLAY", { {"Off  (F3 shows it)", ""}, {"On at start", "1"}, {"Disabled  (F3 does nothing)", "0"} }, 0);
     add_option(SEC_PC, "ovgraph", "Frame-time graph",
@@ -503,6 +531,12 @@ static void register_pc_options()
                "Cons: the first start of a modded level takes a moment to build the patched archive (kept in "
                "mods\\.cache). The replaced files are listed in logs\\run.log.",
                "R2_MODS", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "adtrig", "DualSense adaptive triggers",
+               "Remaster option, off by default, DualSense (PS5 controller) only, SDL3 controller support. During "
+               "play R2 (fire) gets a resistance wall halfway down and L2 (zoom / alt-fire) a light resistance. "
+               "Menus, pause, photo mode, loading and leaving the game clear it within a quarter second; other "
+               "controllers are not touched. Off = normal triggers.",
+               "PAD_ADAPTIVE_TRIGGERS", { {"Off", ""}, {"On", "1"} }, 0);
     // cellAvconfExt.c / r2rsx_bridge.cpp: the PS3 video-out gamma (out = in^g)
     add_option(SEC_PC, "gamma", "Brightness",
                "Display gamma applied to the final picture (HUD included), on top of the game's own brightness "
@@ -533,6 +567,18 @@ static void register_test_options()
                "game reads the real depth image back. Costs frame rate (more copies between graphics card and memory). "
                "Off: the old faster settings.",
                "RSX_ACC_BUFFERS", { {"On  (accurate, default)", ""}, {"Off  (old, faster)", "0"} }, 0, {}, "rpcs3");
+    // RSXZCULL.cpp r3_occ_aa_samples: RSX_OCC_AA_SAMPLES
+    add_option(SEC_PC, "t_occ_aa_samples", "Exact visibility counts without MSAA  (RPCS3 accuracy)",
+               "The PS3 counts visibility tests in anti-aliasing samples (2 or 4 per pixel). With DLSS / FSR / XeSS "
+               "(or MSAA off) the counts came out at half or a quarter of the PS3's, so light flares faded and small "
+               "objects were hidden too early. On: counts in PS3 samples. Off: the old counts.",
+               "RSX_OCC_AA_SAMPLES", { {"On  (accurate, default)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKDraw.cpp r3_lod_exact: RSX_LOD_EXACT
+    add_option(SEC_PC, "t_lod_exact", "Exact texture detail levels  (RPCS3 accuracy)",
+               "The PS3 sets a texture's detail-level bias in 1/256 steps. RPCS3's Vulkan renderer rounded it to "
+               "half steps, and a texture without detail levels drawn smaller than its size always used its "
+               "close-up filter. On: the PS3's bias steps and filters. Off: the old rounding.",
+               "RSX_LOD_EXACT", { {"On  (accurate, default)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKGSRender.cpp prepare_rtts depth_rebound_unchanged: R3_LAZY_READBACK
     add_option(SEC_PC, "t_lazyrb", "Fewer depth readbacks  (accurate render-target memory)",
                "With accurate render-target memory the depth image is written back to memory for the game. When the game "
@@ -540,6 +586,13 @@ static void register_test_options()
                "right after, and that copy forced extra work on the graphics card. On: no early copy then; the game still "
                "gets the real depth image whenever it reads it. Off: the old behaviour.",
                "R3_LAZY_READBACK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // ps3recomp/libs/input/pad_sdl3.c padx_steam_ignore_lift: PAD_STEAM_IGNORE
+    add_option(SEC_PC, "t_padsteam", "PlayStation controllers when started from Steam  (issue #55)",
+               "Steam tells the games it starts to hide every PlayStation and Nintendo controller, expecting its own "
+               "virtual controller to stand in. When it does not (DSX / DS4Windows running, the controller hidden from "
+               "Steam, Steam Input off), a DualSense or DSX's DualShock 4 mode gave no input and only an Xbox pad worked. "
+               "On: such a controller is used unless Steam's virtual controller is there for it. Off: Steam's list as is.",
+               "PAD_STEAM_IGNORE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // Emu/RSX/port_strict.h: RSX_STRICT
     add_option(SEC_PC, "t_acc_strict", "Strict rendering  (RPCS3 accuracy)",
                "The accuracy parts of RPCS3's Strict Rendering Mode: exact texture reads of render targets, no "
@@ -1117,6 +1170,21 @@ static void register_test_options()
                "window picture, which waits for the graphics card (a hitch). On: it keeps presenting and rebuilds only when "
                "the window size changed, or if the report lasts 240 frames in a row. Off: the old behaviour (as RPCS3).",
                "R3_SUBOPT_KEEP", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // texture_cache.h upload_texture RSX_TEX_SLOT_MEMO: repeat texture units answered from the texture search memo entry
+    add_option(SEC_PC, "t_tex_slot_memo", "Faster repeated texture lookups  (performance)",
+               "Busy scenes look up about 1,500 textures a frame, mostly the same ones again. Each lookup worked out the "
+               "texture's size and layout from its settings before checking the texture cache. On: when a texture unit "
+               "has exactly the same settings as an earlier lookup, and that texture has not been changed, moved or "
+               "re-protected since, the earlier answer is reused. Same textures, same picture. Off: the full lookup "
+               "every time (old).",
+               "RSX_TEX_SLOT_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
+    add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
+               "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "
+               "full pipeline search after a shader switch had 512 single slots, so combinations kept pushing each other "
+               "out. On: 4,096 slots in pairs, and larger shader lookup tables. Same pipelines, same picture; about 5 MB "
+               "more memory. Off: the old sizes.",
+               "RSX_PIPE_MEMO_BIG", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // RSXThread.cpp R2_ZCULL_EXACTFAST (deferred labels with relaxed ZCULL)
     add_option(SEC_PC, "t_zcull_exactfast", "Visibility checks: exact without the slowdown  (stops popping)",
                "The renderer tells the game it has finished a batch of drawing only once the visibility results "
@@ -1285,6 +1353,19 @@ static void register_test_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R3_DLSS_FG_BASE_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp r2fg_copy_pass flags 1/32: RSX_DLSS_MV_DILATE (ported from R2 ddbc08c / e52d136 / 33bf243)
+    add_option(SEC_PC, "t_fg_mvdilate", "Frame Generation: grass and thin edges ghosting fix  (dilated motion)",
+               "Thin grass blades, branches and object outlines got the motion of the ground or wall behind them at their "
+               "edges, so DLSS Frame Generation smeared them. On: at depth edges the motion of the nearest pixel around is "
+               "used, as NVIDIA's guide recommends (Resistance 2 fix). Every pixel: the same everywhere. Off: old behaviour. "
+               "FSR 3 is not affected. The picture itself is the same.",
+               "RSX_DLSS_MV_DILATE", { {"On  (fix)", ""}, {"Every pixel", "2"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R3_DLSS_FG_RECREATE_OFF (R2 parity)
+    add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
+               "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "
+               "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
+               "for the rebuild and back on with the next frame. Off: the old behaviour.",
+               "R3_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
@@ -1503,6 +1584,12 @@ static void register_input_options()
     add_option(SEC_INPUT, "gyrocal", "Gyro calibration",
                "Learns the gyro's resting drift when a controller connects (keep it still for a second).",
                "PAD_GYRO_CALIBRATE", { {"On connect", ""}, {"Off", "0"} }, 0);
+    add_option(SEC_INPUT, "sixaxis", "Sixaxis motion (tilt / shake prompts)",
+               "Remaster option, off by default. Sends the controller's real motion sensors to the game as a PS3 "
+               "Sixaxis (tilt, shake, turn), so the game's own motion prompts work on a DualShock 4, DualSense, "
+               "Switch Pro, Joy-Con or Steam Deck (SDL3 controller support). Off = the controller reports lying "
+               "still, as before. Separate from Gyro aiming.",
+               "PAD_SIXAXIS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "lightbar", "Light bar",
                "DualShock 4 / DualSense light bar in the player's colour (player 1 blue, player 2 red).",
                "PAD_LIGHTBAR", { {"Player colour", ""}, {"Off", "0"} }, 0);
@@ -2095,7 +2182,7 @@ static int g_drag = 0;                   // slider being dragged
 // toggles
 enum { TG_INVERT = 1 };
 // buttons
-enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK };
+enum { BT_RESET_CTL = 1, BT_RESET_GFX, BT_FOLDER, BT_LOGS, BT_WEB, BT_CONTROLS_TXT, BT_SAVES, BT_SHOTS, BT_RESET_ALL, BT_REBUILD_SHADERS, BT_REPORT, BT_DECK, BT_HANDHELD };
 // key capture
 static int g_cap_a = -1, g_cap_k = -1;   // action/slot being captured (-2 = mouse release key)
 static std::wstring g_toast; static DWORD g_toast_until = 0;
@@ -2225,6 +2312,19 @@ static void layout_recommend_panel(float x, float& y, float w)
     deco(D_LABEL_DIM, RectF(x + SF(468), y, w - SF(468), SF(36)),
          differs_from_recommended() ? "Your settings differ from the recommendation." : "Using the recommended settings.");
     y = top + SF(150) + SF(22);
+}
+
+// Graphics > PC REMASTER (launcher_cats.inc): the handheld preset button under the remaster rows
+static void layout_remaster_graphics_buttons(float x, float& y, float w)
+{
+    (void)w;
+    Widget& bh = add(W_BUTTON, RectF(x, y, SF(250), SF(36)), BT_HANDHELD);
+    bh.title = "Preset: Handheld 800p";
+    bh.help = "Remaster preset for any handheld PC (Steam Deck, ROG Ally, Legion Go...): 1280 x 800 window, FSR 3.1 "
+              "Quality (the scene at 67% of 720p, rebuilt by FSR), the low quality tier, 150% UI, Xbox prompts and "
+              "a choice of 60 fps (60 Hz screen) or 40 fps (40 Hz mode, longer battery). It only changes settings "
+              "that already exist; Auto-detect undoes it.";
+    y += SF(44);
 }
 
 // ---- Trophies page (launcher_trophies.inc): the game's trophy list and icons (its TROPHY.TRP, from gamefiles) and
@@ -2902,6 +3002,24 @@ static void deck_preset()
     save_settings();
     toast("Steam Deck preset: " + g_rec_desc + ", 40 fps, 1280 x 800, UI 150%");
 }
+// Remaster: handheld preset (any handheld PC): the Deck preset's choices, then FSR 3.1 Quality at the 720p render
+// resolution and 60 or 40 fps. Uses existing settings only.
+static void handheld_preset()
+{
+    const int r = MessageBoxA(g_hw, "Handheld preset (1280 x 800, FSR 3.1 Quality).\n\nYes = 60 fps (60 Hz screen).\n"
+                              "No = 40 fps (40 Hz mode, longer battery life).", "Preset: Handheld 800p",
+                              MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (r == IDCANCEL) return;
+    g_force_deck = true;
+    detect_hardware(g_cmd);
+    g_force_deck = false;
+    deck_defaults(true);
+    pick(S_RES, "1"); pick(S_FSR, "1"); pick(S_UPSCALE, "0.667"); pick(S_FPS, r == IDYES ? "60" : "40");
+    for (auto& s : g_set) s.sel = s.def;
+    save_settings();
+    toast("Handheld preset: " + g_rec_desc + ", FSR 3.1 Quality, " + (r == IDYES ? "60" : "40") +
+          " fps, 1280 x 800, UI 150%");
+}
 static void restore_graphics()
 {
     detect_hardware(g_cmd);
@@ -3351,6 +3469,7 @@ static void click(int i, float x, float y)
                             MB_YESNO | MB_ICONQUESTION) == IDYES) { ctl_defaults(); ctl_save(); toast("Controls restored to their defaults."); }
         } else if (w.id == BT_RESET_GFX) restore_graphics();
         else if (w.id == BT_DECK) deck_preset();
+        else if (w.id == BT_HANDHELD) handheld_preset();
         else if (w.id == BT_FOLDER) ShellExecuteA(g_hw, "open", g_dir, NULL, NULL, SW_SHOWNORMAL);
         else if (w.id == BT_REPORT) port_report_ui(g_hw);
         else if (w.id == BT_LOGS) { CreateDirectoryA(path_of("logs").c_str(), NULL);
