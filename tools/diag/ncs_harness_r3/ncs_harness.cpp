@@ -57,6 +57,7 @@ void vm_write64(uint64_t a, uint64_t v) { v = _byteswap_uint64(v); memcpy(vm_bas
 int ppu_stwcx32(uint64_t a, uint32_t e, uint32_t v) { if (vm_read32(a) != e) return 0; vm_write32(a, v); return 1; }
 int ppu_stdcx64(uint64_t a, uint64_t e, uint64_t v) { if (vm_read64(a) != e) return 0; vm_write64(a, v); return 1; }
 uint64_t ppu_timebase_now(void) { return 0; }
+int ppu_vmx_explog_hw = 1;   /* PS3_PPU_ACCURATE_VEXPLOG's default (ppu_loader.cpp) */
 
 static int g_bad = 0;
 static bool (*g_icall)(ppu_context*) = nullptr;   /* a family's dispatcher of known ctr targets (true: handled) */
@@ -1126,6 +1127,7 @@ int main(int argc, char** argv)
     occl_frames(fresh, ok);
     squery_frames(fresh, ok);
     rt12_frames(fresh, ok);
+    rt11_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;

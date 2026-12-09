@@ -97,6 +97,7 @@ const Family k_families[] = {
     { 0x0074ED10u, occl_proxy },   /* occlusion proxies, buckets 0x16 / 0x29 (r3_native_occl.cpp) */
     { 0x0073F32Cu, screen_query }, /* screen pixel-count queries, bucket 0x5A (r3_native_squery.cpp) */
     { 0x00774700u, rt_shadow_12 },   /* RT downsample / edge fill, bucket 0x12 (00774700, r3_native_rt.cpp) */
+    { 0x00738BC0u, rt_shadow_11 },   /* resolve quad, bucket 0x11 (00738BC0, r3_native_rt.cpp) */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }

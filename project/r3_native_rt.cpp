@@ -102,6 +102,23 @@
  * RE: tmp\audit\native\r3\rt12\d774700.txt, d007703D0.txt, d00771380.txt, d0076FC98.txt, d00773910.txt,
  * d007403A4.txt, d00B9C340.txt, d00BAAB78.txt.
  */
+/*
+ * Bucket 0x11 (NATIVE_RE §16j): OPD 0x00EF7A88 = 00738BC0(records, n) directly (n unused), the full-screen resolve quad.
+ * obj = [rec0+4]; K = 0x00738BA4 (+0 / +4 the FP vector constants, +8 k = 0.5, +0xC -0.5, +0x10 the shift 16, +0x14 the
+ * sign mask). Gate: [0x012B1F60] != 0 -> no words. 1D70 = 0; (006E5780 is a no-op) the FP-constant vector
+ * {((b - a) / -(a b)) [K], [K+4] / a, [K+4] / b, 1.0} (a / b = [obj+0] / [obj+4]) patched into slot 6 of FPs
+ * [0x00FCAA40 + 0x70] / [0x00FCAA40 + 0x1F8] when their [fp+0x14] > 5 (memory only); FP [0x00FCAA40 + 0x1F8] (00B79884);
+ * the surface inline from 0x012B2800 (00B7DA10's words of 0x012B27FC); formats(0, 0, 0); VP [0x00FE8420]; the viewport
+ * inline (lvlx / lvrx obj+0x20 / 24 / 30 / 34 = x / y / w / h, vcfux, vmaddfp k + -0): 0A00 / 0A04 = w / h << 16 | x / y,
+ * 0394 = 0, 0398 = 1.0, 0A20 / 0A24 = x / y + w / h k, 0A28 / 0A2C = 0, 0A30 = w k, 0A34 = h k ^ sign, 0A38 = 1.0,
+ * 0A3C = 0; c6 = {w k, h k, w k, h k}; the scissor 08C0 / 08C4 = the 0A00 / 0A04 words; 0A74 / 0A70 / 0310 = 0,
+ * 0324 = 0x01010101, 0370 = 0xFFF0; unit 1 = 0x012B2954 inline (1A20..1A38, 1844; always, the cache gctx+0x20 -> 0);
+ * 1714 x3 = 0, BEGIN QUADS, 4 x {1510..1518 = {X, Y, X2}, 1500..1508 = {u, v, 0}} at (x0, y0), (x0, y1), (x1, y1),
+ * (x1, y0), END (imm= words). With MSAA (([0x012B25BC] >> 12) & 0xF): x' = x << 1, w' = w << 1, c23 = k, c24 = [K+0xC];
+ * else x' = x, w' = w, c23 = c24 = 0: X(x0) = x' + c24, X2(x0) = x' + c23, X(x1) = X(x0) + w', X2(x1) = (w' + x') + c23,
+ * Y(y0) = y, Y(y1) = (h + y) (u32 adds, vcfux), u / v = 0 or w / h (unscaled). After it (not judged): 0A74 / 0A70 = 1,
+ * the surface 0x012B26AC, the same viewport. RE: tmp\audit\native\r3\fl\d00738BC0.txt.
+ */
 #include "r3_native_moby.h"
 #include <cmath>
 #include <intrin.h>
@@ -601,6 +618,55 @@ bool rt_shadow_12(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t
     surface(s, 0x012B25B0u);
     rt12_viewport(s, x, y, w, h, fx + kw, fy + kh, kw, kh, z);
     s.cst(6, uf(kw), uf(kh), uf(kw), uf(kh));
+    return true;
+}
+
+bool rt_shadow_11(ppu_context* /*ctx*/, uint32_t /*bucket*/, uint32_t recs, uint32_t /*n*/, Ncs& s)
+{
+    enum : uint32_t { K = 0x00738BA4u };
+    if (ld32(0x012B1F60u) != 0) return true;
+    const uint32_t obj = ld32(recs + 4);
+    s.reg[0x1D70] = 0;
+    s.fp(ld32(0x00FCAA40u + 0x1F8));
+    surface(s, 0x012B27FCu);
+    s.formats(0, 0, 0);
+    s.vp(ld32(0x00FE8400u + 0x20));
+    const uint32_t x = ld32(obj + 0x20), y = ld32(obj + 0x24), w = ld32(obj + 0x30), h = ld32(obj + 0x34), sh = ld32(K + 0x10) & 31;
+    const float k = fu(ld32(K + 8)), fx = (float)x, fy = (float)y, fw = (float)w, fh = (float)h;
+    const float wk = std::fmaf(fw, k, -0.0f), hk = std::fmaf(fh, k, -0.0f);
+    const uint32_t vx = w << sh | x, vy = h << sh | y;
+    auto viewport = [&] {
+        s.reg[0x0A00] = vx; s.reg[0x0A04] = vy;
+        s.reg[0x0394] = 0; s.reg[0x0398] = 0x3F800000u;
+        s.reg[0x0A20] = uf(fx + wk); s.reg[0x0A24] = uf(fy + hk);
+        s.reg[0x0A28] = 0; s.reg[0x0A2C] = 0;
+        s.reg[0x0A30] = uf(wk); s.reg[0x0A34] = uf(hk) ^ ld32(K + 0x14);
+        s.reg[0x0A38] = 0x3F800000u; s.reg[0x0A3C] = 0;
+    };
+    viewport();
+    s.cst(6, uf(wk), uf(hk), uf(wk), uf(hk));
+    s.reg[0x08C0] = vx; s.reg[0x08C4] = vy;
+    s.reg[0x0A74] = 0; s.reg[0x0A70] = 0; s.reg[0x0310] = 0;
+    s.reg[0x0324] = 0x01010101u; s.reg[0x0370] = 0xFFF0u;
+    rt12_unit_ea(s, 1, 0x012B2954u); s.tex[1] = 0;
+    s.reg[0x1714] = 0;
+    {
+        const bool aa = ((ld32(0x012B25BCu) >> 12) & 0xF) != 0;
+        const uint32_t xs = aa ? x << 1 : x, ws = aa ? w << 1 : w;
+        const float c23 = aa ? k : 0.0f, c24 = aa ? fu(ld32(K + 0xC)) : 0.0f, fxs = (float)xs;
+        const float X0 = fxs + c24, X0b = fxs + c23, X1 = X0 + (float)ws, X1b = (float)(ws + xs) + c23;
+        const float Y0 = fy, Y1 = (float)(h + y);
+        const float X[4] = {X0, X0, X1, X1}, X2[4] = {X0b, X0b, X1b, X1b}, Y[4] = {Y0, Y1, Y1, Y0};
+        const float U[4] = {0, 0, fw, fw}, V[4] = {0, fh, fh, 0};
+        for (uint32_t v = 0; v < 4; v++) {
+            s.imm(0x1510, uf(X[v])); s.imm(0x1514, uf(Y[v])); s.imm(0x1518, uf(X2[v]));
+            s.imm(0x1500, uf(U[v])); s.imm(0x1504, uf(V[v])); s.imm(0x1508, 0);
+        }
+    }
+    s.draw_arrays(8, nullptr, 0);
+    s.reg[0x0A74] = 1; s.reg[0x0A70] = 1;
+    surface(s, 0x012B26ACu);
+    viewport();
     return true;
 }
 

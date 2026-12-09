@@ -398,3 +398,52 @@ template <class Fresh> static void rt12_frames(Fresh fresh, bool& ok)
     /* 378: w / h = 0 (log2 of 0, 1 / 0 in the mapping), the blur pass */
     { Rt12Opt r; r.w = 0; r.h = 0; r.x = 7; r.g38 = 1; run(r); }
 }
+
+/* ---- bucket 0x11: OPD 0x00EF7A88 -> 00738BC0(records, n), the full-screen resolve quad (NATIVE_RE §16j), frames 390-399 */
+enum : uint32_t { RT11_OBJ = 0x20DE0000 };
+
+struct Rt11Opt { uint32_t x = 16, y = 8, w = 1264, h = 697, aa = 2, saa = 1, vamask = 0x0003, fpslots = 0, fp70slots = 0; float a = 0.5f, b = 3000.0f;
+                 bool vp_cached = false, u1_cached = true; };
+
+/* obj ([rec+4]: +0 / +4 near / far, +0x20 / 24 / 30 / 34 x / y / w / h); the surfaces 0x012B27FC / 0x012B26AC (the block
+   0x012B25B0, +0xC the MSAA bits, +0x258 the surface's own); unit 1 0x012B2954; FPs [0x00FCAA40 + 0x70] (patched only)
+   and [0x00FCAA40 + 0x1F8]; VP [0x00FE8420] */
+static void rt11_setup(const Rt11Opt& o)
+{
+    const uint32_t O = RT11_OBJ;
+    W32(O + 0, fbits(o.a)); W32(O + 4, fbits(o.b));
+    W32(O + 0x20, o.x); W32(O + 0x24, o.y); W32(O + 0x30, o.w); W32(O + 0x34, o.h);
+    for (uint32_t j = 0; j < 0xB0; j++) W32(0x012B25B0 + 4 * j, 0x0B000000u + j * 0x10203);
+    W32(0x012B25BC, 0x00000121u | (o.aa << 12));
+    W32(0x012B2808, 0x00000129u | (o.saa << 12));
+    for (uint32_t w = 0; w < 8; w++) W32(0x012B2954 + 4 * w, 0x29540000u + w * 0x3031);
+    W32(GCTX + 0x20, o.u1_cached ? 0x012B2954u : 0);
+    W32(0x00FCAA40 + 0x70, fpobj(49, o.fp70slots));
+    W32(0x00FCAA40 + 0x1F8, fpobj(50, o.fpslots));
+    static const uint32_t ids_c[2] = {33, 34};
+    W32(0x00FE8420, vpobj(25, 6, 2, ids_c));
+    if (o.vp_cached) W32(GCTX + 0x60, R32(0x00FE8420));
+    W16(GCTX + 0x18, o.vamask);
+    W32(RECS + 4, O);
+}
+
+void func_00738BC0(ppu_context* ctx);
+
+template <class Fresh> static void rt11_frames(Fresh fresh, bool& ok)
+{
+    enum : uint32_t { OPD_11 = 0x00EF7A88 };
+    uint32_t k = 390;
+    auto run = [&](const Rt11Opt& r, uint32_t gate = 0) { Opt o; o.ring_fp = r.fpslots != 0; fresh(o); mb_common(gate); rt11_setup(r); ok &= mb_run(k++, 0x11, 1, OPD_11, func_00738BC0); };
+    /* 390: MSAA (x / w doubled, the +-0.5 offsets), unit 1 "cached" (still written), the VP loaded */
+    { Rt11Opt r; run(r); }
+    /* 391: no MSAA (the surface's own bits set), a 25-bit x (vcfux rounding), w > 0xFFFF, the VP cached, arrays 0 / 2 / 4-7 */
+    { Rt11Opt r; r.aa = 0; r.saa = 4; r.x = 0x1000001; r.y = 0; r.w = 0x12345; r.h = 720; r.vp_cached = true; r.vamask = 0x00F5; r.u1_cached = false; run(r); }
+    /* 392: the gate [0x012B1F60] closed: no words */
+    { Rt11Opt r; run(r, 1); }
+    /* 393: ring FPs with patch slots (> 5: the slot-6 constant patch of both), MSAA bits 0x8 only, odd sizes */
+    { Rt11Opt r; r.aa = 8; r.saa = 0; r.fpslots = 7; r.fp70slots = 9; r.x = 3; r.y = 5; r.w = 37; r.h = 0x9001; run(r); }
+    /* 394: no MSAA, w + x and h + y wrap in u32 (the X2 / Y1 vadduwm) while X(x1) adds in float */
+    { Rt11Opt r; r.aa = 0; r.x = 0xFFFFFF00u; r.w = 0x180; r.y = 0xFFFFFFF0u; r.h = 0x20; r.fp70slots = 6; run(r); }
+    /* 395: MSAA, x << 1 and w << 1 wrap, x' + w' wraps, a 0 x 0 rectangle at y = 0 */
+    { Rt11Opt r; r.aa = 1; r.x = 0x80000005u; r.w = 0x7FFFFFF0u; r.y = 0; r.h = 0; r.a = 0.0f; r.b = 0.0f; run(r); }
+}
