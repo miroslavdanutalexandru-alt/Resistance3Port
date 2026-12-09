@@ -232,6 +232,7 @@ bool sky_items_add(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n,
 bool fixed_geom(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_misc.cpp */
 bool fixed_geom_cond(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool list_quads(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool list_quads2(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool particles(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 bool moby_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_moby.cpp */
 bool moby_main(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);

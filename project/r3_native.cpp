@@ -71,6 +71,7 @@ const Family k_families[] = {
     { 0x0076B3F8u, fixed_geom },    /* fixed geometry, bucket 0xB (r3_native_misc.cpp) */
     { 0x0076B9C8u, fixed_geom_cond }, /* fixed geometry, conditional render, bucket 0x40 */
     { 0x0072B870u, list_quads },    /* list family (QUADS), bucket 0xA */
+    { 0x0072BCB4u, list_quads2 },   /* list family (QUADS), bucket 0x41 */
     { 0x007E4D08u, particles },     /* particles, bucket 0x58 */
     { 0x007D1BF8u, moby_prepass },  /* moby pre-pass, buckets 8 / 0xF / 0x14 (r3_native_moby.cpp) */
     { 0x007D37A4u, moby_main },     /* moby main pass, bucket 0x2A */
