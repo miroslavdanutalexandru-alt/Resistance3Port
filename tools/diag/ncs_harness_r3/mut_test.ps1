@@ -71,7 +71,15 @@ $muts = @(
     @('r3_native_ncs.h', 'const uint32_t x = cload * 4 + (m - 0x1F00) / 4;', 'const uint32_t x = cload * 4 + (m - 0x1F00) / 8;', 'CALL block: constant word index'),
     @('r3_native_ncs.h', '{ cload = v; cload_ok = true; continue; }', '{ cload = v + 1; cload_ok = true; continue; }', 'CALL block: 1EFC cursor'),
     @('r3_native_ncs.h', 'words(ld32(entry) + 4 * (uint32_t)ld16(entry + 4), 4096, true);', 'words(ld32(entry) + 2 * (uint32_t)ld16(entry + 4), 4096, true);', 'CALL block: code offset in words'),
-    @('r3_native_ncs.h', 'words(ld32(vp_cur) + k * 0x20, 7, false);', 'words(ld32(vp_cur) + k * 0x1C, 7, false);', 'packet stride 0x20')
+    @('r3_native_ncs.h', 'words(ld32(vp_cur) + k * 0x20, 7, false);', 'words(ld32(vp_cur) + k * 0x1C, 7, false);', 'packet stride 0x20'),
+    @('r3_native_tie_far.cpp', 's.reg[0x0A00] = w << sh | x;', 's.reg[0x0A00] = w << (sh - 1) | x;', 'far: viewport shift [0x0078D8D8] (16 in the image)'),
+    @('r3_native_tie_far.cpp', 's.reg[0x0A04] = h << sh | y;', 's.reg[0x0A04] = h << sh | x;', 'far: viewport y origin'),
+    @('r3_native_tie_far.cpp', 's.reg[0x0394] = mz;', 's.reg[0x0394] = 0;', 'far: clip min'),
+    @('r3_native_tie_far.cpp', 's.reg[0x0A20] = uf((float)x + sw);', 's.reg[0x0A20] = uf(sw);', 'far: offset origin'),
+    @('r3_native_tie_far.cpp', 's.reg[0x0A34] = uf(sy) ^ ld32(0x0078D8E4u);', 's.reg[0x0A34] = uf(sy);', 'far: y scale sign'),
+    @('r3_native_tie_far.cpp', 's.reg[0x0A38] = uf(fu(one) - fu(mz));', 's.reg[0x0A38] = uf(fu(one));', 'far: z scale'),
+    @('r3_native_tie_far.cpp', '    s.reg[0x0A3C] = 0;', '', 'far: 0A3C omitted (draw-0 completeness)'),
+    @('r3_native_tie_far.cpp', 'return tie_main_24(ctx, bucket, recs, n, s);', 'return tie_main_23(ctx, bucket, recs, n, s);', 'far 0x28: target 0078BCCC')
 )
 
 $caught = 0; $total = 0; $rows = @()
