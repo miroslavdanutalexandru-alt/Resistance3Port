@@ -50,7 +50,9 @@ Checks per guest draw (first failure is reported, in this order):
   count   the run has as many draws as the FIFO range of that seq
   draw    primitive and index/array ranges
   state   every MMMM= / cN= token equals the FIFO register file at the draw (value + EA of the word that set it);
-          a register the FIFO range never wrote before the draw is 'inherited' (not judged, counted)
+          a register the FIFO range never wrote before the draw is 'inherited' (not judged, counted);
+          --strict-inherited makes an inherited register / c[N] token a failure instead (harness frames start
+          from a reset image, so a word the model predicts but the guest range never wrote is a model fault)
   events  clr= / rep= lists equal
   cover   a register or c[N] whose FIFO value at draw K differs from draw 0 of the same run must be in draw K's
           tokens (the native path captures the run state once at draw 0, section 9.8 item 3, so an uncovered
@@ -311,6 +313,9 @@ def ea_s(ea):
     return f'call/jump target via EA 0x{ea & 0x7FFFFFFF:08X}' if ea & 0x80000000 else f'EA 0x{ea:08X}'
 
 
+STRICT_INHERITED = False   # --strict-inherited
+
+
 def check_draw(k, nd, fd, f0, late=True, unp=False):
     """first failure of guest draw k as text, the number of inherited (unjudged) tokens and of UNPREDICTED
     coverage misses (unp: a draw at or before k of this run carried unp=flags)"""
@@ -336,6 +341,8 @@ def check_draw(k, nd, fd, f0, late=True, unp=False):
     for m, v in nd['regs'].items():
         got = fd.regs.get(m)
         if got is None:
+            if STRICT_INHERITED:
+                return (f'state: 0x{m:04X} {mname(m)}: ncs {v:08X}, fifo never wrote it (--strict-inherited)', inherited, 0)
             inherited += 1
         elif got[0] != v:
             return (f'state: 0x{m:04X} {mname(m)}: ncs {v:08X}, fifo {got[0]:08X} ({ea_s(got[1])})', inherited, 0)
@@ -345,6 +352,8 @@ def check_draw(k, nd, fd, f0, late=True, unp=False):
             if v is None:
                 continue
             if got[i] is None:
+                if STRICT_INHERITED:
+                    return (f'state: c[{c}].{"xyzw"[i]}: ncs {v:08X}, fifo never wrote it (--strict-inherited)', inherited, 0)
                 inherited += 1
             elif got[i][0] != v:
                 return (f'state: c[{c}].{"xyzw"[i]}: ncs {v:08X}, fifo {got[i][0]:08X} ({ea_s(got[i][1])})', inherited, 0)
@@ -616,6 +625,13 @@ def selftest():
     # a token for a register the range never wrote is inherited, not judged
     rc, t = run_case([ncs_line(k, x='0A6C=00000203') for k in range(3)])
     assert rc == 0 and '| 3 | ok (2 UNPREDICTED cover) |' in t, t
+    global STRICT_INHERITED   # ... and with --strict-inherited a failure
+    STRICT_INHERITED = True
+    try:
+        rc, t = run_case([ncs_line(k, x='0A6C=00000203') for k in range(3)])
+    finally:
+        STRICT_INHERITED = False
+    assert rc == 1 and 'FAIL draw 0: state: 0x0A6C' in t and 'fifo never wrote it (--strict-inherited)' in t, t
     # 2b (1) TRUNC: 4 predicted, the callback stopped after 3 matching draws
     rc, t = run_case(good + [ncs_line(3)], draws=4)
     assert rc == 0 and 'TRUNC (callback stopped after 3 of 4 predicted draws' in t and 'TRUNC runs: 1' in t, t
@@ -719,7 +735,11 @@ def main():
     ap.add_argument('--early', action='store_true', help='compare with the copy taken before the SPU patches')
     ap.add_argument('--out', help='also write the report here')
     ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--strict-inherited', action='store_true',
+                    help='a token for a register / constant the FIFO range never wrote fails (harness: reset image)')
     a = ap.parse_args()
+    global STRICT_INHERITED
+    STRICT_INHERITED = a.strict_inherited
     if a.selftest:
         return selftest()
     if not a.fifodiff:

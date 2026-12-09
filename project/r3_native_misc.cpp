@@ -388,7 +388,7 @@ bool particles(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n,
         s.reg[0x1740] = 0x42042; s.reg[0x1744] = 0x42042; s.reg[0x1748] = 0x41042; s.reg[0x1FC0] = 4;
         const uint32_t q = ld32(obj + 0x80);
         if (q) {
-            s.reg[0x1714] = 0; s.reg[0x1718] = 0; s.reg[0x171C] = 0;
+            s.reg[0x1714] = 0;   /* the guest writes 0x1714 three times NON-incrementing (400C1714): 1718 / 171C stay inherited */
             const uint32_t cnt = 4 * q;
             std::vector<uint32_t> w;
             uint32_t v = 0xFF000000u;

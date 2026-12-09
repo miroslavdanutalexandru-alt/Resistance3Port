@@ -5,12 +5,15 @@
 #   -Pixels: pixel_replay.cpp renders the guest stream and the native records (R3_NATIVE_EMIT) per frame and diffs them
 #            (out\pixels.txt, per-draw record mutations included); -PixelsNegative: the first native draw visible alone
 #            corrupted per frame, every such frame must show a diff (NATIVE_RE 14.15, the R3 port of R2's -Pixels)
+#   the oracle runs with --strict-inherited (frames start from a reset image: a token for a register the guest range never
+#   wrote fails); -NoStrictInherited gives the old 'inherited, not judged' rule
 param(
     [string]$Elf = "",
     [switch]$NoExtract,
     [string]$Src = "",  # folder with the r3_native*.cpp / .h model sources (default project\; mut_test.ps1 passes mutated copies)
     [switch]$Pixels,
-    [switch]$PixelsNegative
+    [switch]$PixelsNegative,
+    [switch]$NoStrictInherited
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -83,7 +86,8 @@ Remove-Item Env:R3_NATIVE_RECORD, Env:R3_NATIVE_BUCKETS, Env:NCS_HARNESS_PIXELS 
 if ($Pixels -or $PixelsNegative) { $env:NCS_HARNESS_PIXELS = $(if ($PixelsNegative) { '2' } else { '1' }) }
 & "$gen\ncs_harness.exe" $out $Elf
 $hx = $LASTEXITCODE
-python "$root\tools\diag\word_oracle_r3.py" $out --out "$out\report.txt"
+$strict = @(if (-not $NoStrictInherited) { '--strict-inherited' })
+python "$root\tools\diag\word_oracle_r3.py" $out --out "$out\report.txt" @strict
 $ox = $LASTEXITCODE
 # per-frame outcomes (expect_*.txt: "<frame> <draws ncs/fifo>" or "<frame> SKIP"), so a model that stops supporting a
 # case, or starts supporting an unsupported one, fails the run
