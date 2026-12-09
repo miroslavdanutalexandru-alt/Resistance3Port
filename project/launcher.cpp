@@ -1318,6 +1318,13 @@ static void register_test_options()
                "renderer. On: the renderer lets the helper thread finish its queue before handing over the label, "
                "as it already does for every other GPU submit. Off: the old behaviour (as RPCS3).",
                "RSX_HOSTLABEL_SYNC", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // r2rsx_bridge.cpp R2_HOST_LABELS -> g_cfg.video.host_label_synchronization (R3 label-0x41 frame-fence A/B)
+    add_option(SEC_PC, "t_hostlabels", "Host GPU labels  (test)",
+               "At the end of each frame the game waits for a marker the graphics chip writes. Normally the renderer "
+               "waits for the GPU to go idle and then writes the marker itself. On: the GPU writes the marker, so the "
+               "renderer can keep going (RPCS3's \"Allow Host GPU Labels\"; needs a GPU with VK_EXT_external_memory_host, "
+               "the log says if it took effect). Off: as before.",
+               "R2_HOST_LABELS", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
     // VKTextureCache.cpp texpool_lock RSX_TEXPOOL_LOCK (cached image pool changed only under m_cached_pool_lock)
     add_option(SEC_PC, "t_texpool_lock", "Crash fix: texture pool when video memory is full",
                "The game could crash (in the \"Vulkan Driver Manager\" thread) when video memory ran low. The renderer "

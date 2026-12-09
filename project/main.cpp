@@ -899,6 +899,7 @@ static void r3_renderer_migrate(void)
 }
 
 #include "ps3emu/port_hitch.h"   /* g_port_hitch_site_name / g_port_hitch_site_key: named wait sites */
+#include "../ps3recomp/third_party/rpcs3/rpcs3/Emu/RSX/port_prof.h"   /* r2prof::labels: per-label release path for [lbub] */
 /* R3 frame-loop guest wait sites, "class:name" in the [hitch] top field (as R2's [spike] cause).
  * Sources: Ghidra of FUN_00734a30 (frame kick), func_0073439C (label 0x41 fence), func_007E5808
  * (GET != PUT drain), func_0082C190 (SpuJob::SyncJob), r3_hot.cpp r3_occ_wait; PERF_R23 Q47. */
@@ -952,16 +953,17 @@ static void r3_lbub_spu_put(uint32_t ea, uint32_t size)
 {
     const uint32_t ctrl = ppu_hle_inject_base + 0x1000u;   /* RsxDmaControl (GCM_CONTROL_GUEST_ADDR - 0x40) page */
     if (ea - ctrl < 0x2000u || ea + size - 1u - ctrl < 0x2000u) {
-        g_port_lbub.spu_ctrl_n++;
+        _InterlockedIncrement64((volatile long long*)&g_port_lbub.spu_ctrl_n);
         if (ea <= ppu_hle_inject_base + 0x2000u && ea + size > ppu_hle_inject_base + 0x2000u) g_port_lbub.spu_put_t = (int64_t)__rdtsc();
     }
     const uint32_t lab = ppu_hle_inject_base + 0x10000u, fe = g_port_lbub.fence_ea;
     if (ea - lab < 0x1000u || ea + size - 1u - lab < 0x1000u) {
-        g_port_lbub.spu_lab_n++;
-        if (fe && ea <= fe && ea + size > fe) g_port_lbub.spu_fence_n++;
+        _InterlockedIncrement64((volatile long long*)&g_port_lbub.spu_lab_n);
+        if (fe && ea <= fe && ea + size > fe) _InterlockedIncrement64((volatile long long*)&g_port_lbub.spu_fence_n);
     }
     if (s_lbub_prev_put) s_lbub_prev_put(ea, size);
 }
+static volatile uint32_t s_lbub_both[4], s_lbub_both_n;   /* last both-idle snapshot: PUT, GET, fence word, wanted tag */
 static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
 {
     switch (lr) {
@@ -984,8 +986,16 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
         case 2: c = LB_SPIN; break;
         default: c = LB_RUN; break;
     }
-    g_port_lbub.cat[c] += qpc;
-    g_port_lbub.cat_n[c]++;
+    g_port_lbub.cat[c] = g_port_lbub.cat[c] + qpc;
+    g_port_lbub.cat_n[c] = g_port_lbub.cat_n[c] + 1;
+    /* Both sides idle: the PPU waits in func_0073439C(0x41) while the FIFO has nothing queued (GET==PUT, no label
+     * held). Snapshot GET, PUT, the fence word and the tag it waits for (_DAT_012b299c) at that moment. */
+    if (c == LB_IDLE_NONE && lr == 0x00734BB0u && vm_base) {
+        const uint32_t cb = ppu_hle_inject_base + 0x2000u, fe = g_port_lbub.fence_ea;
+        auto rd = [](uint32_t ea) { return _byteswap_ulong(*(const volatile uint32_t*)(vm_base + ea)); };
+        s_lbub_both[0] = rd(cb); s_lbub_both[1] = rd(cb + 4u); s_lbub_both[2] = fe ? rd(fe) : 0u; s_lbub_both[3] = rd(0x012b299cu);
+        s_lbub_both_n = s_lbub_both_n + 1;
+    }
 
     static LARGE_INTEGER s_qf, s_q0;
     static int64_t s_t0;
@@ -1011,12 +1021,30 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
         used += snprintf(top + used, sizeof top - used, " #%d %.2f ms/f (%u)", bi, L.acq_t[bi] / tpm / nf, L.acq_n[bi]);
         L.acq_t[bi] = 0; L.acq_n[bi] = 0;
     }
+    /* How the releases of labels 0x40/0x41 (frame kick) and 0x48 (mode change) reached memory (R2_RSX_PROF=1 counts):
+     * imm = written in write_gcm_label (ms/f = time spent there, sync() included), def = queued behind ZCULL reports,
+     * land = queue -> memory delay of the deferred ones. */
+    char rel[256] = "";
+    {
+        static uint64_t s_prev[3][4];
+        static const int s_idx[3] = { 0x40, 0x41, 0x48 };
+        for (int k = 0, used = 0; k < 3; k++) {
+            const auto& s = r2prof::labels[s_idx[k]];
+            const uint64_t v[4] = { s.imm.load(), s.imm_ns.load(), s.def.load(), s.land_us.load() };
+            const uint64_t imm = v[0] - s_prev[k][0], ins = v[1] - s_prev[k][1], def = v[2] - s_prev[k][2], lus = v[3] - s_prev[k][3];
+            for (int j = 0; j < 4; j++) s_prev[k][j] = v[j];
+            used += snprintf(rel + used, sizeof rel - used, " #%02X imm %llu (%.3f ms/f) def %llu (land avg %.2f ms, %.2f ms/f)",
+                             s_idx[k], (unsigned long long)imm, ins / 1e6 / nf, (unsigned long long)def,
+                             def ? lus / 1e3 / (double)def : 0.0, lus / 1e3 / nf);
+        }
+        if (!r2prof::enabled) snprintf(rel, sizeof rel, " (needs R2_RSX_PROF=1)");
+    }
     fprintf(stderr, "[lbub] R3_LABEL_BUBBLE_DIAG %ld frames: fence 0x%08X wait %.2f ms/f = RSX running %.2f, in acquire %.2f, "
                     "idle+fence deferred %.2f, idle+other deferred %.2f, idle+nothing queued %.2f, jump-to-self %.2f | "
                     "bubbles %llu (avg %.2f ms, max %.2f) ended by PPU store %llu, HLE %llu (lag avg %.1f us, max %.1f), "
                     "SPU DMA %llu (lag avg %.1f us, max %.1f), jump-to-self rewritten %llu; last fifo[GET] %08X %08X %08X %08X | "
                     "idle polls %llu, max gap %.3f ms, gaps >= 1 ms %llu | SPU DMA to control page %llu, label page %llu, fence slot %llu | "
-                    "acquire waits:%s\n",
+                    "acquire waits:%s | releases:%s | both idle (0x41 wait, GET==PUT) %u samples, last PUT %08X GET %08X fence %08X wants tag %08X\n",
             fr, L.fence_ea, tot, cm[LB_RUN], cm[LB_ACQ], cm[LB_IDLE_FENCE], cm[LB_IDLE_DEFER], cm[LB_IDLE_NONE], cm[LB_SPIN],
             (unsigned long long)be, be ? L.end_idle / tpm / (double)be : 0.0, L.end_idle_max / tpm,
             (unsigned long long)L.end_n[0], (unsigned long long)L.end_n[1],
@@ -1025,7 +1053,9 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
             (unsigned long long)L.end_spin_n, L.end_word[(L.end_word_n - 4) & 3], L.end_word[(L.end_word_n - 3) & 3],
             L.end_word[(L.end_word_n - 2) & 3], L.end_word[(L.end_word_n - 1) & 3],
             (unsigned long long)L.polls, L.poll_gap_max / tpm, (unsigned long long)L.poll_gap_1ms,
-            (unsigned long long)L.spu_ctrl_n, (unsigned long long)L.spu_lab_n, (unsigned long long)L.spu_fence_n, top[0] ? top : " none");
+            (unsigned long long)L.spu_ctrl_n, (unsigned long long)L.spu_lab_n, (unsigned long long)L.spu_fence_n, top[0] ? top : " none", rel,
+            s_lbub_both_n, s_lbub_both[0], s_lbub_both[1], s_lbub_both[2], s_lbub_both[3]);
+    s_lbub_both_n = 0;
     for (int i = 0; i < LB_COUNT; i++) { L.cat[i] = 0; L.cat_n[i] = 0; }
     for (int i = 0; i < 3; i++) { L.end_n[i] = 0; L.end_lag[i] = 0; L.end_lag_max[i] = 0; }
     for (int i = 0; i < 256; i++) { L.acq_t[i] = 0; L.acq_n[i] = 0; }

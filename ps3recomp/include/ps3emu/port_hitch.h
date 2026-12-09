@@ -276,10 +276,10 @@ static __inline void port_lbub_idle_poll(uint32_t st)
     else {
         const int64_t gap = t - g_port_lbub.last_poll;
         if (gap > g_port_lbub.poll_gap_max) g_port_lbub.poll_gap_max = gap;
-        if (g_port_lbub.tick_ms && gap >= g_port_lbub.tick_ms) g_port_lbub.poll_gap_1ms++;
+        if (g_port_lbub.tick_ms && gap >= g_port_lbub.tick_ms) g_port_lbub.poll_gap_1ms = g_port_lbub.poll_gap_1ms + 1;
     }
     g_port_lbub.last_poll = t;
-    g_port_lbub.polls++;
+    g_port_lbub.polls = g_port_lbub.polls + 1;
     g_port_lbub.rsx_state = st;
 }
 
@@ -293,15 +293,15 @@ static __inline void port_lbub_resume(uint32_t word, int was_spin)
     const int64_t hs = g_port_lbub.hle_put_t, ss = g_port_lbub.spu_put_t;
     int w = 0; int64_t st = 0;
     if (ss > t0 && ss >= hs) { w = 2; st = ss; } else if (hs > t0) { w = 1; st = hs; }
-    g_port_lbub.end_n[w]++;
+    g_port_lbub.end_n[w] = g_port_lbub.end_n[w] + 1;
     if (w) {
-        g_port_lbub.end_lag[w] += t - st;
+        g_port_lbub.end_lag[w] = g_port_lbub.end_lag[w] + (t - st);
         if (t - st > g_port_lbub.end_lag_max[w]) g_port_lbub.end_lag_max[w] = t - st;
     }
-    if (was_spin) g_port_lbub.end_spin_n++;
-    g_port_lbub.end_idle += idle;
+    if (was_spin) g_port_lbub.end_spin_n = g_port_lbub.end_spin_n + 1;
+    g_port_lbub.end_idle = g_port_lbub.end_idle + idle;
     if (idle > g_port_lbub.end_idle_max) g_port_lbub.end_idle_max = idle;
-    g_port_lbub.end_word[g_port_lbub.end_word_n++ & 3] = word;
+    { const uint32_t k = g_port_lbub.end_word_n; g_port_lbub.end_word[k & 3] = word; g_port_lbub.end_word_n = k + 1; }
     g_port_lbub.idle_t0 = 0;
 }
 
