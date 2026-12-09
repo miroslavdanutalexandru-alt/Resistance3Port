@@ -1,4 +1,4 @@
-/* Offline NCS harness for R3 (NATIVE_RE §14; the R3 port of R2's tools\diag\ncs_harness, §9.13): runs the tie
+/* Offline NCS harness for R3 (NATIVE_RE ?14; the R3 port of R2's tools\diag\ncs_harness, ?9.13): runs the tie
  * pre-pass callback's LIFTED guest code (gen\lifted.cpp, extracted by extract_lifted.py) on synthetic guest memory
  * laid over the game's own EBOOT.elf image (its constants: the AA / fade floats at 0x00786778.., the c[17] vector, the
  * 007BC720 select mask), and r3_native.cpp's token model on the same memory, then writes what word_oracle_r3.py reads:
@@ -52,8 +52,10 @@ int ppu_stdcx64(uint64_t a, uint64_t e, uint64_t v) { if (vm_read64(a) != e) ret
 uint64_t ppu_timebase_now(void) { return 0; }
 
 static int g_bad = 0;
+static bool (*g_icall)(ppu_context*) = nullptr;   /* a family's dispatcher of known ctr targets (true: handled) */
 /* 007D623C's per-record callbacks (bctrl through the record's OPD; declared by the lifted header) */
 void ps3_indirect_call(ppu_context* c) {
+    if (g_icall && g_icall(c)) return;
     switch ((uint32_t)c->ctr) {
     case 0x007101E8u: func_007101E8(c); return;
     case 0x00711418u: func_00711418(c); return;
@@ -381,6 +383,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
 #include "ncs_harness_shrub3.inc"
 #include "ncs_harness_moby.inc"
 #include "ncs_harness_decal.inc"
+#include "ncs_harness_guppy.inc"
 
 int main(int argc, char** argv)
 {
@@ -1034,6 +1037,7 @@ int main(int argc, char** argv)
     shrub3_frames(fresh, main_setup, ok);
     moby_frames(fresh, ok);
     decal_frames(fresh, ok);
+    guppy_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;

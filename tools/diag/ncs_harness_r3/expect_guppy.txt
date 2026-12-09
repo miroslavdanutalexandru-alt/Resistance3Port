@@ -1,0 +1,17 @@
+# frame  expected "draws ncs/fifo" cell of its run (SKIP: unsupported by the model); checked by run_harness.ps1
+800 9/9
+801 6/6
+802 13/13
+803 6/6
+804 4/4
+805 SKIP
+806 0/0
+807 2/2
+808 0/0
+809 SKIP
+810 3/3
+811 3/3
+812 3/3
+813 6/6
+814 3/3
+815 4/4

@@ -247,6 +247,7 @@ bool shrub_main_21(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_main
      shrub_far_25(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_far_26(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);
 bool shrub_3e(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_38(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
      shrub_39(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub2.cpp */
+bool guppy_sorted(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_guppy.cpp */
 
 } // namespace r3nv
 

@@ -24,7 +24,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190 0076B3F8 0076B9C8 0072B870 007E4D08 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 007D1BF8 007D37A4 007D4220 007D623C 007101E8 00711418 007124D8 0070D7B0 0070E038 0070E890 00789E58 0078C500 00792D40 00799248 007949F0 00797198 00799988 007995E8 007916F0 00791D40 00792370 007614B0 00796880 007953B8 00797A50 0078B400
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190 0076B3F8 0076B9C8 0072B870 007E4D08 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 007D1BF8 007D37A4 007D4220 007D623C 007101E8 00711418 007124D8 0070D7B0 0070E038 0070E890 00789E58 0078C500 00792D40 00799248 007949F0 00797198 00799988 007995E8 007916F0 00791D40 00792370 007614B0 00796880 007953B8 00797A50 0078B400 00727C5C 007D5500
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -58,6 +58,7 @@ $lines = @(
     $(Cc "$Src\r3_native_shrub.cpp" "$gen\r3_native_shrub.obj" "-I`"$Src`"")
     $(Cc "$Src\r3_native_shrub_main.cpp" "$gen\r3_native_shrub_main.obj" "-I`"$Src`"")
     $(Cc "$Src\r3_native_shrub2.cpp" "$gen\r3_native_shrub2.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_guppy.cpp" "$gen\r3_native_guppy.obj" "-I`"$Src`"")
     $(Cc "$here\ncs_harness.cpp" "$gen\ncs_harness.obj" '')
     $(Cc "$here\pixel_replay.cpp" "$gen\pixel_replay.obj" '')
 ) | Where-Object { $_ }
@@ -66,7 +67,7 @@ $lines = @(
 cd /d "$gen"
 $(if ($relift) { "clang-cl $flags $inc /c `"$gen\lifted.cpp`" /Fo`"$lobj`" || exit /b 1" })
 $($lines -join "`r`n")
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_sky.obj" "$gen\r3_native_misc.obj" "$gen\r3_native_moby.obj" "$gen\r3_native_decal.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$gen\r3_native_shrub.obj" "$gen\r3_native_shrub_main.obj" "$gen\r3_native_shrub2.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_sky.obj" "$gen\r3_native_misc.obj" "$gen\r3_native_moby.obj" "$gen\r3_native_decal.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$gen\r3_native_shrub.obj" "$gen\r3_native_shrub_main.obj" "$gen\r3_native_shrub2.obj" "$gen\r3_native_guppy.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
@@ -79,5 +80,19 @@ if ($Pixels -or $PixelsNegative) { $env:NCS_HARNESS_PIXELS = $(if ($PixelsNegati
 $hx = $LASTEXITCODE
 python "$root\tools\diag\word_oracle_r3.py" $out --out "$out\report.txt"
 $ox = $LASTEXITCODE
+# per-frame outcomes (expect_*.txt: "<frame> <draws ncs/fifo>" or "<frame> SKIP"), so a model that stops supporting a
+# case, or starts supporting an unsupported one, fails the run
+$rep = Get-Content "$out\report.txt"
+foreach ($ef in Get-ChildItem $here -Filter 'expect_*.txt') {
+    foreach ($ln in Get-Content $ef.FullName) {
+        if ($ln -match '^\s*(#|$)') { continue }
+        $fr, $want = -split $ln
+        $i = [Array]::IndexOf($rep, "## Frame $fr")
+        $row = if ($i -ge 0) { $rep[($i + 1)..($rep.Count - 1)] | Where-Object { $_ -match '^\| \d' } | Select-Object -First 1 }
+        $cells = if ($row) { $row -split '\|' | ForEach-Object { $_.Trim() } } else { @() }
+        $got = if (-not $row) { 'missing' } elseif ($cells[7] -like 'SKIP*') { 'SKIP' } else { $cells[4] }
+        if ($got -ne $want) { "EXPECT FAIL frame ${fr}: $got, expected $want ($($ef.Name))"; $ox = 1 }
+    }
+}
 "harness exit $hx, word_oracle_r3 exit $ox (report: $out\report.txt)"
 exit ($hx -bor $ox)
