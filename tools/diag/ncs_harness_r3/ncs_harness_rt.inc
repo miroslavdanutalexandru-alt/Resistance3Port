@@ -322,3 +322,79 @@ template <class Fresh> static void rt1c_frames(Fresh fresh, bool& ok)
         rt1c_setup(r); ok &= mb_run(k++, 0x1C, 0, OPD_1C, func_0077AED0);
     }
 }
+
+/* ---- bucket 0x12: OPD 0x00EF7B90 -> 00774700(records, n), the RT downsample / edge fill (NATIVE_RE §16h), frames 370-389 */
+enum : uint32_t { RT12_S = 0x20DD0000, RT12_SF = 0x20DD1000, RT12_G = 0x012C5DB0, RT12_P = 0x012B2160 };
+
+struct Rt12Opt { uint32_t x = 16, y = 8, w = 1264, h = 697, z = 0x3D800000u, aa = 2, g4 = 0, g38 = 1, g8 = 3, io = 0;
+                 uint32_t pbase = 0x30000000, psize = 0x01000000, pcur = 0x1234, pres = 0x40;
+                 float fx = 1.2f, fy = 0.9f; bool u0_cached = false, u2_cached = false, vp_cached = false, ring = false; };
+
+/* S (x / y / w / h / z, fov +0x10 / +0x14, +0 / +4 near / far, +0x100 / +0x180 matrices); G (0x012C5DB0: +4 the
+   downsample flag, +8 the FP index, +0xC..+0x34 FP constants, +0x38 the blur flag, +0x170 / +0x174 the surfaces with
+   their unit descriptors at +0x54); the pool P; the units 0x012B2934 / 0x012B2854 / 0x012C5D90; the surface
+   0x012B25B0 and its MSAA bits; FPs [0x00FCAA74], [0x00FCAA40 + 4 ([G+8] + 0x5D)], [0x00FCABDC] / [0x00FCABE0]; VP
+   [0x00FE8800] */
+static void rt12_setup(const Rt12Opt& o)
+{
+    const uint32_t S = RT12_S + 0x100, Q = RT12_S, G = RT12_G;
+    W32(Q + 0x10, S);
+    W32(S + 0, fbits(0.5f)); W32(S + 4, fbits(3000.0f));
+    W32(S + 0x10, fbits(o.fx)); W32(S + 0x14, fbits(o.fy));
+    W32(S + 0x20, o.x); W32(S + 0x24, o.y); W32(S + 0x30, o.w); W32(S + 0x34, o.h); W32(S + 0x48, o.z);
+    for (uint32_t j = 0; j < 16; j++) { W32(S + 0x100 + 4 * j, fbits(0.25f * j - 1.0f)); W32(S + 0x180 + 4 * j, fbits(1.5f - 0.125f * j)); }
+    W32(G + 4, o.g4); W32(G + 8, o.g8);
+    for (uint32_t j = 3; j < 14; j++) W32(G + 4 * j, fbits(0.1f * j + 0.05f));
+    W32(G + 0x38, o.g38); W32(G + 0x40, 2);
+    const uint32_t SA = RT12_SF, SB = RT12_SF + 0x100;
+    for (uint32_t j = 0; j < 0x1D; j++) { W32(SA + 4 * j, 0x0E000000u + j * 0x713); W32(SB + 4 * j, 0x0F000000u + j * 0x295); }
+    W32(SA + 0xC, 0x00000121u | (o.aa << 12)); W32(SB + 0xC, 0x00000129u);
+    W32(SA + 0x54 + 0x14, 0xABCDEF12u); W32(SB + 0x54 + 0x14, 0x5A5A5A5Au);
+    W32(G + 0x170, SA); W32(G + 0x174, SB);
+    W32(RT12_P + 0, o.pbase); W32(RT12_P + 4, o.psize); W32(RT12_P + 8, o.pcur); W32(RT12_P + 0xC, o.pres);
+    W32(0x012D6F50, o.io);
+    for (uint32_t w = 0; w < 8; w++) {
+        W32(0x012B2934 + 4 * w, 0x34340000u + w * 0x1111);
+        W32(0x012B2854 + 4 * w, 0x85850000u + w * 0x10101 ^ (w == 2 ? 0x00A00000u : 0) ^ (w == 5 ? 0x0F0F0000u : 0));
+        W32(0x012C5D90 + 4 * w, 0x5D5D0000u + w * 0x202);
+    }
+    for (uint32_t j = 0; j < 0x15; j++) W32(0x012B25B0 + 4 * j, 0x0D000000u + j * 0x101);
+    W32(0x012B25BC, 0x00000121u | (o.aa << 12));
+    W32(GCTX + 0x1C, o.u0_cached ? 0x012B2934u : 0); W32(GCTX + 0x24, o.u2_cached ? 0x012C5D90u : 0);
+    W32(0x00FCAA74, fpobj(45, 0));
+    W32(0x00FCAA40 + 4 * (o.g8 + 0x5D), fpobj(46, o.ring ? 9 : 0));
+    W32(0x00FCABDC, fpobj(47, 0)); W32(0x00FCABE0, fpobj(48, o.ring ? 11 : 0));
+    static const uint32_t ids_c[2] = {30, 31};
+    W32(0x00FE8800, vpobj(24, 5, 2, ids_c));
+    if (o.vp_cached) W32(GCTX + 0x60, R32(0x00FE8800));
+    W32(RECS + 8, Q);
+}
+
+void func_00774700(ppu_context* ctx);
+
+template <class Fresh> static void rt12_frames(Fresh fresh, bool& ok)
+{
+    enum : uint32_t { OPD_12 = 0x00EF7B90 };
+    uint32_t k = 370;
+    auto run = [&](const Rt12Opt& r) { Opt o; o.ring_fp = r.ring; fresh(o); mb_common(); rt12_setup(r); ok &= mb_run(k++, 0x12, 1, OPD_12, func_00774700); };
+    /* 370: MSAA (c28 from the mapping), edge strips (x != 0), the blur pass ([G+0x38]), units 0 / 2 loaded */
+    { Rt12Opt r; run(r); }
+    /* 371: no MSAA, x = 0 (no strips), no blur, units 0 / 2 and the VP cached, another FP index */
+    { Rt12Opt r; r.x = 0; r.y = 0; r.w = 1280; r.h = 720; r.aa = 0; r.g38 = 0; r.g8 = 7; r.u0_cached = true; r.u2_cached = true; r.vp_cached = true; run(r); }
+    /* 372: x / h with bit 15 (sext16 in the strips), odd sizes (16-alignment, pitch), the io base, other fov */
+    { Rt12Opt r; r.x = 0x18003; r.y = 5; r.w = 37; r.h = 0x9001; r.fx = 2.0f; r.fy = 0.3f; r.io = 0x00100000; r.psize = 0x40000000; r.pcur = 0x81; r.aa = 1; run(r); }
+    /* 373: the pool one byte short: no words */
+    { Rt12Opt r; r.w = 64; r.h = 32; r.pcur = 0x100; r.pres = 0x20; r.psize = 0x100 + 0x20 + 2048 + 2048 + 0x80 + 0x80 - 1; run(r); }
+    /* 374: the pool exactly enough (blur on) for a 1 x 1 target; 007403A4's 16 x 16 (pitch 64) then has no room: EA 0
+       (offset -io) */
+    { Rt12Opt r; r.w = 1; r.h = 1; r.pcur = 0x100; r.pres = 0x20; r.psize = 0x100 + 0x20 + 1 + 1 + 0x80 + 0x80; r.io = 0x00200000; run(r); }
+    /* 375: [P+8] + [P+0xC] past [P+4] (negative room): no words */
+    { Rt12Opt r; r.pcur = 0x01000000; r.pres = 0x10; run(r); }
+    /* 376: the downsample chain ([G+4]): unsupported */
+    { Rt12Opt r; r.g4 = 1; run(r); }
+    /* 377: ring FPs (08E4 unpredicted), a 25-bit x (vcfux rounding), w > 0xFFFF (the u16 quad corner), z = -0, MSAA
+       bits 0x8 only (the & 0xF test) */
+    { Rt12Opt r; r.aa = 8; r.ring = true; r.x = 0x1000001; r.w = 0x10101; r.h = 3; r.z = 0x80000000u; run(r); }
+    /* 378: w / h = 0 (log2 of 0, 1 / 0 in the mapping), the blur pass */
+    { Rt12Opt r; r.w = 0; r.h = 0; r.x = 7; r.g38 = 1; run(r); }
+}

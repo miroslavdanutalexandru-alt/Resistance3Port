@@ -71,8 +71,40 @@
  * 0A70 = 1, 0A74 = 1, the surface 0x012B25B0, the same viewport again, 1FEC = 1, 1FD8 = 1, [view+0x9C8] =
  * view+0x994 (memory only). RE: tmp\audit\native\r3\rt1c\d77AED0.txt.
  */
+/*
+ * Bucket 0x12 (NATIVE_RE §16h): OPD 0x00EF7B90 = 00774700(records, n) directly, the RT downsample / edge-fill pass.
+ * S = [[rec0+8]+0x10], G = 0x012C5DB0, P = the pool 0x012B2160, K = 0x007746C8 (floats), z = [S+0x48].
+ * Memory only before any word: the projection globals 0x012C6084..90 and the quad mapping 0x012C6044..6060
+ * (t1 / t2 = tanf([S+0x10] / [S+0x14] * 0.5) (00B6CDE8, run lifted on a copy): [6054] = (-t1 - t1) / w, [6058] = t1,
+ * [605C] = (-t2 - t2) / h, [6060] = t2; [6044] = (x + w - x) * r (r = vrefp(w) and 3 vnmsubfp / vmaddfp Newton steps
+ * against 2.0), [6048] = x, [604C] / [6050] the same for h / y).
+ * The pool check: need = w h + ([G+4] ? (w h >> 4) + 0x80 : 0) + ([G+0x38] ? w h + 0x80 : 0) + 0x80 against
+ * max([P+4] - ([P+8] + [P+0xC]), 0) (u32): too big -> no words. Then 0310 / 0304 / 0A70 / 0A74 = 0; c28 = {0, 0,
+ * [6044] / 4, [604C] / 4} with MSAA (([0x012B25BC] >> 12) & 0xF), else 0; VP [0x00FE8800]; formats(0, 0, 0).
+ * 007703D0 (x != 0 only): FP [0x00FCAA74]; two edge strips of width x (left at 0, right at w + x): viewport (0A00 /
+ * 0A04, 0394 / 0398 = 0 / z, 0A20..0A3C), scissor 08C0 / 08C4, c6 (left only), 1714 = 0 and an immediate TRIANGLE
+ * {1C00..1C0C} = {0, -h, 0, 1}, {0, h, 0, 1}, {2x, h, 0, 1} (sext16 x / h).
+ * [G+4] != 0: the downsample chain 00771D68 / 007727B8: unsupported (not judged).
+ * 00771380(S, [G+0x170], 0x012B2934 copy, 0x012B2854 copy with [2] | 0x1000 & ~0xF00000, [5] = 0x0101 formats, 0, w,
+ * 0, h): the surface [G+0x170]; viewport / scissor / c6 for (0, 0, w, h); unit 0 = 0x012B2934 (against the context
+ * cache), unit 1 = the 0x012B2854 copy, unit 2 = 0x012C5D90 (cached), 1A7C = 0, unit 3 = the 0x012B2934 copy (inline
+ * 1A00 + 0x20 u (7 words) / 1840 + 4 u; units 1 / 3 always, their caches -> 0); FP [0x00FCAA40 + 4 ([G+8] + 0x5D)];
+ * 0076FC98: 1714 = 0, an immediate QUAD {1C10..1C1C} = {A0 u + B0, A1 v + B1, A2 u + B2, A3 v + B3}, 1980 = v << 16 |
+ * u, 1984 = 0x10000 at (0, 0), (0, h), (w, h), (w, 0).
+ * [G+0x38] != 0: 00773910: c28 = 0, VP, unit 0 = [G+0x170]+0x54 with [5] = 0x0202 formats (00B9C340, cache -> 0);
+ * 007403A4(w, h, fmt 3, P) a pool texture (16-aligned w / h, pitch 64-aligned, 128-aligned start; no room: EA 0)
+ * and its surface (00B7DA10 of the stack block); viewport / scissor / c6 for (0, 0, w, h); FP [0x00FCABDC]; a QUAD
+ * {0, 0, X, Y} at (x, y), (x, y + h), (x + w, y + h), (x + w, y), 1980 the u16 corner, 1984 = 0x10000; 1FD8 = 1;
+ * unit 0 = the pool texture; the surface [G+0x174]; viewport / scissor / c6 at (x, y, w, h); FP [0x00FCABE0]; a QUAD
+ * {0, 0, X, Y} at (0, 0), (0, h), (w, h), (w, 0). [G+0x84] = [G+0x174] (or [G+0x170] without 0x38) + 0x54 (memory).
+ * After the last draw (not judged): 0A70 / 0A74 = 1, 0310 = 0, the surface 0x012B25B0, the viewport (x, y, w, h),
+ * c6; the S+0x180 matrix and the rectangle into G (memory).
+ * RE: tmp\audit\native\r3\rt12\d774700.txt, d007703D0.txt, d00771380.txt, d0076FC98.txt, d00773910.txt,
+ * d007403A4.txt, d00B9C340.txt, d00BAAB78.txt.
+ */
 #include "r3_native_moby.h"
 #include <cmath>
+#include <intrin.h>
 
 void func_00B6CDE8(ppu_context* ctx);   /* f1 = tanf(f1) */
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
@@ -87,21 +119,22 @@ inline double du(uint32_t hi, uint32_t lo) { const uint64_t u = (uint64_t)hi << 
 
 enum : uint32_t { RT_VIEW = 0x012C80A0u, RT_K = 0x00778958u };
 
-/* 00B7DA10(gctx, S): the render surface */
-void surface(Ncs& s, uint32_t S)
+/* 00B7DA10(gctx, S): the render surface; rd(off) = the u32 at S + off */
+template <class Rd> void surface_rd(Ncs& s, Rd rd)
 {
     static const uint8_t r200[8] = {0x04, 0x08, 0x0C, 0x10, 0x20, 0x40, 0x24, 0x14};
-    for (uint32_t j = 0; j < 8; j++) s.reg[0x0200 + 4 * j] = ld32(S + r200[j]);
-    s.reg[0x022C] = ld32(S + 0x44);
-    s.reg[0x0280] = ld32(S + 0x18); s.reg[0x0284] = ld32(S + 0x1C);
-    s.reg[0x0288] = ld32(S + 0x28); s.reg[0x028C] = ld32(S + 0x2C);
-    s.reg[0x02B8] = ld32(S + 0x4C);
-    s.reg[0x1D88] = ld32(S + 0x50);
-    s.reg[0x1D7C] = 0xFFFF0000u | (((ld32(S + 0xC) >> 12) & 0xF) != 0 ? 1u : 0u);
-    s.reg[0x0194] = ld32(S + 0x30); s.reg[0x0198] = ld32(S + 0x48);
-    s.reg[0x018C] = ld32(S + 0x34);
-    s.reg[0x01B4] = ld32(S + 0x38); s.reg[0x01B8] = ld32(S + 0x3C);
+    for (uint32_t j = 0; j < 8; j++) s.reg[0x0200 + 4 * j] = rd(r200[j]);
+    s.reg[0x022C] = rd(0x44);
+    s.reg[0x0280] = rd(0x18); s.reg[0x0284] = rd(0x1C);
+    s.reg[0x0288] = rd(0x28); s.reg[0x028C] = rd(0x2C);
+    s.reg[0x02B8] = rd(0x4C);
+    s.reg[0x1D88] = rd(0x50);
+    s.reg[0x1D7C] = 0xFFFF0000u | (((rd(0xC) >> 12) & 0xF) != 0 ? 1u : 0u);
+    s.reg[0x0194] = rd(0x30); s.reg[0x0198] = rd(0x48);
+    s.reg[0x018C] = rd(0x34);
+    s.reg[0x01B4] = rd(0x38); s.reg[0x01B8] = rd(0x3C);
 }
+void surface(Ncs& s, uint32_t S) { surface_rd(s, [S](uint32_t o) { return ld32(S + o); }); }
 
 /* the per-entry block of 00778978 (0077909C..00779304) */
 void entry_setup(Ncs& s, uint32_t e)
@@ -378,6 +411,196 @@ bool rt_shadow_1c(ppu_context* /*ctx*/, uint32_t /*bucket*/, uint32_t recs, uint
     surface(s, 0x012B25B0u);
     viewport();
     s.reg[0x1FEC] = 1; s.reg[0x1FD8] = 1;
+    return true;
+}
+
+namespace {
+
+enum : uint32_t { RT12_G = 0x012C5DB0u, RT12_P = 0x012B2160u, RT12_K = 0x007746C8u, RT12_FPS = 0x00FCAA40u };
+
+/* the viewport (00B7DBD8's words, inline): w / h << 16 | x / y, z, the centre and half size */
+void rt12_viewport(Ncs& s, uint32_t x, uint32_t y, uint32_t w, uint32_t h, float cx, float cy, float kw, float kh, uint32_t z)
+{
+    s.reg[0x0A00] = w << 16 | x; s.reg[0x0A04] = h << 16 | y;
+    s.reg[0x0394] = 0; s.reg[0x0398] = z;
+    s.reg[0x0A20] = uf(cx); s.reg[0x0A24] = uf(cy);
+    s.reg[0x0A28] = 0; s.reg[0x0A2C] = 0;
+    s.reg[0x0A30] = uf(kw); s.reg[0x0A34] = uf(kh) ^ 0x80000000u;
+    s.reg[0x0A38] = z; s.reg[0x0A3C] = 0;
+}
+
+/* an inline texture unit: 1A00 + 0x20 u = 7 words, 1840 + 4 u = the 8th */
+void rt12_unit(Ncs& s, uint32_t u, const uint32_t* d)
+{
+    for (uint32_t j = 0; j < 7; j++) s.reg[0x1A00 + 0x20 * u + 4 * j] = d[j];
+    s.reg[0x1840 + 4 * u] = d[7];
+}
+
+void rt12_unit_ea(Ncs& s, uint32_t u, uint32_t ea)
+{
+    uint32_t d[8];
+    for (uint32_t j = 0; j < 8; j++) d[j] = ld32(ea + 4 * j);
+    rt12_unit(s, u, d);
+}
+
+/* vmaddfp: a NaN made from non-NaN inputs is the VMX default NaN 0x7FC00000 (x86: 0xFFC00000) */
+float vmadd(float a, float b, float c)
+{
+    const float r = std::fmaf(a, b, c);
+    return std::isnan(r) && !std::isnan(a) && !std::isnan(b) && !std::isnan(c) ? fu(0x7FC00000u) : r;
+}
+
+/* 1714 = 0, BEGIN QUADS, 4 x {1C10..1C1C, 1980, 1984 = 0x10000}, END */
+void rt12_quad(Ncs& s, const float (*v)[4], const uint32_t* pk)
+{
+    s.reg[0x1714] = 0;
+    for (uint32_t i = 0; i < 4; i++) {
+        for (uint32_t j = 0; j < 4; j++) s.imm(0x1C10 + 4 * j, uf(v[i][j]));
+        s.imm(0x1980, pk[i]); s.imm(0x1984, 0x10000);
+    }
+    s.draw_arrays(8, nullptr, 0);
+}
+
+} // namespace
+
+bool rt_shadow_12(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t /*n*/, Ncs& s)
+{
+    const uint32_t S = ld32(ld32(recs + 8) + 0x10), G = RT12_G, P = RT12_P, K = RT12_K;
+    const uint32_t x = ld32(S + 0x20), y = ld32(S + 0x24), w = ld32(S + 0x30), h = ld32(S + 0x34), z = ld32(S + 0x48);
+    const float fx = (float)x, fy = (float)y, fw = (float)w, fh = (float)h;
+    const float half = fu(ld32(K + 8));
+    const float t1 = guest_tanf(ctx, fu(ld32(S + 0x10)) * half), t2 = guest_tanf(ctx, fu(ld32(S + 0x14)) * half);
+    float A[4], B[4];
+    A[0] = (-t1 - t1) / fw; B[0] = t1;
+    A[1] = (-t2 - t2) / fh; B[1] = t2;
+    {
+        const float two = fu(ld32(K + 0xC));
+        auto nr = [&](float d, float o) {   /* vrefp + 3 Newton steps, then (o + d - o) r */
+            float r = 1.0f / d;
+            for (int i = 0; i < 3; i++) r = std::fmaf(r, -std::fmaf(r, d, -two), -0.0f);
+            return std::fmaf(r, (o + d) - o, -0.0f);
+        };
+        A[2] = nr(fw, fx); B[2] = fx;
+        A[3] = nr(fh, fy); B[3] = fy;
+    }
+    /* the pool check */
+    const uint32_t wh = w * h, g4 = ld32(G + 4), g38 = ld32(G + 0x38);
+    const uint32_t need = wh + (g4 ? (wh >> 4) + 0x80 : 0) + (g38 ? wh + 0x80 : 0) + 0x80;
+    const int64_t room = (int64_t)ld32(P + 4) - (int64_t)(uint32_t)(ld32(P + 8) + ld32(P + 0xC));
+    if (need > (uint32_t)(room > 0 ? room : 0)) return true;
+    if (g4) { s.unsupported = true; return false; }   /* 00771D68 / 007727B8: not modelled */
+    s.reg[0x0310] = 0; s.reg[0x0304] = 0; s.reg[0x0A70] = 0; s.reg[0x0A74] = 0;
+    if ((ld32(0x012B25BCu) >> 12) & 0xF) {
+        const float q = fu(ld32(K + 0x14));
+        s.cst(28, 0, 0, uf(A[2] * q), uf(A[3] * q));
+    } else {
+        s.cst(28, 0, 0, ld32(K + 0x10), ld32(K + 0x10));
+    }
+    s.vp(ld32(0x00FE8800u));
+    s.formats(0, 0, 0);
+    /* 007703D0: the edge strips */
+    if (x != 0) {
+        s.fp(ld32(0x00FCAA74u));
+        const float k = fu(ld32(0x007703C0u)), hx = fx * k, hh = fh * k;
+        const float xs = (float)(int16_t)x, hs = (float)(int16_t)h, nhs = (float)(0 - (int32_t)(int16_t)h);   /* vsubuwm, vcfsx: +0 for h = 0 */
+        auto tri = [&] {
+            s.reg[0x1714] = 0;
+            const float v[3][4] = {{0, nhs, 0, 1.0f}, {0, hs, 0, 1.0f}, {xs + xs, hs, 0, 1.0f}};
+            for (uint32_t i = 0; i < 3; i++)
+                for (uint32_t j = 0; j < 4; j++) s.imm(0x1C00 + 4 * j, uf(v[i][j]));
+            s.draw_arrays(5, nullptr, 0);
+        };
+        rt12_viewport(s, 0, y, x, h, hx, fy + hh, hx, hh, z);
+        s.reg[0x08C0] = x << 16; s.reg[0x08C4] = h << 16 | y;
+        s.cst(6, uf(hx), uf(hh), uf(hx), uf(hh));
+        tri();
+        rt12_viewport(s, w + x, y, x, h, (float)(w + x) + hx, fy + hh, hx, hh, z);
+        s.reg[0x08C0] = x << 16 | (w + x); s.reg[0x08C4] = h << 16 | y;
+        tri();
+    }
+    uint32_t tex1[8], tex2[8];
+    for (uint32_t j = 0; j < 8; j++) { tex1[j] = ld32(0x012B2934u + 4 * j); tex2[j] = ld32(0x012B2854u + 4 * j); }
+    tex2[2] = (tex2[2] | 0x1000) & ~0x00F00000u;
+    tex2[5] = (tex2[5] & 0xF0F0FFFFu) | 0x01010000u;
+    /* 00771380 */
+    {
+        surface(s, ld32(G + 0x170));
+        const float kw = (float)w * 0.5f, kh = (float)h * 0.5f;
+        rt12_viewport(s, 0, 0, w, h, kw, kh, kw, kh, z);
+        s.reg[0x08C0] = w << 16; s.reg[0x08C4] = h << 16;
+        s.cst(6, uf(kw), uf(kh), uf(kw), uf(kh));
+        if (s.tex[0] != 0x012B2934u) { rt12_unit_ea(s, 0, 0x012B2934u); s.tex[0] = 0x012B2934u; }
+        rt12_unit(s, 1, tex2); s.tex[1] = 0;
+        if (s.tex[2] != 0x012C5D90u) { rt12_unit_ea(s, 2, 0x012C5D90u); s.tex[2] = 0x012C5D90u; }
+        s.reg[0x1A7C] = 0;
+        rt12_unit(s, 3, tex1); s.tex[3] = 0;
+        s.fp(ld32(RT12_FPS + ((ld32(G + 8) + 0x5D) << 2)));
+        const float u0 = 0, u1 = (float)(w & 0xFFFF), v0 = 0, v1 = (float)(h & 0xFFFF);
+        const float uu[4] = {u0, u0, u1, u1}, vv[4] = {v0, v1, v1, v0};
+        float v[4][4];
+        uint32_t pk[4];
+        for (uint32_t i = 0; i < 4; i++) {
+            v[i][0] = vmadd(A[0], uu[i], B[0]); v[i][1] = vmadd(A[1], vv[i], B[1]);
+            v[i][2] = vmadd(A[2], uu[i], B[2]); v[i][3] = vmadd(A[3], vv[i], B[3]);
+            pk[i] = (uint32_t)vv[i] << 16 | (uint32_t)uu[i];
+        }
+        rt12_quad(s, v, pk);
+    }
+    const float kw = fw * 0.5f, kh = fh * 0.5f;
+    /* 00773910 */
+    if (g38) {
+        s.cst(28, 0, 0, 0, 0);
+        s.vp(ld32(0x00FE8800u));
+        {
+            uint32_t d[8];
+            const uint32_t e = ld32(G + 0x170) + 0x54;
+            for (uint32_t j = 0; j < 8; j++) d[j] = ld32(e + 4 * j);
+            d[5] = (d[5] & 0xF0F0FFFFu) | 0x02020000u;
+            rt12_unit(s, 0, d); s.tex[0] = 0;
+        }
+        /* 007403A4(w, h, 3, P) */
+        const uint32_t w16 = (w + 15) & ~15u, h16 = (h + 15) & ~15u;
+        auto lg = [](uint32_t v) { unsigned long i; return _BitScanReverse(&i, v) ? (uint32_t)i : 0xFFFFFFFFu; };
+        const uint32_t pitch = (w16 + 0x3F) & ~0x3Fu, size = (pitch * h16 + 0x7F) & ~0x7Fu;
+        const uint32_t start = (ld32(P + 8) + 0x7F) & ~0x7Fu, end = start + size;
+        const uint32_t addr = end <= ld32(P + 4) - ld32(P + 0xC) ? ld32(P) + start : 0;
+        const uint32_t off = addr - ld32(0x012D6F50u);
+        const uint32_t texA[8] = {off, 0x1E129, 0x730303, 0x80000000u, 0xAAFF, 0x02022000, w << 16 | h, pitch | 0x100000};
+        uint32_t sa[0x15];
+        sa[1] = ((w + 15) << 16) & 0xFFF00000u; sa[2] = ((h + 15) << 16) & 0xFFF00000u;
+        sa[3] = lg(h16) << 24 | lg(w16) << 16 | 0x129;
+        for (uint32_t j = 4; j < 8; j++) sa[j] = pitch;
+        for (uint32_t j = 8; j < 12; j++) sa[j] = off;
+        for (uint32_t j = 12; j < 16; j++) sa[j] = 0xFEED0000u;
+        sa[0x10] = off; sa[0x11] = 0x40; sa[0x12] = 0xFEED0000u; sa[0x13] = 0; sa[0x14] = h16; sa[0] = 0;
+        surface_rd(s, [&sa](uint32_t o) { return sa[o / 4]; });
+        rt12_viewport(s, 0, 0, w, h, kw, kh, kw, kh, z);
+        s.reg[0x08C0] = w << 16; s.reg[0x08C4] = h << 16;
+        s.cst(6, uf(kw), uf(kh), uf(kw), uf(kh));
+        s.fp(ld32(RT12_FPS + 0x19C));
+        const uint32_t pk[4] = {0, h << 16, h << 16 | (w & 0xFFFF), w & 0xFFFF};
+        {
+            const float x1 = fx + fw, y1 = fy + fh;
+            const float v[4][4] = {{0, 0, fx, fy}, {0, 0, fx, y1}, {0, 0, x1, y1}, {0, 0, x1, fy}};
+            rt12_quad(s, v, pk);
+        }
+        s.reg[0x1FD8] = 1;
+        rt12_unit(s, 0, texA); s.tex[0] = 0;
+        surface(s, ld32(G + 0x174));
+        rt12_viewport(s, x, y, w, h, fx + kw, fy + kh, kw, kh, z);
+        s.reg[0x08C0] = w << 16 | x; s.reg[0x08C4] = h << 16 | y;
+        s.cst(6, uf(kw), uf(kh), uf(kw), uf(kh));
+        s.fp(ld32(RT12_FPS + 0x1A0));
+        {
+            const float v[4][4] = {{0, 0, 0, 0}, {0, 0, 0, fh}, {0, 0, fw, fh}, {0, 0, fw, 0}};
+            rt12_quad(s, v, pk);
+        }
+    }
+    /* after the last draw: not judged */
+    s.reg[0x0A70] = 1; s.reg[0x0A74] = 1; s.reg[0x0310] = 0;
+    surface(s, 0x012B25B0u);
+    rt12_viewport(s, x, y, w, h, fx + kw, fy + kh, kw, kh, z);
+    s.cst(6, uf(kw), uf(kh), uf(kw), uf(kh));
     return true;
 }
 

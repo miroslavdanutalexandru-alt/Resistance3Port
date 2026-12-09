@@ -254,7 +254,7 @@ bool shrub_3e(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_38(ppu_co
      shrub_39(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub2.cpp */
 bool guppy_sorted(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_guppy.cpp */
 bool rt_shadow_19(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), rt_shadow_1a(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
-     rt_shadow_1c(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_rt.cpp */
+     rt_shadow_1c(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), rt_shadow_12(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_rt.cpp */
 bool occl_proxy(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_occl.cpp */
 bool screen_query(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_squery.cpp */
 
