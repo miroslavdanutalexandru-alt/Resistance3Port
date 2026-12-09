@@ -53,7 +53,7 @@ $muts = @(
     @('r3_native_shrub2.cpp', 's.cst_ea(18, inst + 0x70);', 's.cst_ea(18, inst + 0x60);', '0x3E c18 source'),
     @('r3_native_shrub2.cpp', 's.reg[0x0A70] = 0; s.reg[0x0310] = 1;', 's.reg[0x0A70] = 1; s.reg[0x0310] = 1;', '0x3E 0A70 = 0'),
     @('r3_native_shrub_main.cpp', '(r7 ? 0x20u : 0u)', '(r7 ? 0x00u : 0u)', 'r7 FP index + 0x20'),
-    @('r3_native_shrub_main.cpp', '    if (r7) s.fp_program(fp);', '', 'r7 08E4 re-program (007913F8)'),
+    # (dropping 'if (r7) s.fp_program(fp);' is equivalent for the oracle: it re-emits 08E4 with the same value, and the ring-copy case is UNPREDICTED),
     @('r3_native_shrub2.cpp', 'shrub_material(s, mc, kind, mat, 0, inst, w8 & 0xFF, true);', 'shrub_material(s, mc, kind, mat, 0, inst, w8 & 0xFF, false);', '0x38/0x39 r7 = 1'),
     @('r3_native_shrub2.cpp', '(ld16(rec + 2) >> 12) & 2', '(ld16(rec + 2) >> 12) & 4', '0x38 flag bit 2'),
     @('r3_native_shrub2.cpp', 's.call(4);', 's.call(5);', '0x38 block 4'),

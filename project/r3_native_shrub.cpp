@@ -4,9 +4,9 @@
  *   3 / 5 / 0xE  00792D40 (OPD 0x00EF7C28): the shrub main pass, the R3 counterpart of R2's 00675F70 (r2_native_shrub.cpp)
  *   7            00799248 (OPD 0x00EF7C70): the far-depth-range variant: VIEWPORT / CLIP_MIN_MAX with the depth range
  *                [cfg+0x48, 1] around a call of 00792D40 with the same records
- * Not modelled (no k_families line: the guest callback runs, the oracle does not judge the run): 0x21 007949F0,
- * 0x22 00797198, 0x25 00799988 (viewport + 007949F0), 0x26 007995E8 (viewport + 00797198), 0x2E 00798DD8,
- * 0x38 007953B8, 0x39 00797A50, 0x3E 00796880.
+ * The other shrub buckets have their own files: 0x21 / 0x22 / 0x25 / 0x26 in r3_native_shrub_main.cpp, 0x38 / 0x39 /
+ * 0x3E in r3_native_shrub2.cpp. 0x2E 00798DD8 is not modelled (no k_families line: the guest callback runs, the oracle
+ * does not judge the run): it re-dispatches records of other buckets through each record's own callback.
  *
  * 00792D40(records, n): records 0x10: u16 +2 >> 12 flags, +4 the instance, u16 +8 report index, byte +9 (first record)
  * alpha-to-coverage, +0xC (first record) the 3 rows c[25..27]. One draw per record: indices 0..count-1 of the instance's
