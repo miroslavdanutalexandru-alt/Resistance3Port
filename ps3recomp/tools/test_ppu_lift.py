@@ -887,6 +887,11 @@ template <class T> static inline T vm_raw_ld_(uint64_t ea) { T v; memcpy(&v, g_v
 #define VM_RAW_ST(T, ea, val) do { T _v = (val); memcpy(g_vm_stub + VMOFF(ea), &_v, sizeof(T)); } while (0)
 static inline void vm_raw_ld16(void* dst, uint64_t ea) { memcpy(dst, g_vm_stub + VMOFF(ea), 16); }
 static inline void vm_raw_st16(uint64_t ea, const void* src) { memcpy(g_vm_stub + VMOFF(ea), src, 16); }
+/* The coherent forms (no SPU here, so always the plain store). */
+#define vm_coh_st16(ea, src) vm_raw_st16((ea), (src))
+#define VM_COH_RAW_ST(T, ea, val) VM_RAW_ST(T, ea, val)
+static inline void vm_coh_zero128(uint64_t ea) { memset(g_vm_stub + VMOFF(ea), 0, 128); }
+static inline void vm_coh_st_bytes(uint64_t ea, const void* src, uint32_t n) { memcpy(g_vm_stub + VMOFF(ea), src, n); }
 /* Trap guard. A "may_trap" case exists to prove lifted code does NOT fault --
  * e.g. divw by zero must be lowered to a defined result, not a hardware trap.
  * MSVC catches that with SEH. POSIX has no SEH, so arm a signal handler and

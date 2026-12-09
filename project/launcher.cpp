@@ -978,6 +978,18 @@ static void register_test_options()
                "Job lists with nothing to do are normally checked less and less often (up to about 16 ms apart). "
                "On: they are checked on every pass. Only the timing changes.",
                "SPURS_IDLE_BACKOFF_MAX", { {"Off", ""}, {"On", "0"} }, 0);
+    // spu_channels.c PORT_SPU_LR_SPIN_ADAPT=0 (test, default off): the hand-off spin skips the adaptive gate
+    add_option(SEC_PC, "t_lrspinalways", "Job hand-off spin on every wait  (performance test)",
+               "Needs Faster job hand-off. Normally a job thread whose waits are mostly long stops spinning before it "
+               "sleeps, and then its short hand-offs pay a Windows wake-up too. On: it spins on every hand-off wait. "
+               "Uses a little more CPU while jobs wait. Only the timing changes.",
+               "PORT_SPU_LR_SPIN_ADAPT", { {"Off", ""}, {"On", "0"} }, 0);
+    // ppu_loader.cpp PPU_VEC_STORE_COH (default 1): stvx / stve*x / stvlx / stvrx / st*brx / dcbz on an SPU-reserved line wake the SPU like a scalar store
+    add_option(SEC_PC, "t_vecstorecoh", "Vector stores wake waiting jobs  (accuracy)",
+               "On the PS3 any store by the main processor to a memory line a processor job is watching tells that job "
+               "at once. The 16-byte vector stores and the cache-line clear did not, so such a job only noticed on its "
+               "next 1 ms re-check. On: they notify like every other store. Off: old behaviour.",
+               "PPU_VEC_STORE_COH", { {"On  (PS3 behaviour)", ""}, {"Off  (old)", "0"} }, 0);
     // sys_timer.c R3_JOBWAIT_HELP (napping SPU pollers woken by the store they wait for / the game thread's job wait)
     add_option(SEC_PC, "t_jobhelp", "Wake waiting jobs early  (performance)",
                "The game thread often waits for processor jobs that are themselves waiting for new data and take short naps "

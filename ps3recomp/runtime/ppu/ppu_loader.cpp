@@ -1806,6 +1806,36 @@ extern "C" int ppu_vmx_nj = ppu_fp_env("PS3_PPU_VMX_NJ", 1);
 /* PS3_PPU_ACCURATE_VEXPLOG (default 1): vexptefp / vlogefp return the Cell's estimates (ppu_vmx.h,
  * bit-exact with RPCS3, which always uses them). 0 = the exact exp2f / log2f, as before. */
 extern "C" int ppu_vmx_explog_hw = ppu_fp_env("PS3_PPU_ACCURATE_VEXPLOG", 1);
+/* PPU_VEC_STORE_COH (default 1): the raw-form stores (stvx / stvxl / dcbz,
+ * stve*x, stvlx / stvrx (+l), stwbrx / sthbrx / stdbrx) to a line an SPU has
+ * reserved serialise through the lock-line lock and raise the SPU's
+ * lost-reservation event like a scalar store (ppu_recomp.h vm_coh_st16 /
+ * vm_coh_zero128 / vm_coh_st_bytes / VM_COH_RAW_ST). On a Cell any store
+ * kills the reservation; before this the
+ * raw stores did not, so an SPU parked on that line slept until a timed
+ * re-poll. The same slow path also tells writer-woken PPU usleep polls
+ * (ps3_guest_mem_notify: PS3_USLEEP_WATCH ranges, R3_JOBWAIT_HELP naps) that
+ * the line changed, so a completion word written by a vector store wakes
+ * them like an SPU store does; it runs only for reserved lines. 0 = the old
+ * raw stores. */
+extern "C" int vm_raw_st_coh = ppu_fp_env("PPU_VEC_STORE_COH", 1);
+extern "C" void ps3_guest_mem_notify(uint32_t ea);   /* sys_timer.c */
+extern "C" void vm_raw_store_coh(uint32_t ea, const void* src, uint32_t n)
+{
+    if (vm_oob(ea, n)) return;
+    /* An unaligned byte-reversed store can straddle two lines: each part
+     * takes the reserved-line path on its own line. */
+    const uint32_t k = 128u - (ea & 127u);
+    if (n > k) {
+        VM_WRITE_COH(ea, src, k);
+        VM_WRITE_COH(ea + k, (const uint8_t*)src + k, n - k);
+        ps3_guest_mem_notify(ea);
+        ps3_guest_mem_notify(ea + k);
+        return;
+    }
+    VM_WRITE_COH(ea, src, n);
+    ps3_guest_mem_notify(ea);
+}
 static struct VmInlineInit {
     VmInlineInit() {
         static const char* const vars[] = {
