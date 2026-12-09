@@ -145,5 +145,6 @@ struct Ncs {
 typedef bool (*family_fn)(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 
 bool tie_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie.cpp */
+bool shrub_pass(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_far(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub.cpp */
 
 } // namespace r3nv
