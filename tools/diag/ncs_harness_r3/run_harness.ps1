@@ -19,7 +19,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190 0076B3F8 0076B9C8 0072B870
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190 0076B3F8 0076B9C8 0072B870 007E4D08
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""

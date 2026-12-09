@@ -23,6 +23,7 @@ int g_r3fd_on = 1;
 int ppu_fp_fmadds_interp = 0, ppu_fp_fmas_exact = 1, ppu_fp_farith_exact = 1;   /* the runtime's defaults */
 unsigned char* g_spu_coh_bitmap_p = nullptr;
 volatile int g_spu_coh_armed = 0;
+void r3_spin_relax(void) {}   /* a lifted delay loop (007E9C30) extracted with the particles callees */
 }
 static const size_t VM_SIZE = 0x100000000ull;
 
@@ -81,6 +82,7 @@ void func_0076F190(ppu_context* ctx);
 void func_0076B3F8(ppu_context* ctx);
 void func_0076B9C8(ppu_context* ctx);
 void func_0072B870(ppu_context* ctx);
+void func_007E4D08(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -637,6 +639,78 @@ int main(int argc, char** argv)
         Opt o; fresh(o); lq_setup(lmats);
         lq_recs({{1, 0, 0x10}, {2, 0x40, 0}});
         ok &= run(k++, 0x0A, v ? 0 : 2, 0x00EF7A20, func_0072B870);
-    }    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    }
+
+    /* particles 0x58 (007E4D08): objects {+0x30 c32, +0x4C / +0x50 vertex buffers, +0x54 texture, +0x5C blend, +0x80 quads,
+       +0x88 frustum far}; light sets 0 (16 entries: the 10-passed cap, flag-1 and culled lights), 1 (3), 2 (none) */
+    const uint32_t POBJ = 0x20980000, LIGHTS = 0x20990000, LLIST = 0x209A0000;
+    struct PRec { uint32_t obj, set; };
+    auto pt_setup = [&]() {
+        W32(0x012D6F54, 0x00100000);
+        W32(0x012D7090, GCTX); W32(0x012B1FD8, 0);
+        const uint32_t V = CFG2;
+        W32(V, fbits(2.0f));
+        static const float m0[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        static const float mv[16] = {0.8f, 0.0f, -0.6f, 0, 0, 1, 0, 0, 0.6f, 0.0f, 0.8f, 0, 3, -2, 5, 1};
+        for (uint32_t w = 0; w < 16; w++) { W32(V + 0xC0 + 4 * w, fbits(mv[w])); W32(V + 0x220 + 4 * w, fbits(m0[w])); W32(V + 0x280 + 4 * w, fbits(m0[w])); }
+        W32(V + 0x120, fbits(0)); W32(V + 0x124, fbits(0)); W32(V + 0x128, fbits(0)); W32(V + 0x12C, fbits(1));
+        W32(V + 0x130, fbits(0)); W32(V + 0x134, fbits(0)); W32(V + 0x138, fbits(1)); W32(V + 0x13C, fbits(0));
+        static const uint32_t ids_p[2] = {70, 71};
+        W32(0x00FE8400 + 0x380, vpobj(13, 6, 2, ids_p)); W32(0x00FCAA40 + 0xCD0, fpobj(23, 0));
+        const uint32_t t = VATAB + 0x400;
+        W32(0x00CF58C4, t); W32(0x00CF58C0, 2);
+        W8(t, 0); W8(t + 1, 2); W8(t + 2, 3); W8(t + 3, 0x18); W8(t + 4, 4); W8(t + 5, 4); W8(t + 6, 1); W8(t + 7, 4);
+        W32(0x012C9580, LIGHTS);
+        for (uint32_t i = 0; i < 20; i++) {
+            const uint32_t L = LIGHTS + 0x50 * i;
+            const float r = 1.0f + 0.5f * i, x = (i % 4) * 3.0f - 4.0f, y = (i % 3) - 1.0f, z = i == 6 || i == 9 ? -400.0f : 2.0f + i;
+            for (uint32_t m = 0; m < 3; m++) for (uint32_t w = 0; w < 3; w++) W32(L + 0x10 * m + 4 * w, fbits(m == w ? 1.0f + 0.125f * i : 0.0625f * (m + w)));
+            for (uint32_t m = 0; m < 3; m++) W32(L + 0x10 * m + 0xC, fbits(r + m));
+            W32(L + 0x30, fbits(x)); W32(L + 0x34, fbits(y)); W32(L + 0x38, fbits(z)); W32(L + 0x3C, fbits(1));
+            W32(L + 0x40, i == 3 || i == 11 ? 1u : 0x10u);
+        }
+        static const uint32_t nls[3] = {16, 3, 0};
+        for (uint32_t st = 0; st < 3; st++) {
+            W32(0x012C9654 + 4 * st, LLIST + 0x100 * st); W32(0x012C9664 + 4 * st, nls[st]);
+            for (uint32_t j = 0; j < nls[st]; j++) { W32(LLIST + 0x100 * st + 8 * j, 0xABCD0000u + j); W32(LLIST + 0x100 * st + 8 * j + 4, st == 1 ? 13 - j : j + 1); }
+        }
+        for (uint32_t o = 0; o < 4; o++) {
+            const uint32_t a = POBJ + 0x100 * o;
+            for (uint32_t w = 0; w < 4; w++) W32(a + 0x30 + 4 * w, fbits(0.25f * w + o));
+            W32(a + 0x4C, 0x00480000u + 0x1000 * o); W32(a + 0x50, 0x00490000u + 0x1000 * o);
+            W32(a + 0x54, o == 2 ? 0 : texd(70 + o)); W32(a + 0x5C, o & 1);
+            static const uint32_t qs[4] = {100, 64, 7, 0};
+            W32(a + 0x80, qs[o]); W32(a + 0x88, fbits(o == 1 ? -30.0f : 50.0f + o));
+        }
+    };
+    auto pt_recs = [&](const std::vector<PRec>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t r = RECS + 0x10 * (uint32_t)i;
+            W16(r, 0x58); W32(r + 4, POBJ + 0x100 * v[i].obj); W32(r + 8, v[i].set); W32(r + 0xC, 0x0BADF00Du);
+        }
+    };
+    k = 720;
+    /* 720: the mix (blend on / off, an empty texture skips its record, no lights + no quads, obj 0 again: cached tex) */
+    {
+        Opt o; fresh(o); pt_setup();
+        const std::vector<PRec> pm = {{0, 0}, {1, 1}, {2, 0}, {3, 2}, {0, 1}};
+        pt_recs(pm);
+        ok &= run(k++, 0x58, (uint32_t)pm.size(), 0x00EF7D60, func_007E4D08);
+    }
+    /* 721: n = 0; 722: a long quad count (many 256-vertex words) with set 0 */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); pt_setup();
+        W32(POBJ + 0x80, 0x523);
+        pt_recs({{0, 0}, {1, 0}});
+        ok &= run(k++, 0x58, v ? 2 : 0, 0x00EF7D60, func_007E4D08);
+    }
+    /* 723: FIFO room short of the per-record bound: the guest skips a record and goes on; the model says unsupported */
+    {
+        Opt o; fresh(o); pt_setup();
+        W32(0x012D70A4, FIFO + 0x8C00);
+        pt_recs({{0, 0}, {1, 1}, {0, 2}});
+        ok &= run(k++, 0x58, 3, 0x00EF7D60, func_007E4D08);
+    }
+    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }

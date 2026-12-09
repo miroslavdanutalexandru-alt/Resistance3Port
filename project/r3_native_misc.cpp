@@ -24,6 +24,7 @@
  */
 #include "r3_native_ncs.h"
 #include <cmath>
+#include <cstring>
 
 void func_0085C1E0(ppu_context* ctx);   /* (r3 base, r4 out0, r5 out1): two vec4s from the light state (pure leaf) */
 /* 0072B098's row-block leaves (pure; outputs at r3 / f1) */
@@ -33,6 +34,13 @@ void func_007C8BB0(ppu_context* ctx);   /* f1 = math-lib function of f1 */
 void func_00B965F4(ppu_context* ctx);   /* mat4 r3 (constructor, no stores) */
 void func_007C2EC8(ppu_context* ctx);   /* vec4 r3 = f1..f4 */
 void func_007C26F8(ppu_context* ctx);   /* mat r3 = rotation from the euler vec4 r4 */
+void func_007C0C60(ppu_context* ctx);   /* mat4 r3 = identity */
+void func_007A1B80(ppu_context* ctx);   /* frustum r3 (0x428 bytes) from the view r4, far f1 */
+void func_007C51FC(ppu_context* ctx);   /* vec4 r3 = (vec3 r4, f1) */
+void func_007B9ED0(ppu_context* ctx);   /* r3 = the frustum r3 touches the box r4 */
+void func_007BB780(ppu_context* ctx);   /* vec r3 = mat r4 (3x3) * vec r5 */
+void func_007BB670(ppu_context* ctx);   /* vec r3 = mat r4 * point r5 */
+void func_007C4B5C(ppu_context* ctx);   /* vec r3 = (f1, f2, f3) */
 extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 
 namespace r3nv {
@@ -290,6 +298,106 @@ bool list_quads(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n
         for (uint32_t b = 0; b < cnt >> 8; b++, v += 0x100) w.push_back(v);
         if (cnt & 0xFF) w.push_back((v & 0xFFFFFFu) | ((cnt & 0xFF) - 1) << 24);
         s.draw_arrays(8, w.data(), (uint32_t)w.size());
+    }
+    return true;
+}
+
+/* 007E4D08 (bucket 0x58, particles; NATIVE_RE §14.17): per record {_, obj [+4], light set [+8]} (stride 0x10) 007E4210:
+     nothing when room < u32 [obj+0x80] / 12 + 0x8400 or [obj+0x54] == 0 (that record only; the loop goes on)
+     0310 = 1, 0320 = 0x80068006, 0314 / 0318 = ([obj+0x5C] ? 0x03020302 : 0x302) / 0x03030303, 0A70 = 0, 183C = 0,
+     tex 0 = [obj+0x54], 1680 / 1684 = ([obj+0x50] + 0 / 0x10 - [0x012D6F54]) | 0x80000000, c32 = obj+0x30,
+     lights: list [0x012C9654 + 4 * set] of [0x012C9664 + 4 * set] entries (8 bytes, light index at +4, light =
+       [0x012C9580] + 0x50 * index); entry j (while < 10 passed): skipped when [light+0x40] & 1 or outside the frustum
+       (007A1B80 / 007B9ED0), else c(34 + 5 * j .. +4) = view-space rows / position / radii
+     c33 = (passed, 0, 0, 0), formats ([0x00CF58C4], [0x00CF58C0], ~0), VP [VPTAB + 0x380], FP [FPTAB + 0xCD0],
+     1688 = [obj+0x4C] - [0x012D6F54] | 0x80000000, 1740 / 1744 / 1748 = 0x42042 / 0x42042 / 0x41042, 1FC0 = 4,
+     [obj+0x80] quads: 1714 x3 = 0, QUADS DRAW_ARRAYS 0 + 4 * [obj+0x80], 1808 = 0
+   The words are all PPU-written (no CALL into an SPU ring); the vertices behind 1680..1688 are not judged.
+   The per-record room check skips one record and goes on, so a run is unsupported unless no record can hit it
+   (bound: 0x4000 bytes of state per record plus its draw words). */
+bool particles(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
+{
+    if (!ea_ok(recs)) { s.unsupported = true; return false; }
+    int64_t left = room();
+    for (uint32_t i = 0; i != n; i++) {
+        const uint32_t obj = ld32(recs + 0x10 * i + 4);
+        if (!ea_ok(obj)) { s.unsupported = true; return false; }
+        const uint32_t q = ld32(obj + 0x80);
+        if (q > 0x100000u || left < (int64_t)(q / 12 + 0x8400u)) { s.unsupported = true; return false; }
+        left -= 0x4000 + 4 * (((4 * q + 0xFF) >> 8) + 2);
+    }
+    const uint32_t r1 = (uint32_t)ctx->gpr[1], S = (r1 - 0x3000) & ~0x7Fu, base = ld32(0x012D6F54u);
+    for (uint32_t i = 0; i != n; i++) {
+        const uint32_t rec = recs + 0x10 * i, obj = ld32(rec + 4), tex = ld32(obj + 0x54);
+        if (!tex) continue;
+        s.reg[0x0310] = 1; s.reg[0x0320] = 0x80068006u;
+        s.reg[0x0314] = ld32(obj + 0x5C) ? 0x03020302u : 0x302u; s.reg[0x0318] = 0x03030303u;
+        s.reg[0x0A70] = 0; s.reg[0x183C] = 0;
+        s.texture(0, tex);
+        const uint32_t vb = ld32(obj + 0x50);
+        s.reg[0x1680] = (vb - base) | 0x80000000u; s.reg[0x1684] = (vb + 0x10 - base) | 0x80000000u;
+        s.cst_ea(32, obj + 0x30);
+        /* 007A1F9C / 007A1B80 / 007B9ED0 and the vector leaves on a copied context (scratch below r1, the guest's layout) */
+        const uint32_t view = ld32(ld32(0x00F1F070u) + 0x10);
+        const int32_t set = (int32_t)ld32(rec + 8);
+        const uint32_t list = ld32(0x012C9654u + 4 * set), nl = ld32(0x012C9664u + 4 * set);
+        if ((int32_t)nl > 0x1000) { s.unsupported = true; return false; }
+        uint32_t passed = 0;
+        if ((int32_t)nl > 0) {
+            ppu_context c = *ctx;
+            c.gpr[1] = (r1 - 0x1000) & ~0xFu;
+            for (uint32_t m = 0; m < 3; m++) { c.gpr[3] = S + 0x100 + 0x40 * m; leaf(func_007C0C60, &c); }
+            c.gpr[3] = S + 0x80; c.gpr[4] = view;
+            c.fpr[1] = f_adds(f_adds(lfs(obj + 0x88), lfs(view)), lfs(0x0028D760u));
+            leaf(func_007A1B80, &c);
+            const double k1 = lfs(0x0028D764u);
+            for (uint32_t j = 0; j < nl && passed < 10; j++) {
+                const uint32_t L = ld32(0x012C9580u) + ld32(list + 8 * j + 4) * 0x50;
+                if (ld32(L + 0x40) & 1) continue;
+                for (uint32_t m = 0; m < 3; m++) {
+                    c.gpr[3] = S + 0x500 + 0x10 * m; c.gpr[4] = L + 0x10 * m; c.fpr[1] = lfs(L + 0xC + 0x10 * m);
+                    leaf(func_007C51FC, &c);
+                }
+                c.gpr[3] = S + 0x530; c.fpr[1] = lfs(L + 0x30); c.fpr[2] = lfs(L + 0x34); c.fpr[3] = lfs(L + 0x38); c.fpr[4] = k1;
+                leaf(func_007C2EC8, &c);
+                c.gpr[3] = S + 0x80; c.gpr[4] = S + 0x500;
+                leaf(func_007B9ED0, &c);
+                if (!(uint32_t)c.gpr[3]) continue;
+                for (uint32_t m = 0; m < 3; m++) {
+                    c.gpr[3] = S + 0x540 + 0x10 * m; c.gpr[4] = view + 0xC0; c.gpr[5] = L + 0x10 * m;
+                    leaf(func_007BB780, &c);
+                }
+                c.gpr[3] = S + 0x570; c.fpr[1] = lfs(L + 0x30); c.fpr[2] = lfs(L + 0x34); c.fpr[3] = lfs(L + 0x38); c.fpr[4] = k1;
+                leaf(func_007C2EC8, &c);
+                c.gpr[3] = S + 0x570; c.gpr[4] = view + 0xC0; c.gpr[5] = S + 0x570;
+                leaf(func_007BB670, &c);
+                c.gpr[3] = S + 0x580; c.fpr[1] = lfs(L + 0xC); c.fpr[2] = lfs(L + 0x1C); c.fpr[3] = lfs(L + 0x2C);
+                leaf(func_007C4B5C, &c);
+                for (uint32_t m = 0; m < 5; m++) s.cst_ea(34 + 5 * j + m, S + 0x540 + 0x10 * m);
+                passed++;
+            }
+        }
+        const float pf = (float)passed;
+        uint32_t pb;
+        memcpy(&pb, &pf, 4);
+        s.cst(33, pb, 0, 0, 0);
+        s.formats(ld32(0x00CF58C4u), ld32(0x00CF58C0u), ~0u);
+        s.vp(ld32(VPTAB + 0x380));
+        s.fp(ld32(FPTAB + 0xCD0));
+        s.reg[0x1688] = (ld32(obj + 0x4C) - base) | 0x80000000u;
+        s.reg[0x1740] = 0x42042; s.reg[0x1744] = 0x42042; s.reg[0x1748] = 0x41042; s.reg[0x1FC0] = 4;
+        const uint32_t q = ld32(obj + 0x80);
+        if (q) {
+            s.reg[0x1714] = 0; s.reg[0x1718] = 0; s.reg[0x171C] = 0;
+            const uint32_t cnt = 4 * q;
+            std::vector<uint32_t> w;
+            uint32_t v = 0xFF000000u;
+            for (uint32_t b = 0; b < cnt >> 8; b++, v += 0x100) w.push_back(v);
+            if (cnt & 0xFF) w.push_back((v & 0xFFFFFFu) | ((cnt & 0xFF) - 1) << 24);
+            s.draw_arrays(8, w.data(), (uint32_t)w.size());
+        }
+        /* 007E499C, after every record that got past the texture check (q == 0 too) */
+        s.reg[0x1DAC] = 0; s.reg[0x183C] = 1; s.reg[0x0310] = 0; s.reg[0x1EE4] = 0; s.reg[0x0A70] = 1; s.reg[0x1FC0] = 0;
     }
     return true;
 }

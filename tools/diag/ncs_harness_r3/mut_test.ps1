@@ -93,7 +93,23 @@ $muts = @(
     @('r3_native_misc.cpp', '(uint32_t)ld8(e + 4) << 16', '(uint32_t)ld8(e + 4) << 12', 'list: formats6 byte 4'),
     @('r3_native_misc.cpp', 's.reg[0x1FC0] = freq;', 's.reg[0x1FC0] = 0;', 'list: formats6 1FC0 dividers'),
     @('r3_native_misc.cpp', 's.vp(ld32(VPTAB + 0x260));', 's.vp(ld32(VPTAB + 0x264));', 'list: VP slot'),
-    @('r3_native_misc.cpp', 's.reg[0x183C] = 0;', 's.reg[0x183C] = 1;', 'list: 183C prologue')
+    @('r3_native_misc.cpp', 's.reg[0x183C] = 0;', 's.reg[0x183C] = 1;', 'list: 183C prologue'),
+    @('r3_native_misc.cpp', '0x03020302u : 0x302u', '0x302u : 0x03020302u', 'particles: 0314 blend branch'),
+    @('r3_native_misc.cpp', 's.reg[0x0310] = 1; s.reg[0x0320] = 0x80068006u;', 's.reg[0x0310] = 1; s.reg[0x0320] = 0x80068007u;', 'particles: 0320'),
+    @('r3_native_misc.cpp', 's.reg[0x1680] = (vb - base) | 0x80000000u;', 's.reg[0x1680] = vb | 0x80000000u;', 'particles: 1680 io base'),
+    @('r3_native_misc.cpp', '(vb + 0x10 - base)', '(vb + 0x14 - base)', 'particles: 1684 offset'),
+    @('r3_native_misc.cpp', 's.reg[0x1688] = (ld32(obj + 0x4C) - base)', 's.reg[0x1688] = (ld32(obj + 0x50) - base)', 'particles: 1688 = obj[0x4C]'),
+    @('r3_native_misc.cpp', 's.cst_ea(32, obj + 0x30);', 's.cst_ea(32, obj + 0x40);', 'particles: c32 source'),
+    @('r3_native_misc.cpp', 's.cst_ea(34 + 5 * j + m', 's.cst_ea(34 + 5 * passed + m', 'particles: light slot by entry index'),
+    @('r3_native_misc.cpp', 'if (ld32(L + 0x40) & 1) continue;', 'if (ld32(L + 0x40) & 2) continue;', 'particles: light flag skip'),
+    @('r3_native_misc.cpp', 'passed < 10;', 'passed < 11;', 'particles: 10-light cap'),
+    @('r3_native_misc.cpp', 's.cst(33, pb, 0, 0, 0);', 's.cst(33, pb, pb, 0, 0);', 'particles: c33 count'),
+    @('r3_native_misc.cpp', 's.reg[0x1748] = 0x41042;', 's.reg[0x1748] = 0x42042;', 'particles: 1748 format'),
+    @('r3_native_misc.cpp', 'const uint32_t cnt = 4 * q;', 'const uint32_t cnt = 4 * q + 4;', 'particles: draw count 4q'),
+    @('r3_native_misc.cpp', 's.reg[0x1DAC] = 0; s.reg[0x183C] = 1;', 's.reg[0x183C] = 1;', 'particles: per-record epilogue 1DAC'),
+    @('r3_native_misc.cpp', 'if (!(uint32_t)c.gpr[3]) continue;', 'if (false) continue;', 'particles: frustum light test'),
+    @('r3_native_misc.cpp', 'c.fpr[1] = lfs(L + 0xC + 0x10 * m);', 'c.fpr[1] = lfs(L + 0x10 * m);', 'particles: light row scale'),
+    @('r3_native_misc.cpp', 'if (!tex) continue;', 'if (!tex) {}', 'particles: texture-0 record skip')
 )
 
 $caught = 0; $total = 0; $rows = @()
