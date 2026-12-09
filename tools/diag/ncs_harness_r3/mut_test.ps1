@@ -54,7 +54,28 @@ $muts = @(
     @('r3_native_sky.cpp', 'if (t8 && s.tex[8]) { s.reg[0x1B0C] = 0; s.tex[8] = 0; }', '', 'sky: unit 8 disable after an item-FP draw'),
     @('r3_native_sky.cpp', 'if (t9 && s.tex[9]) { s.reg[0x1B2C] = 0; s.tex[9] = 0; }', 'if (t9 && s.tex[9]) { s.reg[0x1B2C] = 1; s.tex[9] = 0; }', 'sky: unit 9 disable value'),
     @('r3_native_sky.cpp', 's.draw(ld32(it), ld16(it + 4), false);', 's.draw(ld32(it), ld16(it + 6), false);', 'sky: item index count u16 +4'),
-    @('r3_native_sky.cpp', 'c2.gpr[4] = it + 0x28;', 'c2.gpr[4] = it + 0x20;', 'sky: item FP key +0x28')
+    @('r3_native_sky.cpp', 'c2.gpr[4] = it + 0x28;', 'c2.gpr[4] = it + 0x20;', 'sky: item FP key +0x28'),
+    @('r3_native_misc.cpp', 'for (uint32_t j = 0; j < 32; j++) s.cst_ea(52 + j, 0x012C5930u + 16 * j);', 'for (uint32_t j = 0; j < 31; j++) s.cst_ea(52 + j, 0x012C5930u + 16 * j);', 'fixed: c52..83 row count'),
+    @('r3_native_misc.cpp', 's.cst(45, 0x38000000u, 0x3A800000u, 0x3D000000u, 0x3A800000u);', 's.cst(45, 0x38000000u, 0x3A800000u, 0x3D000000u, 0x3D000000u);', 'fixed: c45'),
+    @('r3_native_misc.cpp', 's.reg[0x0304] = 0; s.reg[0x0A74] = 1; s.reg[0x0310] = 0;', 's.reg[0x0304] = 0; s.reg[0x0A74] = 0; s.reg[0x0310] = 0;', 'fixed: 0A74 prologue (first match = 0xB)'),
+    @('r3_native_misc.cpp', '(cond ? 0x92u : 0x94u)', '(cond ? 0x94u : 0x94u)', 'fixed: 0x40 VP table base 0x92'),
+    @('r3_native_misc.cpp', '(cond ? 0x92u : 0x94u) + ((r >> 8) & 1)', '(cond ? 0x92u : 0x94u) + ((r >> 9) & 1)', 'fixed: VP select bit 8'),
+    @('r3_native_misc.cpp', 's.reg[0x1684] = ld32(p) + 8;', 's.reg[0x1684] = ld32(p) + 0xC;', 'fixed: 1684 offset'),
+    @('r3_native_misc.cpp', 's.reg[0x1820] = ld32(p + 4) >> 31 | 0x10u;', 's.reg[0x1820] = 0x10u;', 'fixed: index location bit'),
+    @('r3_native_misc.cpp', 's.reg[0x183C] = (ld8(mat + 0x23) & 2) == 0;', 's.reg[0x183C] = (ld8(mat + 0x23) & 1) == 0;', 'fixed: 183C cull bit'),
+    @('r3_native_misc.cpp', 'const uint32_t cnt = ld32(p + 8), f1 = fq(ld32(p + 0x10));', 'const uint32_t cnt = ld32(p + 8), f1 = ld32(p + 0x10);', 'fixed: f1 SNaN quieting'),
+    @('r3_native_misc.cpp', 's.cst(50, f1, 0, 0, fq(ld32(in + 4)));', 's.cst(50, f1, 0, 0, ld32(in + 4));', 'fixed: w SNaN quieting'),
+    @('r3_native_misc.cpp', 'const uint32_t idx = k < lim ? base + k : 0u;', 'const uint32_t idx = k <= lim ? base + k : 0u;', 'fixed: report limit'),
+    @('r3_native_misc.cpp', 'if (idx) s.rep(((idx << 4) + 0x1000u) | 0x01000000u);', 'if (idx) s.rep(((idx << 4) + 0x1000u));', 'fixed: GET_REPORT type bit'),
+    @('r3_native_misc.cpp', 'if (idx) s.clr(1);', '', 'fixed: CLEAR_REPORT before a reported draw'),
+    @('r3_native_misc.cpp', 'if (cond) s.reg[0x1688] = ld32(mtx + 0x2C);', 'if (cond) s.reg[0x1688] = ld32(mtx + 0x28);', 'fixed: 0x40 1688 from mtx+0x2C'),
+    @('r3_native_misc.cpp', '0x02000000u | ((idx << 4) + 0x1000u) : 0x01001000u;', '0x02000000u | ((idx << 4) + 0x1000u) : 0x02001000u;', 'fixed: 0x40 1E98 for no report'),
+    @('r3_native_misc.cpp', 'for (uint32_t j = 0; j < 3; j++) s.cst_ea(25 + j, m0 + 16 * j);', 'for (uint32_t j = 0; j < 3; j++) s.cst_ea(26 + j, m0 + 16 * j);', 'fixed: c25..27 slot'),
+    @('r3_native_misc.cpp', 's.fp(ld32(FPTAB + 0xBF4));', 's.fp(ld32(FPTAB + 0xB58));', 'fixed: 0xB FP'),
+    @('r3_native_misc.cpp', 'if (gate) { s.reg[0x0A6C] = 0x202; s.reg[0x0A70] = 0; }', 'if (gate) { s.reg[0x0A6C] = 0x202; s.reg[0x0A70] = 1; }', 'fixed: 0x40 gated 0A70'),
+    @('r3_native_misc.cpp', 's.formats(ld32(0x00CF58D4u), ld32(0x00CF58D0u), ~0u);', 's.formats(ld32(0x00CF58D4u), ld32(0x00CF58D0u), 3);', 'fixed: 0x40 vertex-array mask'),
+    @('r3_native_misc.cpp', 's.cst_ea(51, out);', 's.cst_ea(51, out + 0x10);', 'fixed: 0x40 c51 = the first output'),
+    @('r3_native_misc.cpp', 'k0 += ni;', 'k0 += ni - 1;', 'fixed: report index k0 accumulation')
 )
 
 $caught = 0; $total = 0; $rows = @()

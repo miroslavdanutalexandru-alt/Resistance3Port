@@ -506,6 +506,7 @@ add_executable(${PROJECT_NAME}
     r3_native.cpp     # R3_NATIVE (experimental, off by default): native-renderer run markers + word-oracle model
     r3_native_tie.cpp # R3_NATIVE: tie pre-pass family 007867A0
     r3_native_sky.cpp # R3_NATIVE: sky families 0076DDE0 / 0076E4EC / 0076EE18 / 0076F190
+    r3_native_misc.cpp # R3_NATIVE: fixed-geometry families 0076B3F8 / 0076B9C8
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
     ${RECOMP_SOURCES}

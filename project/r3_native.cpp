@@ -68,6 +68,8 @@ const Family k_families[] = {
     { 0x0076E4ECu, sky_clouds },    /* sky clouds, bucket 0x35 */
     { 0x0076EE18u, sky_items },     /* sky items, buckets 0x33 / 0x36 */
     { 0x0076F190u, sky_items_add }, /* sky items (additive), buckets 0x34 / 0x37 */
+    { 0x0076B3F8u, fixed_geom },    /* fixed geometry, bucket 0xB (r3_native_misc.cpp) */
+    { 0x0076B9C8u, fixed_geom_cond }, /* fixed geometry, conditional render, bucket 0x40 */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }

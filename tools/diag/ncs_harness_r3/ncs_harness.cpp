@@ -78,6 +78,8 @@ void func_0076DDE0(ppu_context* ctx);
 void func_0076E4EC(ppu_context* ctx);
 void func_0076EE18(ppu_context* ctx);
 void func_0076F190(ppu_context* ctx);
+void func_0076B3F8(ppu_context* ctx);
+void func_0076B9C8(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -475,6 +477,88 @@ int main(int argc, char** argv)
         W32(ITEMS + 0x40 + 8, R32(ITEMS + 8));
         W32(GCTX + 0x1C, R32(ITEMS + 8)); W32(GCTX + 0x1C + 4 * 8, texd(54)); W32(GCTX + 0x1C + 4 * 9, texd(55));
         ok &= run(k++, 0x33, 2, 0x00EF7B78, func_0076EE18);
+    }
+    /* ---- fixed geometry, buckets 0xB / 0x40 (r3_native_misc.cpp), frames 700-799 */
+    k = 700;
+    enum : uint32_t { PRIMS = 0x20900000, ILIST = 0x20910000, MTX = 0x20920000, LIGHT = 0x20930000 };
+    struct FRec { uint32_t r, ni, inst0; };
+    struct FPrim { uint32_t cnt, mat, f1; };
+    /* X = 0x012C5880 (+0 prims, +0x9C report limit, +0xA0 report base), c52..83 at 0x012C5930, formats [0x00CF58D4 / D0],
+       FP table +0xBF4 / +0xB58, VP table [0x92..0x95]; the room chain [0x012D7090 + 4 * [0x012B1FD8]] = the gcm context */
+    auto fx_setup = [&](uint32_t lim, uint32_t base, const std::vector<FPrim>& prims) {
+        W32(0x012C5880, PRIMS); W32(0x012C5880 + 0x9C, lim); W32(0x012C5880 + 0xA0, base);
+        for (uint32_t w = 0; w < 128; w++) W32(0x012C5930 + 4 * w, fbits(0.015625f * w - 0.5f));
+        const uint32_t t = VATAB + 0x200;
+        W32(0x00CF58D4, t); W32(0x00CF58D0, 4);
+        static const uint8_t ix[4] = {0, 1, 3, 6};   /* mask 3 keeps 0 / 1 (3 / 6 only for 0x40) */
+        for (uint32_t j = 0; j < 4; j++) { W8(t + 4 * j, ix[j]); W8(t + 4 * j + 1, 2 + j); W8(t + 4 * j + 2, 3); W8(t + 4 * j + 3, 0x1C + 4 * j); }
+        W32(0x00FCAA40 + 0xBF4, fpobj(20, 0)); W32(0x00FCAA40 + 0xB58, fpobj(21, 0));
+        static const uint32_t ids_f[2] = {60, 61}, ids_g[1] = {62};
+        for (uint32_t i = 0; i < 4; i++) W32(0x00FE8400 + 4 * (0x92 + i), vpobj(8 + i, 3 + i, i & 1 ? 1 : 2, i & 1 ? ids_g : ids_f));
+        W32(0x012D7090, GCTX); W32(0x012B1FD8, 0);
+        for (size_t i = 0; i < prims.size(); i++) {
+            const uint32_t p = PRIMS + 0x80 * (uint32_t)i;
+            W32(p, 0x00440000u + (uint32_t)i * 0x1000); W32(p + 4, (i & 1 ? 0x80000000u : 0u) | (0x00450000u + (uint32_t)i * 0x800));
+            W32(p + 8, prims[i].cnt); W16(p + 0xE, prims[i].mat); W32(p + 0x10, prims[i].f1);
+        }
+        for (uint32_t m = 0; m < 64; m++) for (uint32_t w = 0; w < 16; w++) W32(MTX + 0x40 * m + 4 * w, fbits(0.25f * w + m - 3.0f));
+    };
+    auto fx_recs = [&](const std::vector<FRec>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t r = RECS + 0x10 * (uint32_t)i, l = ILIST + 0x400 * (uint32_t)i;
+            W16(r, 0x0B); W16(r + 2, v[i].r); W32(r + 4, l); W32(r + 8, v[i].ni);
+            W32(r + 0xC, i == 0 ? MTX + 0x40 * 60 : 0x0BADF00Du);
+            for (uint32_t j = 0; j < v[i].ni && j < 0x80; j++) {
+                W32(l + 8 * j, MTX + 0x40 * ((v[i].inst0 + j) % 60));
+                W32(l + 8 * j + 4, fbits(0.5f * j + (float)i));
+            }
+        }
+    };
+    const uint32_t SNAN = 0x7F800123u;
+    const std::vector<FPrim> fprims = {{0x24, 0, fbits(1.5f)}, {0x100, 2, fbits(-2.0f)}, {0x250, 3, SNAN}, {0x200, 1, fbits(0.0f)}, {0x31, 2, 0x80000000u}};
+    /* records: r = (VP bit 8, other 0xF00 bits) | prim; a VP switch, a same-bit change (VP call, cached), reports
+       across the limit, >256 / 256-multiple index counts, an SNaN f1 and w, cull on / off */
+    const std::vector<FRec> fmix = {{0x000, 2, 0}, {0x101, 3, 2}, {0x302, 2, 5}, {0x303, 1, 7}, {0x204, 2, 8}, {0x000, 1, 10}};
+    /* 700: 0xB, reports for k < 5 (base 0x40), unit 0 never cached; 701: 0x40 with the gate on (0A6C / 0A70 = 0),
+       units 6 / 13 cached, c51 from the light-state pointer path */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); fx_setup(5, 0x40, fprims); fx_recs(fmix);
+        W32(ILIST + 0x400 + 4, SNAN);
+        if (v) {
+            W32(GCTX + 0x1C + 4 * 6, 0x012B2914); W32(GCTX + 0x1C + 4 * 13, 0x012B2200);
+            W32(0x012C8A68, texd(56));
+            W32(0x01353F80 + 0x1FE08, LIGHT);
+            for (uint32_t w = 0; w < 12; w++) W32(LIGHT + 0x10 + 4 * w, w < 4 ? fbits(0.75f + w) : 0x40608020u + w * 0x01020304u);
+        }
+        ok &= run(k++, v ? 0x40 : 0x0B, (uint32_t)fmix.size(), v ? 0x00EF7B58 : 0x00EF7B50, v ? func_0076B9C8 : func_0076B3F8);
+    }
+    /* 702: 0xB with unit 0 cached on the first material, report base 0 (k = 0 -> idx 0: no report), limit past the
+       end; 703: 0x40 with the gate off (0A70 = 1), the default c51 (no light state), base 0 (1E98 off for k = 0) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; o.gate = v == 0; fresh(o); fx_setup(100, 0, fprims); fx_recs(fmix);
+        W32(GCTX + 0x1C, R32(MATS));
+        ok &= run(k++, v ? 0x40 : 0x0B, (uint32_t)fmix.size(), v ? 0x00EF7B58 : 0x00EF7B50, v ? func_0076B9C8 : func_0076B3F8);
+    }
+    /* 704 / 705: the FIFO room runs out mid-run (the room check before an instance / record): TRUNC */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); fx_setup(8, 0x80, fprims);
+        const std::vector<FRec> big = {{0x000, 40, 0}, {0x101, 40, 3}};
+        fx_recs(big);
+        W32(0x012D70A4, FIFO + 0x8000 + 0x900);
+        ok &= run(k++, v ? 0x40 : 0x0B, 2, v ? 0x00EF7B58 : 0x00EF7B50, v ? func_0076B9C8 : func_0076B3F8);
+    }
+    /* 706: room short at the start (no draws); 707: n = 0 (prologue only) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); fx_setup(5, 0x40, fprims); fx_recs(fmix);
+        if (!v) W32(0x012D70A4, FIFO + 0x7F00);
+        ok &= run(k++, 0x0B, v ? 0 : (uint32_t)fmix.size(), 0x00EF7B50, func_0076B3F8);
+    }
+    /* 708: a record with n_i = 0 (the guest walks on until the room check fails): unsupported, not judged */
+    {
+        Opt o; fresh(o); fx_setup(5, 0x40, fprims);
+        fx_recs({{0x000, 1, 0}, {0x001, 0, 1}});
+        W32(0x012D70A4, FIFO + 0x8000 + 0x400);
+        ok &= run(k++, 0x0B, 2, 0x00EF7B50, func_0076B3F8);
     }
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
