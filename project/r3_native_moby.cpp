@@ -4,8 +4,9 @@
  *                   through the leaf 007CEB20
  *   0x2A            007D37A4: the moby main (material) pass, see moby_main below
  * The shared leaves (007CEB20, 007CFAB8, 007CF830) are r3nv::moby (r3_native_moby.h), also used by the guppy pairs.
- * Not modelled (no k_families line: the guest callback runs, the oracle does not judge the run): 0x3C 007D4220
- * (blended), 0x30 / 0x5B / 0x5C 007D623C (per-record callbacks).
+ *   0x3C            007D4220: the blended pass, see moby_blend below
+ * The per-record callback dispatcher 007D623C (0x5C, 0x30 pairs) is r3_native_decal.cpp. Not modelled (the guest
+ * callback runs, the oracle does not judge the run): 0x5B, 0070F2C8 pair records, 0x4D 007D64D0.
  *
  * 007D1BF8(records, n), records 0x10: u16 +2 >> 12 flags, +4 mesh | lod, +8 the object W, (first record) +0xC low
  * byte alpha-to-coverage. Prologue: 0064 / 0068 (006BF04C), unit 5 + AA_CONTROL (a2c), 0304 / 0A70 / 0A74 / 0310 /
