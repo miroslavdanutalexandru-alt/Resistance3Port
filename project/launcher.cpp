@@ -697,6 +697,15 @@ static void register_test_options()
                "that object is not drawn until it is ready (it pops in a few frames late instead of a freeze). "
                "Shadows, see-through effects, post-processing, HUD and visibility tests still wait. Off: the normal setting.",
                "R3_PIPE_COLD_SKIP", { {"Off  (normal)", ""}, {"On  (try)", "1"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp R3_PIPE_COLD_BUDGET_MS (sync shader mode: inline pipeline builds up to N ms per frame, then as t_pipecold)
+    add_option(SEC_PC, "t_pipecoldbudget", "Shader freezes: cap per frame  (smoother)",
+               "When many new pipelines are needed at once (a new area), the normal (sync) shader setting can freeze "
+               "the game for over half a second. On: pipelines are still built right away until the renderer has spent "
+               "this long on them in one frame; after that, plain solid scenery and characters that still need one are "
+               "built in the background and pop in a few frames late (as Fewer shader freezes: build in background), "
+               "so a burst costs about this much per frame instead of one long freeze. Shadows, see-through effects, "
+               "post-processing, HUD and visibility tests still wait. Off: every pipeline is built right away, as before.",
+               "R3_PIPE_COLD_BUDGET_MS", { {"8 ms  (default)", ""}, {"16 ms", "16"}, {"4 ms", "4"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Gfx.cpp RSX_VP_PRECISE_ALL (issue #48 green surfaces; A/B, game default "skinned only")
     add_option(SEC_PC, "t_vpprecise", "Green surfaces: exact vertex math  (try)",
                "Issue #48: green patches on walls, floors or objects. Skinned only: the normal setting (exact math for "
