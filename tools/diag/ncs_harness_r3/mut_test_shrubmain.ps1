@@ -47,6 +47,34 @@ $muts = @(
     @('r3_native_shrub_main.cpp', 'uf(sy) ^ ld32(0x0078D8E4u)', 'uf(sy)', 'far viewport y flip'),
     @('r3_native_shrub_main.cpp', 's.reg[0x0A38] = uf(fu(one) - fu(mz));', 's.reg[0x0A38] = one;', 'far viewport z scale')
 )
+# fast path: only r3_native_shrub_main.cpp is mutated, so the other objects of the last run_harness.ps1 build are reused
+# (run run_harness.ps1 once first); each mutant = one compile + link + harness + oracle
+$gen = "$here\gen"
+$inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
+$flags = '/nologo /O1 /EHsc -std:c++20 -MD -fno-strict-aliasing -fwrapv /GS- -w -DNDEBUG -DPPU_NO_INLINE_LOADS -DPPU_NO_INLINE_STORES'
+$objs = 'ncs_harness', 'r3_native', 'r3_native_tie', 'r3_native_tie_main', 'r3_native_tie_far', 'r3_native_shrub', 'lifted' | ForEach-Object { "`"$gen\$_.obj`"" }
+foreach ($o in 'ncs_harness', 'r3_native', 'r3_native_shrub', 'lifted') { if (-not (Test-Path "$gen\$o.obj")) { throw "run run_harness.ps1 first ($o.obj missing)" } }
+$elf = @("$root\game\EBOOT.elf", "D:\Games\Resistance3Port\game\EBOOT.elf") | Where-Object { Test-Path $_ } | Select-Object -First 1
+function Run-Mut([string]$dir) {
+    $bat = "$gen\mut_sm.bat"
+    @"
+@call "$root\tools\toolchain_env.bat" >nul
+cd /d "$gen"
+clang-cl $flags -I"$dir" $inc /c "$dir\r3_native_shrub_main.cpp" /Fo"$gen\mut_sm.obj" || exit /b 1
+clang-cl /nologo $($objs -join ' ') "$gen\mut_sm.obj" /Fe"$gen\mut_sm.exe" || exit /b 1
+"@ | Set-Content -Encoding ascii $bat
+    $b = & $env:ComSpec /c "`"$bat`"" 2>&1 | Out-String
+    if ($LASTEXITCODE) { return "BUILD FAILED $b" }
+    $o = "$gen\mut_out"; New-Item -ItemType Directory -Force $o | Out-Null; Get-ChildItem $o -File | Remove-Item -Force
+    $env:R3_NATIVE = 'shadow'; $env:R3_NATIVE_EMIT = '1'
+    & "$gen\mut_sm.exe" $o $elf | Out-Null
+    $hx = $LASTEXITCODE
+    $r = python "$root\tools\diag\word_oracle_r3.py" $o --out "$o\report.txt" 2>&1 | Out-String
+    $script:rc = $hx -bor $LASTEXITCODE
+    return $r
+}
+$base = Run-Mut "$root\project"
+if ($rc) { Write-Host "baseline fails: $base"; exit 2 }
 $caught = 0; $total = 0; $rows = @()
 for ($k = 0; $k -lt $muts.Count; $k++) {
     if ($Only -ge 0 -and $k -ne $Only) { continue }
@@ -59,8 +87,7 @@ for ($k = 0; $k -lt $muts.Count; $k++) {
     if ($idx -lt 0) { Write-Host "mutation $k pattern not found: $($m[1])"; exit 2 }
     $src = $src.Substring(0, $idx) + $m[2] + $src.Substring($idx + $m[1].Length)
     [IO.File]::WriteAllText($f, $src)
-    $out = & powershell -NoProfile -File "$here\run_harness.ps1" -NoExtract -Src $mutdir 2>&1 | Out-String
-    $rc = $LASTEXITCODE
+    $out = Run-Mut $mutdir
     $total++
     $ok = $rc -ne 0
     if ($ok) { $caught++ }
