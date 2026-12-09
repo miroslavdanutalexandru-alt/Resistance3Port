@@ -36159,7 +36159,7 @@ index 0000000..bae079d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..95a8326
+index 0000000..38f0399
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 @@ -0,0 +1,13394 @@
@@ -42505,13 +42505,13 @@ index 0000000..95a8326
 +	*st.jdm_shp[r] = sh;
 +}
 +
-+// R3PORT RSX_AA_HOOK_FAST (default 0 = off): cheaper jittered-content bookkeeping in the per-draw DLSS/FSR hooks, same result.
++// R3PORT RSX_AA_HOOK_FAST (default 1 = on, 0 = old): cheaper jittered-content bookkeeping in the per-draw DLSS/FSR hooks, same result.
 +// jd_depth and ps_seen only grow between two clears, and both are cleared exactly where jdm_gen is bumped. So within one
 +// jdm_gen: an address found in jd_depth stays there, one not found stays out while the set size is unchanged, and an
 +// address already inserted into ps_seen is still there. A small direct-mapped cache answers those cases without hashing.
 +static bool aa_hook_fast()
 +{
-+	static const bool on = r2memo::env_switch("RSX_AA_HOOK_FAST", false);
++	static const bool on = r2memo::env_switch("RSX_AA_HOOK_FAST", true);
 +	return on;
 +}
 +
