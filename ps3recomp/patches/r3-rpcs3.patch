@@ -18844,7 +18844,7 @@ index b101a27..c6558e2 100644
  		vk::buffer* scratch = nullptr;
  
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.h b/rpcs3/Emu/RSX/VK/VKGSRender.h
-index 07a6b7d..cd7c69a 100644
+index 07a6b7d..f37f384 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.h
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.h
 @@ -23,6 +23,8 @@
@@ -18995,7 +18995,7 @@ index 07a6b7d..cd7c69a 100644
  	void check_present_status();
  
  	vk::vertex_upload_info upload_vertex_data();
-@@ -267,7 +355,91 @@ private:
+@@ -267,7 +355,93 @@ private:
  	static vk::context_resources* res(rsx::context* ctx) { return static_cast<vk::context_resources*>(ctx->resources.get()); }
  	vk::context_resources* res() const { return res(m_ctx); }
  
@@ -19046,6 +19046,8 @@ index 07a6b7d..cd7c69a 100644
 +	void r3nv_read_reports(std::string& out);  // the run's GET_REPORT values (zcull sync)
 +	bool r3nv_native_targets();                // R3_NATIVE_EMIT: the run's private native targets (copies of the bound ones)
 +	bool r3nv_record_native(r3nv_snap& out, usz i); // read back native target i
++	u32 r3nv_shared_targets(vk::render_target** color, u32 max_color, vk::render_target** depth); // the bound targets (shader-write barrier)
++	void r3nv_tag_written(bool color, bool depth); // surface cache: the bound targets were written
 +public:
 +	void r3nv_marker(u32 payload, u32 emitter, u32 seq, u32 fd_frame); // NOP handler: a complete 'NATV' marker
 +	void r3nv_flip();                          // present_frame: frame boundary
@@ -19087,7 +19089,7 @@ index 07a6b7d..cd7c69a 100644
  	void set_viewport();
  	void set_scissor();
  	void bind_viewport();
-@@ -337,7 +509,9 @@ protected:
+@@ -337,7 +511,9 @@ protected:
  	void notify_tile_unbound(u32 tile) override;
  
  	bool on_access_violation(rsx::context* ctx, u32 address, bool is_writing) override;
@@ -33705,10 +33707,10 @@ index 0000000..f31b372
 +)GLSL";
 diff --git a/rpcs3/Emu/RSX/VK/VKR2PassDump.cpp b/rpcs3/Emu/RSX/VK/VKR2PassDump.cpp
 new file mode 100644
-index 0000000..1f99625
+index 0000000..1071786
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2PassDump.cpp
-@@ -0,0 +1,765 @@
+@@ -0,0 +1,785 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3).
 +//
 +// Pass-by-pass capture of the RPCS3 Vulkan renderer, the counterpart of the native draw engine's
@@ -34107,6 +34109,9 @@ index 0000000..1f99625
 +		static_cast<u32>(info.type()), static_cast<u32>(info.size())) + rows;
 +}
 +
++// R3PORT: texel size shared with the R3_NATIVE=shadow oracle (VKR3Native.cpp)
++u32 r2pd_io_texel_bytes(VkFormat fmt, bool depth) { return texel_bytes(fmt, depth); }
++
 +static pd_key r2pd_layout_key(const rsx::framebuffer_layout& l)
 +{
 +	pd_key k{};
@@ -34130,15 +34135,22 @@ index 0000000..1f99625
 +// Record the copy of one image (expanded to its sample grid when multisampled) into a host-visible buffer.
 +void VKGSRender::r2pd_record(r2pd_job& j, vk::viewable_image* img, u32 max_w, u32 max_h)
 +{
-+	if (!img || !img->value) return;
++	j.ok = r2pd_record_raw(img, max_w, max_h, j.tmp, j.buf, j.fmt, j.w, j.h, j.depth);
++}
++
++// R3PORT: also used by the R3_NATIVE=shadow oracle (VKR3Native.cpp). true = the copy is recorded into buf.
++bool VKGSRender::r2pd_record_raw(vk::viewable_image* img, u32 max_w, u32 max_h, std::unique_ptr<vk::viewable_image>& tmp,
++	std::unique_ptr<vk::buffer>& out, VkFormat& fmt, u32& out_w, u32& out_h, bool& depth, std::unique_ptr<vk::buffer>* stencil)
++{
++	if (!img || !img->value) return false;
 +	auto& cmd = *m_current_command_buffer;
-+	j.depth = !!(img->aspect() & VK_IMAGE_ASPECT_DEPTH_BIT);
++	depth = !!(img->aspect() & VK_IMAGE_ASPECT_DEPTH_BIT);
 +	vk::image* src = img;
 +
 +	if (img->samples() > 1)
 +	{
 +		auto rt = dynamic_cast<vk::render_target*>(img);
-+		if (!rt) return;
++		if (!rt) return false;
 +		if ((rt->msaa_flags & rsx::surface_state_flags::require_unresolve) && rt->resolve_surface)
 +		{
 +			// The sample-grid copy is the newer data
@@ -34148,36 +34160,36 @@ index 0000000..1f99625
 +		{
 +			const u32 w = rt->width() * rt->samples_x, h = rt->height() * rt->samples_y;
 +			const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-+				(j.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT);
-+			j.tmp.reset(new vk::drawable_surface_t(*m_device, m_device->get_memory_mapping().device_local,
++				(depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT);
++			tmp.reset(new vk::drawable_surface_t(*m_device, m_device->get_memory_mapping().device_local,
 +				VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_IMAGE_TYPE_2D, rt->format(), w, h, 1, 1, 1,
 +				VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_TILING_OPTIMAL, usage, 0,
 +				VMM_ALLOCATION_POOL_UNDEFINED, rt->format_class()));
 +			r2pd_barrier(cmd);
-+			if (!j.depth)
++			if (!depth)
 +			{
 +				rt->push_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
-+				j.tmp->change_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
++				tmp->change_layout(cmd, VK_IMAGE_LAYOUT_GENERAL);
 +			}
 +			else
 +			{
 +				rt->push_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-+				j.tmp->change_layout(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
++				tmp->change_layout(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 +			}
-+			vk::resolve_image(cmd, j.tmp.get(), rt);
++			vk::resolve_image(cmd, tmp.get(), rt);
 +			rt->pop_layout(cmd);
-+			src = j.tmp.get();
++			src = tmp.get();
 +		}
 +	}
 +
-+	j.fmt = src->format();
-+	const u32 bpp = texel_bytes(j.fmt, j.depth);
-+	if (!bpp) return;
-+	j.w = std::min(src->width(), max_w);
-+	j.h = std::min(src->height(), max_h);
-+	if (!j.w || !j.h) return;
++	fmt = src->format();
++	const u32 bpp = texel_bytes(fmt, depth);
++	if (!bpp) return false;
++	out_w = std::min(src->width(), max_w);
++	out_h = std::min(src->height(), max_h);
++	if (!out_w || !out_h) return false;
 +
-+	j.buf = std::make_unique<vk::buffer>(*m_device, static_cast<u64>(j.w) * j.h * bpp,
++	out = std::make_unique<vk::buffer>(*m_device, static_cast<u64>(out_w) * out_h * bpp,
 +		m_device->get_memory_mapping().host_visible_coherent,
 +		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
 +		VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, VMM_ALLOCATION_POOL_UNDEFINED);
@@ -34185,12 +34197,22 @@ index 0000000..1f99625
 +	r2pd_barrier(cmd);
 +	src->push_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 +	VkBufferImageCopy region{};
-+	region.imageSubresource = { static_cast<VkImageAspectFlags>(j.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 0, 1 };
-+	region.imageExtent = { j.w, j.h, 1 };
-+	vkCmdCopyImageToBuffer(cmd, src->value, src->current_layout, j.buf->value, 1, &region);
++	region.imageSubresource = { static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 0, 1 };
++	region.imageExtent = { out_w, out_h, 1 };
++	vkCmdCopyImageToBuffer(cmd, src->value, src->current_layout, out->value, 1, &region);
++	if (stencil && depth && (src->aspect() & VK_IMAGE_ASPECT_STENCIL_BIT))
++	{
++		// R3_NATIVE oracle: the stencil aspect, 1 byte per texel
++		*stencil = std::make_unique<vk::buffer>(*m_device, static_cast<u64>(out_w) * out_h,
++			m_device->get_memory_mapping().host_visible_coherent,
++			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
++			VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, VMM_ALLOCATION_POOL_UNDEFINED);
++		region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
++		vkCmdCopyImageToBuffer(cmd, src->value, src->current_layout, (*stencil)->value, 1, &region);
++	}
 +	src->pop_layout(cmd);
 +	r2pd_barrier(cmd);
-+	j.ok = true;
++	return true;
 +}
 +
 +// Execute the recorded copies (hard sync) and write the images.
@@ -51940,10 +51962,10 @@ index 0000000..8edc644
 +)GLSL";
 diff --git a/rpcs3/Emu/RSX/VK/VKR3Native.cpp b/rpcs3/Emu/RSX/VK/VKR3Native.cpp
 new file mode 100644
-index 0000000..f15ae8c
+index 0000000..a676c6d
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3Native.cpp
-@@ -0,0 +1,1517 @@
+@@ -0,0 +1,1518 @@
 +// R3PORT: Resistance 3 port addition (not upstream RPCS3).
 +//
 +// R3_NATIVE: native renderer consumer (NATIVE_RE.md §14), the R3 copy of R2's VKR2Native.cpp (§9.7 / §9.8 / §10).
@@ -52880,11 +52902,12 @@ index 0000000..f15ae8c
 +	{
 +		const auto& dc = REGS(m_ctx)->current_draw_clause;
 +		if (!defer_live) return skip("deferred index range (007840D0)");
-+		if (cov != 1 || !d.indexed || dc.draw_command_ranges.size() != 1) return skip("deferred index range (007840D0), not one range");
++		// pass_count() 1: exactly one range (RPCS3's append merges contiguous 1824 bursts; a dangling 0-count barrier adds nothing)
++		if (cov != 1 || !d.indexed || dc.pass_count() != 1) return skip("deferred index range (007840D0), not one range");
 +		i181c = REGS(m_ctx)->registers[0x181C >> 2];
 +		i1820 = REGS(m_ctx)->registers[0x1820 >> 2];
-+		ifirst = dc.draw_command_ranges[0].first;
-+		icnt = dc.draw_command_ranges[0].count;
++		ifirst = dc.r2_first_index();
++		icnt = dc.r2_total_elements();
 +	}
 +	else if (r.flags & R3NV_D_DEFERRED) return skip("deferred index range (007840D0)");
 +	else if (!(r.flags & R3NV_D_HAS181C)) return skip("index array unknown");
