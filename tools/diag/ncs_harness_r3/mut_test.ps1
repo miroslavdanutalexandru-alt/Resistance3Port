@@ -252,6 +252,9 @@ $muts = @(
         @('r3_native_squery.cpp', 's.reg[0x0324] = 0x01010101u;', 's.reg[0x0324] = 0x01010100u;', 'squery: epilogue 0324'),
         @('r3_native_squery.cpp', 's.reg[0x0370] = 0xFFF0u;', 's.reg[0x0370] = 0xFFFFu;', 'squery: epilogue 0370'),
         @('r3_native_squery.cpp', 's.rep(rep);', '', 'squery: GET_REPORT'),
+        # --strict-inherited (run_harness default): a token for a register the guest range never wrote fails
+        @('r3_native_squery.cpp', 'w < 7; w++', 'w < 8; w++', 'strict: squery 1A1C never written'),
+        @('r3_native_misc.cpp', 's.reg[0x1714] = 0;   /*', 's.reg[0x1714] = 0; s.reg[0x1718] = 0;   /*', 'strict: particles 1718 (1714 is non-incrementing)'),
         @('r3_native_squery.cpp', 's.imm(0x1500, q[2]); s.imm(0x1504, q[3]);', 's.imm(0x1504, q[3]); s.imm(0x1500, q[2]);', 'squery: imm word order'),
         @('r3_native_squery.cpp', '0x3F800000u', '0x3F000000u', 'squery: texcoord 1.0')
 )
