@@ -211,8 +211,8 @@ static void opts_init(void)
     opt_add(OPT_ADSBLUR, L"Aim-down-sights blur", L"The blur around the sights while aiming. Off keeps the view sharp and makes aiming faster (less CPU work).",
             "fx_ads_blur", 0, { {L"On", ""}, {L"Off", "0"} }, ads);
     /* R3_DOF_GPU_APPROX (r3_native_dof.c): job 419 replaced by a host approximation (self-checked) */
-    opt_add(OPT_ADSAPPROX, L"Aim blur", L"PS3 exact (default): the game's own aiming blur. PC fast: a quicker PC version (close to the PS3 look, not identical).",
-            "fx_ads_approx", 1, { {L"Default (PS3 exact)", ""}, {L"PS3 exact", "0"}, {L"PC fast", "1"} }, env_or("R3_DOF_GPU_APPROX", ""));
+    opt_add(OPT_ADSAPPROX, L"Aim blur", L"PC fast (default): a quicker PC version of the aiming blur (close to the PS3 look, not identical). PS3 exact: the game's own blur; it can show green squares, an older frame over the picture and long stalls while aiming.",
+            "fx_ads_approx", 1, { {L"Default (PC fast)", ""}, {L"PS3 exact", "0"}, {L"PC fast", "1"} }, env_or("R3_DOF_GPU_APPROX", ""));
 }
 /* the FOV setting, applied at the camera frustum setter (r3_patches.cpp, R3_FOV_SAFE) */
 extern "C" void r3_fov_set_live(const char* v);
