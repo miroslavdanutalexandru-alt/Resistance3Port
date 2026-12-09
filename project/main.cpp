@@ -968,6 +968,8 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
 {
     switch (lr) {
     case 0x00734BB0u: case 0x00734DE4u: case 0x0073C138u: case 0x0073C30Cu: case 0x0073C4A4u: break;
+    case 0x003E7074u: case 0x003E66DCu:   /* func_007E5808 callers: the guest drains the FIFO (GET==PUT) */
+        g_port_lbub.drain_t = g_port_lbub.drain_t + qpc; g_port_lbub.drain_n = g_port_lbub.drain_n + 1; return;
     default: return;
     }
     if (g_spu_put_hook != r3_lbub_spu_put) {   /* cellGcmInit clears it in RPCS3 mode: install after boot */
@@ -990,6 +992,23 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
     g_port_lbub.cat_n[c] = g_port_lbub.cat_n[c] + 1;
     /* Both sides idle: the PPU waits in func_0073439C(0x41) while the FIFO has nothing queued (GET==PUT, no label
      * held). Snapshot GET, PUT, the fence word and the tag it waits for (_DAT_012b299c) at that moment. */
+    /* True overlap of the 0x41 wait with RSX idle, and the GET==PUT spin after it: the fence is checked after each
+     * usleep (word & 0xF0000000 == the tag at _DAT_012b299c); the wait began one usleep before the first sample. */
+    if (lr == 0x00734BB0u && vm_base && g_port_lbub.fence_ea && g_port_lbub.tick_ms) {
+        static int64_t s_qfreq;
+        if (!s_qfreq) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); s_qfreq = f.QuadPart; }
+        const int64_t t = (int64_t)__rdtsc(), dt = (int64_t)((double)qpc * 1000.0 * (double)g_port_lbub.tick_ms / (double)s_qfreq);
+        const uint32_t word = _byteswap_ulong(*(const volatile uint32_t*)(vm_base + g_port_lbub.fence_ea));
+        const uint32_t tag = _byteswap_ulong(*(const volatile uint32_t*)(vm_base + 0x012b299cu));
+        if ((word & 0xF0000000u) != tag) {
+            if (!g_port_lbub.ppu_wait_t0) g_port_lbub.ppu_wait_t0 = t - dt;
+        } else {
+            const int64_t pw = g_port_lbub.ppu_wait_t0 ? g_port_lbub.ppu_wait_t0 : t - dt, it = g_port_lbub.idle_t0;
+            g_port_lbub.ppu_wait_t0 = 0;
+            if (it) { g_port_lbub.overlap_t = g_port_lbub.overlap_t + (t - (pw > it ? pw : it)); g_port_lbub.spin_n = g_port_lbub.spin_n + 1; }
+            else g_port_lbub.fence_done_t = t;
+        }
+    }
     if (c == LB_IDLE_NONE && lr == 0x00734BB0u && vm_base) {
         const uint32_t cb = ppu_hle_inject_base + 0x2000u, fe = g_port_lbub.fence_ea;
         auto rd = [](uint32_t ea) { return _byteswap_ulong(*(const volatile uint32_t*)(vm_base + ea)); };
@@ -1044,7 +1063,9 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
                     "bubbles %llu (avg %.2f ms, max %.2f) ended by PPU store %llu, HLE %llu (lag avg %.1f us, max %.1f), "
                     "SPU DMA %llu (lag avg %.1f us, max %.1f), jump-to-self rewritten %llu; last fifo[GET] %08X %08X %08X %08X | "
                     "idle polls %llu, max gap %.3f ms, gaps >= 1 ms %llu | SPU DMA to control page %llu, label page %llu, fence slot %llu | "
-                    "acquire waits:%s | releases:%s | both idle (0x41 wait, GET==PUT) %u samples, last PUT %08X GET %08X fence %08X wants tag %08X\n",
+                    "acquire waits:%s | releases:%s | both idle (0x41 wait, GET==PUT) %u samples, last PUT %08X GET %08X fence %08X wants tag %08X | "
+                    "true overlap RSX idle + 0x41 wait %.2f ms/f, GET==PUT spin after it %.2f ms/f (%llu), FUN_007E5808 drains %.2f ms/f (%llu), "
+                    "PUT advances seen %.1f/f, %.1f KB/f\n",
             fr, L.fence_ea, tot, cm[LB_RUN], cm[LB_ACQ], cm[LB_IDLE_FENCE], cm[LB_IDLE_DEFER], cm[LB_IDLE_NONE], cm[LB_SPIN],
             (unsigned long long)be, be ? L.end_idle / tpm / (double)be : 0.0, L.end_idle_max / tpm,
             (unsigned long long)L.end_n[0], (unsigned long long)L.end_n[1],
@@ -1054,7 +1075,10 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
             L.end_word[(L.end_word_n - 2) & 3], L.end_word[(L.end_word_n - 1) & 3],
             (unsigned long long)L.polls, L.poll_gap_max / tpm, (unsigned long long)L.poll_gap_1ms,
             (unsigned long long)L.spu_ctrl_n, (unsigned long long)L.spu_lab_n, (unsigned long long)L.spu_fence_n, top[0] ? top : " none", rel,
-            s_lbub_both_n, s_lbub_both[0], s_lbub_both[1], s_lbub_both[2], s_lbub_both[3]);
+            s_lbub_both_n, s_lbub_both[0], s_lbub_both[1], s_lbub_both[2], s_lbub_both[3],
+            L.overlap_t / tpm / nf, L.spin_t / tpm / nf, (unsigned long long)L.spin_n, L.drain_t / qpm / nf, (unsigned long long)L.drain_n,
+            (double)L.put_n / nf, (double)L.put_bytes / 1024.0 / nf);
+    L.overlap_t = 0; L.spin_t = 0; L.spin_n = 0; L.drain_t = 0; L.drain_n = 0; L.put_n = 0; L.put_bytes = 0;
     s_lbub_both_n = 0;
     for (int i = 0; i < LB_COUNT; i++) { L.cat[i] = 0; L.cat_n[i] = 0; }
     for (int i = 0; i < 3; i++) { L.end_n[i] = 0; L.end_lag[i] = 0; L.end_lag_max[i] = 0; }

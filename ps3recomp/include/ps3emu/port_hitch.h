@@ -258,6 +258,16 @@ typedef struct port_lbub_state {
     volatile uint64_t cat_n[LB_COUNT];
     volatile int64_t  acq_t[256];      /* rsx::thread: NV406E acquire wait by label            */
     volatile uint32_t acq_n[256];
+    volatile uint32_t put_last;        /* rsx::thread: last PUT value the puller read          */
+    volatile uint64_t put_n;           /* PUT advances the puller saw (guest moves between two reads merge) */
+    volatile uint64_t put_bytes;       /* bytes they exposed (moves across a JUMP not counted)  */
+    volatile int64_t  fence_done_t;    /* frame loop: rdtsc its 0x41 fence was seen satisfied   */
+    volatile int64_t  spin_t;          /* fence done -> FIFO reached PUT (the FUN_00734a30 GET==PUT spin) */
+    volatile uint64_t spin_n;
+    volatile int64_t  ppu_wait_t0;     /* frame loop: rdtsc its 0x41 fence wait began, 0 = not waiting */
+    volatile int64_t  overlap_t;       /* RSX idle while the frame loop waits on 0x41 (rdtsc)   */
+    volatile int64_t  drain_t;         /* frame loop: usleep in the FUN_007E5808 GET==PUT drains (QPC) */
+    volatile uint64_t drain_n;
 } port_lbub_state;
 #ifdef __cplusplus
 __declspec(selectany) port_lbub_state g_port_lbub = {};
@@ -272,7 +282,12 @@ __declspec(selectany) port_lbub_sample_fn g_port_lbub_sample = 0;
 static __inline void port_lbub_idle_poll(uint32_t st)
 {
     const int64_t t = (int64_t)__rdtsc();
-    if (!g_port_lbub.idle_t0) g_port_lbub.idle_t0 = t;
+    if (!g_port_lbub.idle_t0) {
+        g_port_lbub.idle_t0 = t;
+        const int64_t fd = g_port_lbub.fence_done_t;
+        if (fd && t > fd) { g_port_lbub.spin_t = g_port_lbub.spin_t + (t - fd); g_port_lbub.spin_n = g_port_lbub.spin_n + 1; }
+        g_port_lbub.fence_done_t = 0;
+    }
     else {
         const int64_t gap = t - g_port_lbub.last_poll;
         if (gap > g_port_lbub.poll_gap_max) g_port_lbub.poll_gap_max = gap;
@@ -283,6 +298,16 @@ static __inline void port_lbub_idle_poll(uint32_t st)
     g_port_lbub.rsx_state = st;
 }
 
+/* rsx::thread, PUT read by the puller */
+static __inline void port_lbub_put_seen(uint32_t put)
+{
+    const uint32_t l = g_port_lbub.put_last;
+    if (put == l) return;
+    g_port_lbub.put_last = put;
+    g_port_lbub.put_n = g_port_lbub.put_n + 1;
+    if (put - l < 0x1000000u) g_port_lbub.put_bytes = g_port_lbub.put_bytes + (put - l);
+}
+
 /* rsx::thread, the puller left the idle state running `word` */
 static __inline void port_lbub_resume(uint32_t word, int was_spin)
 {
@@ -290,6 +315,7 @@ static __inline void port_lbub_resume(uint32_t word, int was_spin)
     g_port_lbub.rsx_state = 0;
     if (!t0) return;
     const int64_t t = (int64_t)__rdtsc(), idle = t - t0;
+    { const int64_t pw = g_port_lbub.ppu_wait_t0; if (pw) g_port_lbub.overlap_t = g_port_lbub.overlap_t + (t - (pw > t0 ? pw : t0)); }
     const int64_t hs = g_port_lbub.hle_put_t, ss = g_port_lbub.spu_put_t;
     int w = 0; int64_t st = 0;
     if (ss > t0 && ss >= hs) { w = 2; st = ss; } else if (hs > t0) { w = 1; st = hs; }
