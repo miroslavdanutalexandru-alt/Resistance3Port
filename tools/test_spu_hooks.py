@@ -6,7 +6,8 @@ tools/hooks/spu/<module>.json (tools/spu_hooks.py) after its passes. For every h
   * with <fresh-dir> (the output of r3_regen.py --only spu --spu-dir <fresh-dir>): take the
     regenerated file as is (end-to-end check of the player regen);
   * else simulate a fresh lift by removing the hook's added lines from
-    project/spu/<module>/spu_recomp.c and apply the json exactly as r3_regen.py does;
+    project/spu/<module>/spu_recomp.c (undoing spu_w0.py, the regen's last pass), apply the json
+    exactly as r3_regen.py does and run spu_w0.py's rewrite;
   * require the result to equal project/spu/<module>/spu_recomp.c byte for byte, and to
     contain the native-kernel gate lines (r3nj_gate / r3na_gate).
 Also checks that r3_regen.py still applies the hooks.
@@ -20,22 +21,32 @@ PORT = os.path.dirname(HERE)
 SPU = os.path.join(PORT, 'project', 'spu')
 HK = os.path.join(HERE, 'hooks', 'spu')
 WORK = os.path.join(PORT, 'scratch', 'test_spu_hooks')
-GATE = re.compile(r'\b(r3nj_gate|r3nj_region|r3na_gate)\(ctx, \d+')
+GATE = re.compile(r'\b(r3nj_gate|r3nj_region|r3na_gate|r3_phys_dt)\(ctx, \d+')
 
 
 def rd(p):
     return open(p, encoding='utf-8', errors='surrogateescape').read()
 
 
+sys.path.insert(0, HERE)
+from spu_w0 import rewrite as w0   # the regen's last pass, after the hooks
+
+
+def un_w0(txt):
+    return re.sub(r'\bSPU_([WH])0\(S_(\d+)\)', lambda m: 'S_%s._u%s[0]' % (m.group(2), '32' if m.group(1) == 'W' else '16'), txt)
+
+
 def strip(txt, H):
-    """undo the post hunks: drop each hunk's added lines (all hooks here only add)."""
+    """undo the post hunks: drop each hunk's added lines (all hooks here only add). project/spu is
+    after spu_w0.py, so the added lines are matched in that form, and the result is turned back
+    into the plain form the hunks apply to (only hook lines use SPU_W0 / SPU_H0 before that pass)."""
     added = set()
     for hs in list(H['post'].values()) + [H['preamble']]:
         for h in hs:
             if h['rm']:
                 return None
-            added.update(h['add'])
-    return '\n'.join(l for l in txt.split('\n') if l not in added)
+            added.update(w0(l) for l in h['add'])
+    return un_w0('\n'.join(l for l in txt.split('\n') if l not in added))
 
 
 def main():
@@ -71,6 +82,8 @@ def main():
                 if r.returncode:
                     print('FAIL %s %s: %s' % (mod, stage, (r.stdout + r.stderr).strip()[-500:])); fails += 1
         got = rd(out)
+        if not fresh:
+            got = w0(got)
         g = len(GATE.findall(got)); gates += g
         if got != cur:
             print('FAIL %s: regenerated file differs from project/spu' % mod); fails += 1

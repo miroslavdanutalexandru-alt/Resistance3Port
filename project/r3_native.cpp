@@ -64,11 +64,30 @@ uint32_t g_open_bucket = ~0u, g_open_run = 0;
 struct Family { uint32_t emitter; family_fn fn; };
 const Family k_families[] = {
     { 0x007867A0u, tie_prepass },   /* tie pre-pass, buckets 2 / 4 / 0xD (r3_native_tie.cpp) */
+    { 0x0076DDE0u, sky_dome },      /* sky dome, bucket 0x32 (r3_native_sky.cpp) */
+    { 0x0076E4ECu, sky_clouds },    /* sky clouds, bucket 0x35 */
+    { 0x0076EE18u, sky_items },     /* sky items, buckets 0x33 / 0x36 */
+    { 0x0076F190u, sky_items_add }, /* sky items (additive), buckets 0x34 / 0x37 */
+    { 0x0076B3F8u, fixed_geom },    /* fixed geometry, bucket 0xB (r3_native_misc.cpp) */
+    { 0x0076B9C8u, fixed_geom_cond }, /* fixed geometry, conditional render, bucket 0x40 */
+    { 0x0072B870u, list_quads },    /* list family (QUADS), bucket 0xA */
+    { 0x007E4D08u, particles },     /* particles, bucket 0x58 */
     { 0x007D1BF8u, moby_prepass },  /* moby pre-pass, buckets 8 / 0xF / 0x14 (r3_native_moby.cpp) */
     { 0x007D37A4u, moby_main },     /* moby main pass, bucket 0x2A */
     { 0x007D4220u, moby_blend },    /* moby blended pass, bucket 0x3C */
     { 0x00788678u, tie_main_23 },   /* tie main pass, bucket 0x23 (r3_native_tie_main.cpp) */
     { 0x0078BCCCu, tie_main_24 },   /* tie main pass, bucket 0x24 */
+    { 0x0078D8E8u, tie_far_06 },    /* far-range tie wrappers: bucket 6 (pre-pass) (r3_native_tie_far.cpp) */
+    { 0x0078E028u, tie_far_27 },    /* bucket 0x27 (main 0x23) */
+    { 0x0078DC88u, tie_far_28 },    /* bucket 0x28 (main 0x24) */
+    { 0x00789E58u, tie_blend_3a },  /* blended ties: bucket 0x3A (r3_native_tie_main.cpp) */
+    { 0x0078C500u, tie_blend_3b },  /* bucket 0x3B */
+    { 0x0078B400u, tie_blend_3f },  /* bucket 0x3F */
+    { 0x00792D40u, shrub_pass }, { 0x00799248u, shrub_far },   /* shrubs 3 / 5 / 0xE and 7 (r3_native_shrub.cpp) */
+    { 0x007949F0u, shrub_main_21 }, { 0x00797198u, shrub_main_22 },   /* shrub main 0x21 / 0x22 (r3_native_shrub_main.cpp) */
+    { 0x00799988u, shrub_far_25 }, { 0x007995E8u, shrub_far_26 },     /* far-range shrub main 0x25 / 0x26 */
+    { 0x00796880u, shrub_3e },   /* shrub bucket 0x3E (r3_native_shrub2.cpp) */
+    { 0x007953B8u, shrub_38 }, { 0x00797A50u, shrub_39 },   /* shrub buckets 0x38 / 0x39 (r3_native_shrub2.cpp) */
     { 0x00727C5Cu, guppy_sorted },  /* guppy sorted pass, bucket 0x56 (r3_native_guppy.cpp) */
 };
 
@@ -177,6 +196,35 @@ void Ncs::draw(uint32_t first, uint32_t cnt, bool deferred)
             d.tok += hb;
         }
     }
+    finish_draw(d, deferred ? R3NV_D_DEFERRED : 0u, first, cnt);
+}
+
+void Ncs::draw_arrays(uint32_t prim, const uint32_t* w, uint32_t nw)
+{
+    Draw& d = draws.emplace_back();
+    char hb[48];
+    snprintf(hb, sizeof hb, "d %u", (uint32_t)draws.size() - 1);
+    d.tok = hb;
+    for (const auto& [m, v] : reg) tok(d.tok, "%04X=%08X", m, v);
+    if (has_vpw) tok(d.tok, "vpw=%X:%08X", vpw_n, vpw_h);
+    for (const auto& [id, v] : c) {
+        snprintf(hb, sizeof hb, " c%u=%08X,%08X,%08X,%08X", id, v[0], v[1], v[2], v[3]);
+        d.tok += hb;
+    }
+    snprintf(hb, sizeof hb, " draw=%02X:A:", prim);
+    d.tok += hb;
+    if (!nw) d.tok += "-";
+    uint32_t cnt = 0;
+    for (uint32_t i = 0; i < nw; i++) {
+        snprintf(hb, sizeof hb, "%s%X+%X", i ? "," : "", w[i] & 0xFFFFFFu, (w[i] >> 24) + 1);
+        d.tok += hb;
+        cnt += (w[i] >> 24) + 1;
+    }
+    finish_draw(d, R3NV_D_ARRAYS | R3NV_D_DEFERRED, nw ? w[0] : 0, cnt);
+}
+
+void Ncs::finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt)
+{
     d.clr.swap(pend_clr);
     d.unp = unp;
     unp = false;
@@ -186,7 +234,7 @@ void Ncs::draw(uint32_t first, uint32_t cnt, bool deferred)
     auto has = [&](uint32_t m, uint32_t& out) { const auto it = reg.find(m); if (it == reg.end()) return false; out = it->second; return true; };
     uint32_t dummy = 0;
     has(0x1738, r.r1738);
-    r.flags = (deferred ? R3NV_D_DEFERRED : 0u) | (d.unp ? R3NV_D_UNP : 0u) |
+    r.flags = flags | (d.unp ? R3NV_D_UNP : 0u) |
               (has(0x1690, r.r1690) ? R3NV_D_HAS1690 : 0u) |
               (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R3NV_D_HAS181C : 0u) |
               (has(0x1834, r.r1834) ? R3NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R3NV_D_HAS183C : 0u) |

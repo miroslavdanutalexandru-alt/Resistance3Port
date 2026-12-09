@@ -473,7 +473,7 @@ static void register_pc_options()
                "that does (144 -> 120 Hz) while the game has focus. Not needed with G-Sync / FreeSync. Experimental: the screen goes black on every switch, which also happens when you alt-tab.",
                "PORT_REFRESH_SWITCH", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
     add_option(SEC_PC, "overlay", "Performance overlay",
-               "Frame rate, frame time and GPU draw statistics in a corner of the game window. F3 shows or hides it "
+               "Frame rate, frame time and GPU draw statistics (with NVIDIA Reflex on: PC latency too) in a corner of the game window. F3 shows or hides it "
                "in game. Not visible in exclusive fullscreen.",
                "R2_OVERLAY", { {"Off  (F3 shows it)", ""}, {"On at start", "1"}, {"Disabled  (F3 does nothing)", "0"} }, 0);
     add_option(SEC_PC, "ovgraph", "Frame-time graph",
@@ -787,6 +787,12 @@ static void register_test_options()
                "truncated the double-precision results by one last bit. On: round to nearest, as on a PS3 (RPCS3 truncates here). "
                "Off: truncate, as before.",
                "PS3_SPU_DP_NEAREST", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_helpers.h spu__dp_enter, PS3_SPU_DP_DENORM (ACCURACY_CPU.md)
+    add_option(SEC_PC, "t_spu_dpdenorm", "CPU maths: SPU double precision keeps tiny results (as on a PS3)",
+               "Accuracy fix. The SPU co-processors produce very small (denormal) double-precision results, and only treat such "
+               "tiny numbers as zero when they are inputs. The port flushed the results to zero as well. "
+               "On: keep tiny results, as on a PS3 (RPCS3 flushes them to zero). Off: flush them to zero, as before.",
+               "PS3_SPU_DP_DENORM", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_vmx.h vmx_vexptefp / vmx_vlogefp (RPCS3 Common.h ppu_vexptefp / ppu_vlogefp)
     add_option(SEC_PC, "t_vexplog", "CPU maths: PS3 vector 2^x / log2 estimates",
                "Accuracy fix. Two PS3 vector instructions (vexptefp, vlogefp) only estimate 2^x and log2(x); the PS3 "
@@ -868,12 +874,19 @@ static void register_test_options()
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "
                "Off: the old, slower check.",
                "RSX_TEX_EXPIRY_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
-    // r3_native_j411.c (job 411 MT19937 seed; opt-in in the game, on in this test build)
+    // port_rbattr.h RSX_RT_GPU_REINTERPRET_CHECK_EVERY (periodic self-check of the render-target reinterpret)
+    add_option(SEC_PC, "t_reintcheck", "No periodic render-target self-check  (smoother)",
+               "The renderer no longer re-checks its GPU-built render-target textures against a full readback every "
+               "600 uses while playing; each such check made the graphics card finish its work mid-frame (a 3-10 ms "
+               "hitch). The check only writes a log line, so the picture is the same. The first 8 checks at start stay. "
+               "Off: the old periodic check.",
+               "RSX_RT_GPU_REINTERPRET_CHECK_EVERY", { {"On  (no periodic check)", ""}, {"Off  (old)", "600"} }, 0, {}, "rpcs3");
+    // r3_native_j411.c (job 411 MT19937 seed; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_mtseed", "Native random-number job  (performance)",
                "Job 411's random-number seeding runs as native PC code (about 4x faster; saves roughly 50 ms of "
                "processor time per second of play). It checks itself against the original while playing and switches "
                "itself off on any difference. Off: the original (lifted PS3) code.",
-               "R3_NATIVE_JOBS_MTSEED", { {"On", "1"}, {"Off", ""} }, 0);
+               "R3_NATIVE_JOBS_MTSEED", { {"On", ""}, {"Off", "0"} }, 0);
     // r3_native_pgs.c (job 408 physics solver; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_pgs", "Native physics solver loop  (performance)",
                "The inner loop of the physics solver (job 408: contacts and joints) runs as native PC code. A small "
@@ -897,13 +910,27 @@ static void register_test_options()
                "sees them runs as native PC code, 8 triangles at a time. Self-checked like the other native jobs. "
                "Off: the original (lifted PS3) code.",
                "R3_NATIVE_JOBS_CULL", { {"On", "1"}, {"Off", ""} }, 0);
-    // r3_native_fill.c (jobs 403/406 fill loops, kernels 11/12; off by default)
+    // r3_native_fill.c (jobs 403/406 fill loops, kernels 11/12; on by default with R3_SPU_FAST)
     add_option(SEC_PC, "t_jobfill", "Native job memory fill  (performance)",
                "The two paired processor jobs the game waits on every frame (403 and 406) spend much of their time "
                "filling memory 16 bytes at a time; this runs those fills as one native memory fill instead. "
                "Self-checked like the other native jobs (switches itself off on any difference). "
                "Off: the original (lifted PS3) code.",
-               "R3_NATIVE_JOBS_FILL", { {"Off", ""}, {"On", "1"} }, 0);
+               "R3_NATIVE_JOBS_FILL", { {"On", ""}, {"Off", "0"} }, 0);
+    // r3_native_jobs.c R3_SPU_FAST (default 1): the exact job 411 seed and job 403/406 fill kernels on by default
+    add_option(SEC_PC, "t_spufast", "Native processor jobs for 60 fps  (performance)",
+               "Turns on by default the native PC versions of the processor-job loops that give exactly the same "
+               "results as the PS3 code: job 411's random-number seeding (about 4x faster) and the memory fills of "
+               "jobs 403 and 406, which the game waits on every frame. Self-checked while playing (any difference "
+               "switches that loop back to the original). The two rows above still turn each one off. "
+               "Off: the old default (these loops run the original lifted PS3 code).",
+               "R3_SPU_FAST", { {"On", ""}, {"Off  (old)", "0"} }, 0);
+    // spu_coherency.c PORT_RSX_WRITE_WAKE (default 1): RSX writes wake SPUs parked on the line (wake only)
+    add_option(SEC_PC, "t_rsxwake", "SPU wake on graphics writes  (performance)",
+               "When the graphics side writes to memory that a waiting SPU job is watching, the job is woken at once "
+               "instead of noticing on its next check up to 1 ms later. The job still decides from the data itself, "
+               "so the game sees exactly the same results, only sooner. Off: only the 1 ms check, as before.",
+               "PORT_RSX_WRITE_WAKE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // spu_channels.c PORT_SPU_LR_SPIN_US (jobs 403/406 hand-off; opt-in in the game, on in this test build)
     add_option(SEC_PC, "t_lrspin", "Faster job hand-off  (performance)",
                "Two paired processor jobs (403 and 406) hand work to each other many times per frame. On: a waiting "
@@ -990,18 +1017,24 @@ static void register_test_options()
                "and the reuse turns itself off on any difference. Validate: always does the full lookup and only "
                "reports differences (for testing). Off: the full lookup every time, as before.",
                "RSX_TEX_RT_REUSE", { {"Off  (old)", ""}, {"On  (faster, self-checked)", "1"}, {"Validate (test)", "2"} }, 0);
-    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (RSX_TEX_HASH_FAST)
-    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance, test)",
+    // texture_cache.cpp buffered_section::fast_hash_internal: 4-lane hash (RSX_TEX_HASH_FAST, default on since r3-rsx-cpu)
+    add_option(SEC_PC, "t_texhashfast", "Faster small-texture change check  (performance)",
                "Small textures (under 4 KB) are checked for changes by reading them through a checksum on every use. "
                "The checksum now runs four streams side by side, about twice as fast. Same detection of changes. "
                "Off: the old one-stream checksum.",
-               "RSX_TEX_HASH_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+               "RSX_TEX_HASH_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKR2Upscaler.cpp om_cpu_scope: objmv CPU-time counter only read when printed (RSX_AA_QUIET_TIMERS)
+    add_option(SEC_PC, "t_quiet_timers", "Fewer clock reads per draw with DLSS/FSR  (performance)",
+               "With DLSS / FSR / XeSS and object motion on, the renderer read the clock twice for every moving-object "
+               "draw to fill a time counter that is only shown in diagnostic logs. On: the clock is only read when "
+               "those logs are on. Same picture; slightly less work per frame. Off: read on every draw (old).",
+               "RSX_AA_QUIET_TIMERS", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2Upscaler.cpp jd_has / ps_add: cached jittered-content lookups in the DLSS/FSR draw hooks (RSX_AA_HOOK_FAST)
-    add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance, test)",
+    add_option(SEC_PC, "t_aahookfast", "Cheaper DLSS/FSR work per draw  (performance)",
                "With DLSS / FSR / XeSS on, every draw asks whether the images it reads or tests against hold jittered "
                "content. These answers are now remembered for the rest of the frame instead of being looked up again on "
                "every draw. Same answers, same picture. Only matters with an upscaler on. Off: looked up every draw, as before.",
-               "RSX_AA_HOOK_FAST", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0);
+               "RSX_AA_HOOK_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
     // vkutils/data_heap.cpp: Resizable BAR placement of the per-draw heaps (RSX_REBAR_RINGS)
     add_option(SEC_PC, "t_rebarrings", "Resizable BAR for per-draw data  (performance, test)",
                "With Resizable BAR on (the whole video memory visible to the processor), the vertex, index and constant "
@@ -1019,12 +1052,26 @@ static void register_test_options()
                "Needs 8 or more CPU threads (on smaller CPUs it costs about as much as it saves, so On does nothing there; "
                "Force runs it anyway). Off: the old behaviour.",
                "R3_RSX_MT", { {"Off  (old)", ""}, {"On  (8+ CPU threads, test)", "1"}, {"Force  (test)", "2"} }, 0);
-    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (RSX_PUSH_DELTA, needs RSX_VK_PUSH_DESC on)
-    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance, test)",
+    // VKProgramPipeline.cpp descriptor_table_t::r2_push: push only the changed slots (RSX_PUSH_DELTA, needs RSX_VK_PUSH_DESC on; default on since r3-rsx-cpu)
+    add_option(SEC_PC, "t_pushdelta", "Send only changed textures per draw  (performance)",
                "With Cheaper texture binding per draw On, the renderer handed all of a draw's textures and buffers to "
                "the GPU driver again even when only one or two had changed since the previous draw. It now hands over "
                "only the changed ones; the driver keeps the rest. Same picture. Off: all of them every draw, as before.",
-               "RSX_PUSH_DELTA", { {"Off  (old)", ""}, {"On  (faster)", "1"} }, 0, {}, "rpcs3");
+               "RSX_PUSH_DELTA", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKGSRender.cpp on_begin_conditional_rendering: occlusion results copied in batches per slot (RSX_COND_BATCH, port of R2_COND_BATCH)
+    add_option(SEC_PC, "t_cond_batch", "Fewer render passes for hidden-object checks  (performance)",
+               "Many objects are drawn only if an earlier visibility check passed. For each one the renderer copied that "
+               "check's result for the GPU, which ended the scene's render pass. The results of all finished checks are "
+               "now copied together, each to its own slot, in one break. Same values, same picture. Off: one copy and "
+               "pass break per object, as before.",
+               "RSX_COND_BATCH", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
+    add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
+               "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
+               "a multisampled image, whose full lookup brings in the newly drawn samples first. 'Send only changed "
+               "textures per draw' keeps its own list of the textures changed since the last hand-over, so nothing "
+               "else can clear it and leave a stale texture on a draw. Same picture. Off: the old checks.",
+               "RSX_TEXFLICKER_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKSplit2.h: the joining rsx::thread copies transform constants the stage-2 worker has not started (RSX_SPLIT2_STEAL)
     add_option(SEC_PC, "t_split2steal", "No waiting for the constants helper  (performance, test)",
                "The renderer hands each draw's shader constants to a helper thread to copy, but the game changes them "
@@ -1061,13 +1108,20 @@ static void register_test_options()
                "back to its main loop. Every other command takes the normal path. Off: every packet goes through "
                "the full command reader (old).",
                "RSX_FIFO_DIRECT", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
-    // port_guest_kick.h: RSX label / report / REF / flip writes wake parked guest polls (RSX_LABEL_KICK)
+    // port_guest_kick.h: RSX label / report / REF / flip / GET-reached-PUT writes wake parked guest polls (RSX_LABEL_KICK,
+    // default on since r3-rsx-wake; load_settings migrates files without labelkick_default=)
     add_option(SEC_PC, "t_labelkick", "Wake the game when the renderer signals  (performance, test)",
-               "The game often waits for the renderer to reach a marker by checking it in a loop, and after a "
-               "short while it sleeps between checks. On: the renderer wakes those waits as soon as it writes the "
-               "marker, so the game does not sleep out its timer (up to ~0.5 ms per wait). Off: the waits wake "
-               "on their timer only (old).",
-               "RSX_LABEL_KICK", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+               "The game often waits for the renderer to reach a marker or finish its commands by checking in a "
+               "loop, and after a short while it sleeps between checks. On: the renderer wakes those waits as soon "
+               "as it writes the marker or runs out of commands, so the game does not sleep out its timer (up to "
+               "~0.5 ms per wait). Off: the waits wake on their timer only (old).",
+               "RSX_LABEL_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_hot.cpp occ_native_wait: the port's own occlusion waits park on the same wake (R3_OCC_WAIT_KICK)
+    add_option(SEC_PC, "t_occwaitkick", "Wake occlusion waits when the result arrives  (performance, test)",
+               "For lens flares the port waits for the renderer's visibility results itself. On: that wait wakes as "
+               "soon as the result is written (with the setting above). Off: it checks again on a short timer, "
+               "which can oversleep by half a millisecond or more on a busy CPU (old).",
+               "R3_OCC_WAIT_KICK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // ppu_loader.cpp ps3_indirect_call_impl: per-thread hit cache on the fast indirect-call path (PPU_ICALL_CACHE)
     add_option(SEC_PC, "t_icallcache", "Faster game function calls  (performance)",
                "The game code calls many of its functions through tables. On: each game thread remembers the "
@@ -1098,6 +1152,18 @@ static void register_test_options()
                "Black-screen freeze at the end of the Mississippi chapter. On: if the game's end-of-level wait makes "
                "no progress for 10 seconds, the game moves on to the next chapter. Off: it waits forever, as before.",
                "R3_LEVELEND_ESCAPE", { {"On  (fix, 10 s)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_patches.cpp r3_car_dt_tick (pool 0x005F43D8, func_005F43E8)
+    add_option(SEC_PC, "t_cardt", "Vehicle bounce speed fix  (above 30 fps)",
+               "Trucks, cars and other vehicles that drive along a set path bounce and sway on their springs with a "
+               "fixed 1/30 s step every frame, so above 30 fps that motion ran faster than real time (twice as fast "
+               "at 60). On: the step follows the frame time. Off: the old fixed step. No change at 30 fps.",
+               "R3_CAR_DT_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_patches.cpp r3_phys_dt_tick + tools/hooks/spu/igjob_00D70E00.json (SPU job igPhysDestruction)
+    add_option(SEC_PC, "t_physdt", "Debris physics speed fix  (above 30 fps)",
+               "Pieces of destroyed objects (debris, breakables) are simulated on the SPU with a fixed 1/30 s step "
+               "every frame, so above 30 fps they flew, fell and came to rest faster than real time (twice as fast "
+               "at 60). On: the step follows the frame time. Off: the old fixed step. No change at 30 fps.",
+               "R3_PHYS_DT_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     add_option(SEC_PC, "t_scalemin", "Lines on the ground fix",
                "Black lines on the ground and noise lines at the bottom / right edge above 1x render resolution. "
                "On: the game's small helper images (240 pixels or less) stay at the PS3 size, as RPCS3 advises. "
@@ -1172,6 +1238,21 @@ static void register_test_options()
                "re-protected since, the earlier answer is reused. Same textures, same picture. Off: the full lookup "
                "every time (old).",
                "RSX_TEX_SLOT_MEMO", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_cs_prewarm_begin (RSX_CS_PREWARM): texture-path compute programs built on a worker at start-up
+    add_option(SEC_PC, "t_cs_prewarm", "Prepare texture converters at start-up  (smoothness)",
+               "The renderer converts some textures and depth buffers on the graphics card with small helper programs. "
+               "Each one was prepared the first time it was needed, in the middle of a frame, which added up to about "
+               "10-30 ms to that frame. On: all of them are prepared in the background while the game starts. Same "
+               "programs, same picture. Off: prepared on first use (old).",
+               "RSX_CS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKCompute.cpp r2_prewarm_compute (RSX_PASS_PREWARM): SSAO / CACAO, upscaler helper, pre-filter, bloom, FG, aim-blur passes and overlay shaders built on a worker
+    add_option(SEC_PC, "t_pass_prewarm", "Prepare effect passes at start-up  (smoothness)",
+               "Ambient occlusion, the upscaler's helper passes (effect mask, motion blur, stability checks), the downsample "
+               "pre-filter, native bloom, frame generation, aim blur (PC fast) and the overlay shaders run "
+               "small programs on the graphics card. Each one was prepared the first time it ran, usually on the first "
+               "frame of gameplay, which made that frame tens of milliseconds long. On: they are prepared in the "
+               "background while the game starts. Same programs, same picture. Off: prepared on first use (old).",
+               "RSX_PASS_PREWARM", { {"On  (smoother)", ""}, {"Off  (old)", "0"} }, 0);
     // VKGSRender.cpp memo2 2048x2 + ProgramStateCache.h ucode MRUs 1024/256 (RSX_PIPE_MEMO_BIG)
     add_option(SEC_PC, "t_pipe_memo_big", "Larger pipeline lookup memory  (performance)",
                "Busy frames use several hundred different shader and render-state combinations. The memory that skips the "
@@ -1339,6 +1420,13 @@ static void register_test_options()
                "take another's motion. On: each is matched with last frame's copy at its own position when that is "
                "unambiguous (Resistance 2 fix). Off: old behaviour. The picture itself is the same.",
                "RSX_DLSS_OBJMV_NEAREST_PAIR", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2Upscaler.cpp om1_make_vs: restore the output registers between the two vertex-program runs (ported from R2 2c670f2)
+    add_option(SEC_PC, "t_objmv_vs_reset", "Moving-object motion fix  (clean second shader run)",
+               "With DLSS / FSR object motion, moving and bending objects (grass, characters) are drawn with a copy of "
+               "their shader that also works out where they were last frame. The real run started with leftovers from "
+               "last frame's run, so values the shader writes only sometimes could be last frame's. On: the real run "
+               "starts clean, as on PS3 (Resistance 2 fix). Off: the old copy.",
+               "R3_OBJMV_VS_RESET", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKR2FrameGen.cpp fg_decide / VKR2FrameGenLogic.h pfg_base_step (ported from R2 0b608c7)
     add_option(SEC_PC, "t_fg_base_gate", "Frame Generation: wait for a steady frame rate after loading",
                "Right after a checkpoint loads the game runs slowly and hitches for a few seconds. Frame Generation "
@@ -1347,6 +1435,53 @@ static void register_test_options()
                "is steady (or 3 seconds without big hitches), and never blends across a long hitch "
                "(it starts fresh instead), as NVIDIA's guide asks. Off: the old behaviour.",
                "R3_DLSS_FG_BASE_GATE", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp r2fg_copy_pass flags 1/32: RSX_DLSS_MV_DILATE (ported from R2 ddbc08c / e52d136 / 33bf243)
+    add_option(SEC_PC, "t_fg_mvdilate", "Frame Generation: grass and thin edges ghosting fix  (dilated motion)",
+               "Thin grass blades, branches and object outlines got the motion of the ground or wall behind them at their "
+               "edges, so DLSS Frame Generation smeared them. On: at depth edges the motion of the nearest pixel around is "
+               "used, as NVIDIA's guide recommends (Resistance 2 fix). Every pixel: the same everywhere. Off: old behaviour. "
+               "FSR 3 is not affected. The picture itself is the same.",
+               "RSX_DLSS_MV_DILATE", { {"On  (fix)", ""}, {"Every pixel", "2"}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_destroy_swapchain: R3_DLSS_FG_RECREATE_OFF (R2 parity)
+    add_option(SEC_PC, "t_fg_recreate_off", "Frame Generation: off while the window or display mode changes",
+               "NVIDIA's DLSS Frame Generation guide asks games to switch it off before the swapchain is rebuilt "
+               "(window resize, fullscreen or HDR switch); it was left on. On: DLSS Frame Generation is switched off "
+               "for the rebuild and back on with the next frame. Off: the old behaviour.",
+               "R3_DLSS_FG_RECREATE_OFF", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // VKR2FrameGen.cpp fg_create_swapchain / fg_present + VKPresent.cpp port_subopt_rebuild: R3_DLSS_FG_VSYNC_RECHECK (R2 parity)
+    add_option(SEC_PC, "t_fg_vsync_recheck", "Frame Generation: keep V-Sync when the driver reports it late",
+               "DLSS Frame Generation asked once, at start-up, whether it can run with V-Sync; the driver can answer "
+               "'no' that early, and V-Sync was then replaced by tearing for the whole session. On: it asks again when "
+               "the swapchain is made and once Frame Generation runs, and restores V-Sync if it is available (Resistance 2 fix). "
+               "Off: the old behaviour. FSR 3 is not affected.",
+               "R3_DLSS_FG_VSYNC_RECHECK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // port_display_sync.h pds_below_min_real: refresh / k within 2% of the 30 fps minimum (PORT_PACING_REFRESH_TOL)
+    add_option(SEC_PC, "t_pacing_tol", "Steady 30 fps step-down on 60 Hz screens",
+               "On a screen without working G-Sync / FreeSync, a PC that can't hold 60 fps is stepped down to a steady "
+               "30 (each frame two refreshes). The screen's measured refresh rate wanders a little (59.9 instead of 60), "
+               "so 30 came out a hair under 30 and was refused: the game flipped back to 60 after each step-down, "
+               "switching between 60 and 30 every few seconds (uneven game steps). On: a "
+               "refresh within 2% counts. Off: the old check.",
+               "PORT_PACING_REFRESH_TOL", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cellAudio.c / audio_limit.h: the output limiter's gain stays continuous (AUDIO_LIMIT_SMOOTH)
+    add_option(SEC_PC, "t_audio_limit_smooth", "Audio crackle fix: smooth loudness limiter",
+               "In loud scenes (explosions, a movie's bass, surround sound folded into stereo) the volume limiter "
+               "turned the sound down in a jump at the start of each 5 ms block, again and again while it was "
+               "working: a train of clicks that sounds like crackle. On: the volume glides down and up smoothly "
+               "(one short step only where a loud sound starts suddenly) and nothing clips. Off: the old jumps.",
+               "AUDIO_LIMIT_SMOOTH", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // cpu_profile.inc PORT_MAIN_PRIO: the main guest thread at the RSX thread's priority (>= 8 logical CPUs)
+    add_option(SEC_PC, "t_mainprio", "Main game thread priority  (performance)",
+               "On processors with 8 or more threads the graphics thread and the game's helper threads already run "
+               "at a raised Windows priority, but the main game thread, which every frame waits on, did not, so "
+               "on 8 to 12 thread processors it could lose its core to the helpers for a moment. On: the main "
+               "thread gets the same raised priority as the graphics thread (never above it), and while it waits "
+               "for a helper it still lets that helper run. Off: normal priority, as before.",
+               "PORT_MAIN_PRIO", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // rsx_null_backend.c / rsx_d3d12_backend.c: SetThreadExecutionState keep-awake request (PORT_KEEP_AWAKE)
+    add_option(SEC_PC, "t_keepawake", "Keep the PC awake while playing",
+               "Windows is told the game is in use, so the PC does not go to sleep and the screen does not turn off during cutscenes or while playing with a controller only. Cleared when the game closes. Off: Windows' own sleep and screen timers apply while the game runs.",
+               "PORT_KEEP_AWAKE", { {"On", ""}, {"Off", "0"} }, 0);
     // VKDraw.cpp RSX_TEX_RT_REUSE self-check: compare clamp bounds only when clamping is on
     add_option(SEC_PC, "t_rtrcmpexact", "Render-target reuse check fix",
                "The self-check of 'Reuse render-target textures between draws' compared two unused, never-written numbers and could "
@@ -1419,6 +1554,12 @@ static void register_test_options()
                "Writes a [hitch] line to logs\\run.log for every slow frame (and a summary every 5 s), saying where "
                "the time went; frames over 100 ms are always listed. Turn on when you see stutter; Off: nothing is logged.",
                "PORT_HITCH_LOG", { {"Off", ""}, {"On", "1"} }, 0);
+    add_option(SEC_PC, "t_perf_diag", "Performance diagnostic run (one switch)",
+               "Turns on all the logs needed for a performance report at once: hitch and spike lines with where the "
+               "game waited, SPU job timing, the renderer profiler, GPU time and the frame-time report. Play 3-5 "
+               "minutes in a busy spot, then send logs\\run.log and the frametimes file. Costs a little speed. "
+               "Off: no extra logs.",
+               "PORT_PERF_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_fgdiag", "Frame generation log",
                "Records every presented frame to logs\\fgdiag.txt; press Pause in game to mark a moment with ghosting. "
                "Turn on to report frame-generation ghosting; Off: nothing is recorded.",
@@ -1715,6 +1856,15 @@ static void load_settings()
     // almost always the old default) is dropped once; files written since carry shaders_default=sync and keep it.
     bool shaders_rev = false;
     for (auto& l : lines) if (!strncmp(l.c_str(), "shaders_default=", 16)) shaders_rev = true;
+    // R3_SPU_FAST made t_mtseed / t_jobfill on by default (On = "", Off = "0"). In a file from before it
+    // (no spufast_default=), t_mtseed= was a chosen Off (the old default wrote 1) and stays Off; a saved 1 is On.
+    // t_jobfill= was the old default and takes the new one.
+    bool spufast_rev = false;
+    for (auto& l : lines) if (!strncmp(l.c_str(), "spufast_default=", 16)) spufast_rev = true;
+    // t_labelkick became On="" / Off="0" (default on): in a file without labelkick_default= the old values were
+    // Off="" (the old default, written by every launcher) and On="1"; both now load as the new default On.
+    bool labelkick_rev = false;
+    for (auto& l : lines) if (!strncmp(l.c_str(), "labelkick_default=", 18)) labelkick_rev = true;
     for (auto& l : lines) {
         snprintf(line, sizeof line, "%s", l.c_str());
         char* eq = strchr(line, '=');
@@ -1722,6 +1872,9 @@ static void load_settings()
         *eq = 0;
         char* v = eq + 1;
         if (!strcmp(line, "shaders") && !shaders_rev && !strcmp(v, "async")) continue;
+        if (!spufast_rev && !strcmp(line, "t_mtseed")) v = (char*)(*v ? "" : "0");
+        if (!spufast_rev && !strcmp(line, "t_jobfill") && !strcmp(v, "1")) v = (char*)"";
+        if (!strcmp(line, "t_labelkick") && !labelkick_rev) continue;
         if (!strcmp(line, "precompile")) {   // old values: R2_PRELOAD_BOOT -1 / RSX_PSO_PRECOMPILE 1 = On, empty = Off
             v = (char*)(*v && strcmp(v, "0") ? "1" : "0");
         }
@@ -1745,6 +1898,8 @@ static bool save_settings()
     if (!f) return false;
     for (auto& s : g_set) fprintf(f, "%s=%s\n", s.key, s.choices[s.sel].value);
     fprintf(f, "shaders_default=sync\n");   // see load_settings
+    fprintf(f, "spufast_default=1\n");      // see load_settings
+    fprintf(f, "labelkick_default=1\n");    // see load_settings
     fprintf(f, "gamefiles=%s\n", g_gamefiles.c_str());
     fclose(f);
     f = fopen(path_of("settings.bat").c_str(), "w");

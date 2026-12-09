@@ -23,6 +23,7 @@ int g_r3fd_on = 1;
 int ppu_fp_fmadds_interp = 0, ppu_fp_fmas_exact = 1, ppu_fp_farith_exact = 1;   /* the runtime's defaults */
 unsigned char* g_spu_coh_bitmap_p = nullptr;
 volatile int g_spu_coh_armed = 0;
+void r3_spin_relax(void) {}   /* a lifted delay loop (007E9C30) extracted with the particles callees */
 }
 static const size_t VM_SIZE = 0x100000000ull;
 
@@ -89,8 +90,22 @@ void r3nv_push_run(uint32_t, const struct r3nv_ndraw* d, uint32_t n) { g_nrec +=
 void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd);
 }
 void func_007867A0(ppu_context* ctx);
+void func_0076DDE0(ppu_context* ctx);
+void func_0076E4EC(ppu_context* ctx);
+void func_0076EE18(ppu_context* ctx);
+void func_0076F190(ppu_context* ctx);
+void func_0076B3F8(ppu_context* ctx);
+void func_0076B9C8(ppu_context* ctx);
+void func_0072B870(ppu_context* ctx);
+void func_007E4D08(ppu_context* ctx);
 void func_00788678(ppu_context* ctx);
 void func_0078BCCC(ppu_context* ctx);
+void func_0078D8E8(ppu_context* ctx);
+void func_0078E028(ppu_context* ctx);
+void func_0078DC88(ppu_context* ctx);
+void func_00789E58(ppu_context* ctx);
+void func_0078B400(ppu_context* ctx);
+void func_0078C500(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -350,6 +365,9 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
     return true;
 }
 
+#include "ncs_harness_shrub.inc"
+#include "ncs_harness_shrubmain.inc"
+#include "ncs_harness_shrub3.inc"
 #include "ncs_harness_moby.inc"
 #include "ncs_harness_guppy.inc"
 
@@ -430,6 +448,329 @@ int main(int argc, char** argv)
         recs({{0, A, 0, 0, 0, 0, 0}, {2, B, 0, 1, 1, 0, 0}});
         ok &= run(k++, 0x02, 2);
     }
+    /* ---- sky, buckets 0x32-0x37 (r3_native_sky.cpp), frames 500-599 */
+    k = 500;
+    struct SkyItem { uint32_t first, cnt; bool tex0; uint64_t key; uint32_t t8, t9; };
+    enum : uint32_t { SKYDAT = 0x20800000, ITEMS = 0x20810000, SKYM = 0x20820000, KEYS = 0x20830000, KFPS = 0x20831000 };
+    /* sky = 0x012C5C60 (dat, +4 dome vertices, +0x10 f1, +0x28 / +0x40 layers, +0x90 c42, +0xA0.. FP patch rows);
+       FP table [0x14C..0x15C], VP table [0x68..0x70], formats [0x00CF5848..54], the item FP lookup 0x012B6500 +0x20 / 60 / 64 */
+    auto sky_setup = [&](uint32_t dome_slots, uint32_t cloud_slots, uint32_t item_slots, uint32_t add_slots) {
+        const uint32_t sky = 0x012C5C60;
+        W32(sky, SKYDAT); W32(sky + 4, 0x00410000);
+        W32(sky + 0x10, 0x3FF40000); W32(sky + 0x14, 0);   /* 1.25 */
+        for (uint32_t j = 0; j < 6; j++) { const double d = 0.5 + 0.25 * j; uint64_t u; memcpy(&u, &d, 8); W32(sky + 0x28 + 8 * j, (uint32_t)(u >> 32)); W32(sky + 0x2C + 8 * j, (uint32_t)u); }
+        for (uint32_t w = 0; w < 0x80 / 4 + 0x20; w++) W32(sky + 0x90 + 4 * w, fbits(0.0625f * w - 1.0f));
+        for (uint32_t w = 0; w < 0x40; w++) W32(SKYDAT + 0x60 + 4 * w, fbits(0.2f + 0.1f * w));
+        W32(SKYDAT + 0xE8, texd(40)); W32(SKYDAT + 0xEC, texd(41)); W32(SKYDAT + 0xF0, texd(42));
+        W32(SKYDAT + 0xF8, 0x00420000); W32(SKYDAT + 0xFC, 0x80430000);
+        W32(0x00FCAA40 + 0x14C, fpobj(8, dome_slots)); W32(0x00FCAA40 + 0x150, fpobj(9, cloud_slots));
+        W32(0x00FCAA40 + 0x154, fpobj(10, cloud_slots ? 0 : 7)); W32(0x00FCAA40 + 0x158, fpobj(11, item_slots));
+        W32(0x00FCAA40 + 0x15C, fpobj(12, add_slots));
+        static const uint32_t ids_s[2] = {50, 51}, ids_t[1] = {60};
+        W32(0x00FE8400 + 0x68, vpobj(5, 5, 2, ids_s)); W32(0x00FE8400 + 0x6C, vpobj(6, 6, 1, ids_t)); W32(0x00FE8400 + 0x70, vpobj(7, 4, 0, ids_t));
+        /* vertex formats {index, type, size, stride}: the dome table, the item table */
+        const uint32_t tA = VATAB + 0x100, tB = VATAB + 0x140;
+        W32(0x00CF584C, tA); W32(0x00CF5848, 4); W32(0x00CF5854, tB); W32(0x00CF5850, 4);
+        static const uint8_t ia[4] = {0, 1, 2, 8}, ib[4] = {0, 2, 3, 9};   /* dome mask 3: index 2 / 8 off */
+        for (uint32_t j = 0; j < 4; j++) {
+            W8(tA + 4 * j, ia[j]); W8(tA + 4 * j + 1, 2 + j); W8(tA + 4 * j + 2, 3 + (j & 1)); W8(tA + 4 * j + 3, 0x20);
+            W8(tB + 4 * j, ib[j]); W8(tB + 4 * j + 1, 5 - j); W8(tB + 4 * j + 2, 2); W8(tB + 4 * j + 3, 0x18);
+        }
+        /* item FP lookup: keys 0x1111.. / 0x2222.. / 0x3333.., FPs fixed / patched (0x15 slots: 0x13 and 0x14) / fixed */
+        W32(0x012B6560, KEYS); W32(0x012B6564, 3); W32(0x012B6520, KFPS);
+        for (uint32_t j = 0; j < 3; j++) {
+            W32(KEYS + 8 * j, 0x11111111u * (j + 1)); W32(KEYS + 8 * j + 4, 0xA0000000u + j);
+            W32(KFPS + 16 * j, fpobj(13 + j, j == 1 ? 0x15 : 0));
+        }
+    };
+    auto sky_mat = [&](uint32_t i, bool blend) {
+        const uint32_t m = SKYM + 0x100 * i;
+        for (uint32_t w = 0; w < 16; w++) W32(m + 4 * w, fbits(0.03125f * (w + 1) + i));
+        W32(m + 0x40, blend ? 1 : 0);
+        return m;
+    };
+    auto sky_recs = [&](const std::vector<SkyItem>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t it = ITEMS + (uint32_t)i * 0x40, r = RECS + (uint32_t)i * 0x10;
+            W32(it, v[i].first); W16(it + 4, v[i].cnt); W32(it + 8, v[i].tex0 ? texd(44 + (uint32_t)i % 3) : 0);
+            W32(it + 0x20, v[i].t8); W32(it + 0x24, v[i].t9);
+            W32(it + 0x28, (uint32_t)(v[i].key >> 32)); W32(it + 0x2C, (uint32_t)v[i].key);
+            W16(r, 2); W16(r + 2, 0x123); W32(r + 4, it); W32(r + 8, sky_mat((uint32_t)i, false));
+        }
+    };
+    const uint64_t K1 = 0x11111111A0000000ull, K2 = 0x22222222A0000001ull, K3 = 0x33333333A0000002ull, KX = 0x44444444ull;
+    /* 500: dome, fixed FP (08E4 predicted); 501: dome, FP with slots 6.. patched (08E4 UNPREDICTED), unit 5 bound */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); sky_setup(v ? 8 : 0, 0, 0, 0);
+        W32(RECS + 8, sky_mat(0, false));
+        ok &= run(k++, 0x32, 1, 0x00EF7B68, func_0076DDE0);
+    }
+    /* 502: clouds with blend ([m+0x40] != 0), fixed FP, unit 5 already cached (no write); 503: clouds without blend,
+       the +0x154 FP patched */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); sky_setup(0, v ? 0 : 0, 0, 0);
+        if (v) W32(0x00FCAA40 + 0x154, fpobj(10, 9));
+        else W32(GCTX + 0x1C + 4 * 5, R32(SKYDAT + 0xEC));
+        W32(RECS + 8, sky_mat(0, v == 0));
+        ok &= run(k++, 0x35, 1, 0x00EF7B70, func_0076E4EC);
+    }
+    const std::vector<SkyItem> mix = {
+        {0x1000, 0x30, true, 0, 0, 0},                 /* no item FP */
+        {0x2000, 0x150, true, K1, texd(50), texd(51)}, /* item FP (fixed) + units 8 / 9; >256 indices */
+        {0x3000, 0x24, false, 0, 0, 0},                /* sky FP rebound; tex 0 = 0 */
+        {0x4000, 0x60, true, K2, texd(50), 0},         /* patched item FP (0x13 / 0x14), unit 8 again (disabled since) */
+        {0x5000, 0, true, K3, 0, texd(52)},            /* 0 indices, unit 9 only */
+        {0x6000, 0x100, true, KX, texd(53), 0},        /* key not in the table: no item FP (t8 ignored) */
+        {0x7000, 0x101, true, K1, 0, 0},               /* item FP, no units */
+    };
+    /* 504 / 505: items 0x33 / 0x36 (fixed sky FP), 506 / 507: items 0x34 / 0x37 (slot 5 patched, then fixed) */
+    for (uint32_t v = 0; v < 4; v++) {
+        Opt o; fresh(o); sky_setup(0, 0, v == 1 ? 3 : 0, v == 2 ? 6 : 0);
+        sky_recs(mix);
+        const bool add = v >= 2;
+        ok &= run(k++, add ? (v == 2 ? 0x34 : 0x37) : (v == 0 ? 0x33 : 0x36), (uint32_t)mix.size(),
+                  add ? 0x00EF7B80 : 0x00EF7B78, add ? func_0076F190 : func_0076EE18);
+    }
+    /* 508: item FP with units 0 / 8 / 9 already cached (no texture writes, nothing UNPREDICTED), then a record without
+       one on the same unit-0 texture: its draw judges the unit 8 / 9 disables (1B0C / 1B2C = 0) */
+    {
+        Opt o; fresh(o); sky_setup(0, 0, 0, 0);
+        const std::vector<SkyItem> v = {{0x1000, 0x40, true, K1, texd(54), texd(55)}, {0x1100, 0x40, true, 0, 0, 0}};
+        sky_recs(v);
+        W32(ITEMS + 0x40 + 8, R32(ITEMS + 8));
+        W32(GCTX + 0x1C, R32(ITEMS + 8)); W32(GCTX + 0x1C + 4 * 8, texd(54)); W32(GCTX + 0x1C + 4 * 9, texd(55));
+        ok &= run(k++, 0x33, 2, 0x00EF7B78, func_0076EE18);
+    }
+    /* ---- fixed geometry, buckets 0xB / 0x40 (r3_native_misc.cpp), frames 700-799 */
+    k = 700;
+    enum : uint32_t { PRIMS = 0x20900000, ILIST = 0x20910000, MTX = 0x20920000, LIGHT = 0x20930000 };
+    struct FRec { uint32_t r, ni, inst0; };
+    struct FPrim { uint32_t cnt, mat, f1; };
+    /* X = 0x012C5880 (+0 prims, +0x9C report limit, +0xA0 report base), c52..83 at 0x012C5930, formats [0x00CF58D4 / D0],
+       FP table +0xBF4 / +0xB58, VP table [0x92..0x95]; the room chain [0x012D7090 + 4 * [0x012B1FD8]] = the gcm context */
+    auto fx_setup = [&](uint32_t lim, uint32_t base, const std::vector<FPrim>& prims) {
+        W32(0x012C5880, PRIMS); W32(0x012C5880 + 0x9C, lim); W32(0x012C5880 + 0xA0, base);
+        for (uint32_t w = 0; w < 128; w++) W32(0x012C5930 + 4 * w, fbits(0.015625f * w - 0.5f));
+        const uint32_t t = VATAB + 0x200;
+        W32(0x00CF58D4, t); W32(0x00CF58D0, 4);
+        static const uint8_t ix[4] = {0, 1, 3, 6};   /* mask 3 keeps 0 / 1 (3 / 6 only for 0x40) */
+        for (uint32_t j = 0; j < 4; j++) { W8(t + 4 * j, ix[j]); W8(t + 4 * j + 1, 2 + j); W8(t + 4 * j + 2, 3); W8(t + 4 * j + 3, 0x1C + 4 * j); }
+        W32(0x00FCAA40 + 0xBF4, fpobj(20, 0)); W32(0x00FCAA40 + 0xB58, fpobj(21, 0));
+        static const uint32_t ids_f[2] = {60, 61}, ids_g[1] = {62};
+        for (uint32_t i = 0; i < 4; i++) W32(0x00FE8400 + 4 * (0x92 + i), vpobj(8 + i, 3 + i, i & 1 ? 1 : 2, i & 1 ? ids_g : ids_f));
+        W32(0x012D7090, GCTX); W32(0x012B1FD8, 0);
+        for (size_t i = 0; i < prims.size(); i++) {
+            const uint32_t p = PRIMS + 0x80 * (uint32_t)i;
+            W32(p, 0x00440000u + (uint32_t)i * 0x1000); W32(p + 4, (i & 1 ? 0x80000000u : 0u) | (0x00450000u + (uint32_t)i * 0x800));
+            W32(p + 8, prims[i].cnt); W16(p + 0xE, prims[i].mat); W32(p + 0x10, prims[i].f1);
+        }
+        for (uint32_t m = 0; m < 64; m++) for (uint32_t w = 0; w < 16; w++) W32(MTX + 0x40 * m + 4 * w, fbits(0.25f * w + m - 3.0f));
+    };
+    auto fx_recs = [&](const std::vector<FRec>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t r = RECS + 0x10 * (uint32_t)i, l = ILIST + 0x400 * (uint32_t)i;
+            W16(r, 0x0B); W16(r + 2, v[i].r); W32(r + 4, l); W32(r + 8, v[i].ni);
+            W32(r + 0xC, i == 0 ? MTX + 0x40 * 60 : 0x0BADF00Du);
+            for (uint32_t j = 0; j < v[i].ni && j < 0x80; j++) {
+                W32(l + 8 * j, MTX + 0x40 * ((v[i].inst0 + j) % 60));
+                W32(l + 8 * j + 4, fbits(0.5f * j + (float)i));
+            }
+        }
+    };
+    const uint32_t SNAN = 0x7F800123u;
+    const std::vector<FPrim> fprims = {{0x24, 0, fbits(1.5f)}, {0x100, 2, fbits(-2.0f)}, {0x250, 3, SNAN}, {0x200, 1, fbits(0.0f)}, {0x31, 2, 0x80000000u}};
+    /* records: r = (VP bit 8, other 0xF00 bits) | prim; a VP switch, a same-bit change (VP call, cached), reports
+       across the limit, >256 / 256-multiple index counts, an SNaN f1 and w, cull on / off */
+    const std::vector<FRec> fmix = {{0x000, 2, 0}, {0x101, 3, 2}, {0x302, 2, 5}, {0x303, 1, 7}, {0x204, 2, 8}, {0x000, 1, 10}};
+    /* 700: 0xB, reports for k < 5 (base 0x40), unit 0 never cached; 701: 0x40 with the gate on (0A6C / 0A70 = 0),
+       units 6 / 13 cached, c51 from the light-state pointer path */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); fx_setup(5, 0x40, fprims); fx_recs(fmix);
+        W32(ILIST + 0x400 + 4, SNAN);
+        if (v) {
+            W32(GCTX + 0x1C + 4 * 6, 0x012B2914); W32(GCTX + 0x1C + 4 * 13, 0x012B2200);
+            W32(0x012C8A68, texd(56));
+            W32(0x01353F80 + 0x1FE08, LIGHT);
+            for (uint32_t w = 0; w < 12; w++) W32(LIGHT + 0x10 + 4 * w, w < 4 ? fbits(0.75f + w) : 0x40608020u + w * 0x01020304u);
+        }
+        ok &= run(k++, v ? 0x40 : 0x0B, (uint32_t)fmix.size(), v ? 0x00EF7B58 : 0x00EF7B50, v ? func_0076B9C8 : func_0076B3F8);
+    }
+    /* 702: 0xB with unit 0 cached on the first material, report base 0 (k = 0 -> idx 0: no report), limit past the
+       end; 703: 0x40 with the gate off (0A70 = 1), the default c51 (no light state), base 0 (1E98 off for k = 0) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; o.gate = v == 0; fresh(o); fx_setup(100, 0, fprims); fx_recs(fmix);
+        W32(GCTX + 0x1C, R32(MATS));
+        ok &= run(k++, v ? 0x40 : 0x0B, (uint32_t)fmix.size(), v ? 0x00EF7B58 : 0x00EF7B50, v ? func_0076B9C8 : func_0076B3F8);
+    }
+    /* 704 / 705: the FIFO room runs out mid-run (the room check before an instance / record): TRUNC */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); fx_setup(8, 0x80, fprims);
+        const std::vector<FRec> big = {{0x000, 40, 0}, {0x101, 40, 3}};
+        fx_recs(big);
+        W32(0x012D70A4, FIFO + 0x8000 + 0x900);
+        ok &= run(k++, v ? 0x40 : 0x0B, 2, v ? 0x00EF7B58 : 0x00EF7B50, v ? func_0076B9C8 : func_0076B3F8);
+    }
+    /* 706: room short at the start (no draws); 707: n = 0 (prologue only) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); fx_setup(5, 0x40, fprims); fx_recs(fmix);
+        if (!v) W32(0x012D70A4, FIFO + 0x7F00);
+        ok &= run(k++, 0x0B, v ? 0 : (uint32_t)fmix.size(), 0x00EF7B50, func_0076B3F8);
+    }
+    /* 708: a record with n_i = 0 (the guest walks on until the room check fails): unsupported, not judged */
+    {
+        Opt o; fresh(o); fx_setup(5, 0x40, fprims);
+        fx_recs({{0x000, 1, 0}, {0x001, 0, 1}});
+        W32(0x012D70A4, FIFO + 0x8000 + 0x400);
+        ok &= run(k++, 0x0B, 2, 0x00EF7B50, func_0076B3F8);
+    }
+    /* ---- list family, bucket 0xA (0072B870, r3_native_misc.cpp list_quads), frames 710-715 */
+    k = 710;
+    enum : uint32_t { OBJS = 0x20940000, DATS = 0x20950000, ROWS = 0x20960000 };
+    struct LRec { uint32_t obj, first, cnt; };
+    /* objects k (0x100): +0..0x2C c80..82, +0x30 material, +0x38 / +0x3C row block / its frame, +0x50 / +0x54 vertex
+       offsets; materials +0x24 (1FF8) / +0x25 (row-block scale; 0x7F / 0x80 = the static block); frame 77 */
+    auto lq_setup = [&](const std::vector<uint32_t>& omat) {
+        W32(0x012B1FD4, 77);
+        W32(0x012C9630, fbits(1.0f)); W32(0x012C9634, fbits(2.0f)); W32(0x012C9638, fbits(2.0f));
+        const double T = 12.375; uint64_t tb; memcpy(&tb, &T, 8);
+        W32(0x012AF280 + 0x78, (uint32_t)(tb >> 32)); W32(0x012AF280 + 0x7C, (uint32_t)tb);
+        static const uint32_t ids_l[2] = {63, 64};
+        W32(0x00FE8400 + 0x260, vpobj(12, 5, 2, ids_l)); W32(0x00FCAA40 + 0xBE4, fpobj(22, 0));
+        const uint32_t t = VATAB + 0x300;
+        W32(0x00CF5904, t); W32(0x00CF5900, 3);
+        /* 007E6C38 entries {index, size, type, stride, b4, divider}: 0 / 2 / 3, index 2 with a divider bit */
+        static const uint8_t ix[3] = {0, 2, 3};
+        for (uint32_t j = 0; j < 3; j++) {
+            const uint32_t e = t + 6 * j;
+            W8(e, ix[j]); W8(e + 1, 2 + j); W8(e + 2, 2); W8(e + 3, 0x0C + 4 * j); W8(e + 4, j == 1 ? 0x11 : 0); W8(e + 5, j == 1);
+        }
+        static const uint8_t b25[6] = {0x40, 0x7F, 0x80, 0x10, 0xFF, 0x01};
+        for (uint32_t m = 0; m < 6; m++) { W8(MATS + 0x80 * m + 0x24, 0x30 + m); W8(MATS + 0x80 * m + 0x25, b25[m]); }
+        W32(0x012D7090, GCTX); W32(0x012B1FD8, 0);
+        for (uint32_t o = 0; o < omat.size(); o++) {
+            const uint32_t a = OBJS + 0x100 * o;
+            for (uint32_t w = 0; w < 12; w++) W32(a + 4 * w, fbits(0.125f * w - o));
+            W16(a + 0x30, omat[o]); W32(a + 0x38, 0); W32(a + 0x3C, 76);
+            W32(a + 0x50, 0x00460000u + o * 0x1000); W32(a + 0x54, (o & 1 ? 0x80000000u : 0u) | (0x00470000u + o));
+        }
+    };
+    auto lq_recs = [&](const std::vector<LRec>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t r = RECS + 0x10 * (uint32_t)i, d = DATS + 0x100 * (uint32_t)i;
+            W16(r, 0x0A); W32(r + 4, v[i].obj ? OBJS + 0x100 * (v[i].obj - 1) : 0); W32(r + 8, d); W32(r + 0xC, 0x0BADF00Du);
+            W32(d, v[i].first); W32(d + 4, v[i].first + v[i].cnt);
+            for (uint32_t w = 0; w < 20; w++) W32(d + 0x60 + 4 * w, fbits(0.5f * w + i));
+        }
+    };
+    /* objects 1..6 on materials 0 (made now), 1 (0x7F static), 2 (0x80 static), 3 (made now), 4 (scale 0xFF), 0 (made
+       earlier this frame: +0x3C = 77, rows at ROWS); obj 1 again after others (rows made earlier in this run) */
+    const std::vector<uint32_t> lmats = {0, 1, 2, 3, 4, 0};
+    const std::vector<LRec> lmix = {{1, 0, 0x24}, {1, 0x10, 0x100}, {2, 0x123, 0x250}, {6, 0x40, 0x31}, {1, 0x7FFFF0, 1},
+                                    {3, 0, 0x200}, {4, 0x5, 0x1FF}, {5, 0x300, 0x101}, {1, 0x20, 0x4}};
+    auto lq_cached = [&]() {
+        W32(OBJS + 0x500 + 0x3C, 77); W32(OBJS + 0x500 + 0x38, ROWS);
+        for (uint32_t w = 0; w < 192; w++) W32(ROWS + 4 * w, fbits(0.03125f * w - 2.0f));
+    };
+    /* 710: the mix; 711: the gate closed (nothing written) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; o.gate = v == 0; fresh(o); lq_setup(lmats); lq_recs(lmix); lq_cached();
+        ok &= run(k++, 0x0A, (uint32_t)lmix.size(), 0x00EF7A20, func_0072B870);
+    }
+    /* 712: units 0 / 1 already on the first object's material, a zero object pointer first (prev = 0: no material call),
+       then the cached object */
+    {
+        Opt o; fresh(o); lq_setup(lmats);
+        lq_recs({{0, 0x10, 0x30}, {6, 0, 0x24}, {1, 0x8, 0x8}});
+        lq_cached();
+        W32(GCTX + 0x1C, R32(MATS)); W32(GCTX + 0x20, R32(MATS + 4));
+        ok &= run(k++, 0x0A, 3, 0x00EF7A20, func_0072B870);
+    }
+    /* 713: the room runs out mid-run (the row blocks carve 0x300 each off the limit): TRUNC */
+    {
+        Opt o; fresh(o); lq_setup({0, 3, 5, 0, 3, 5, 0, 3});
+        std::vector<LRec> big;
+        for (uint32_t i = 0; i < 40; i++) big.push_back({1 + i % 8, 0x100 * i, 0x180});
+        lq_recs(big);
+        W32(0x012D70A4, FIFO + 0x8000 + 0x1400);
+        ok &= run(k++, 0x0A, (uint32_t)big.size(), 0x00EF7A20, func_0072B870);
+    }
+    /* 714: a zero vertex count (an empty DRAW_ARRAYS packet): unsupported; 715: n = 0 (prologue only) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); lq_setup(lmats);
+        lq_recs({{1, 0, 0x10}, {2, 0x40, 0}});
+        ok &= run(k++, 0x0A, v ? 0 : 2, 0x00EF7A20, func_0072B870);
+    }
+
+    /* particles 0x58 (007E4D08): objects {+0x30 c32, +0x4C / +0x50 vertex buffers, +0x54 texture, +0x5C blend, +0x80 quads,
+       +0x88 frustum far}; light sets 0 (16 entries: the 10-passed cap, flag-1 and culled lights), 1 (3), 2 (none) */
+    const uint32_t POBJ = 0x20980000, LIGHTS = 0x20990000, LLIST = 0x209A0000;
+    struct PRec { uint32_t obj, set; };
+    auto pt_setup = [&]() {
+        W32(0x012D6F54, 0x00100000);
+        W32(0x012D7090, GCTX); W32(0x012B1FD8, 0);
+        const uint32_t V = CFG2;
+        W32(V, fbits(2.0f));
+        static const float m0[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        static const float mv[16] = {0.8f, 0.0f, -0.6f, 0, 0, 1, 0, 0, 0.6f, 0.0f, 0.8f, 0, 3, -2, 5, 1};
+        for (uint32_t w = 0; w < 16; w++) { W32(V + 0xC0 + 4 * w, fbits(mv[w])); W32(V + 0x220 + 4 * w, fbits(m0[w])); W32(V + 0x280 + 4 * w, fbits(m0[w])); }
+        W32(V + 0x120, fbits(0)); W32(V + 0x124, fbits(0)); W32(V + 0x128, fbits(0)); W32(V + 0x12C, fbits(1));
+        W32(V + 0x130, fbits(0)); W32(V + 0x134, fbits(0)); W32(V + 0x138, fbits(1)); W32(V + 0x13C, fbits(0));
+        static const uint32_t ids_p[2] = {70, 71};
+        W32(0x00FE8400 + 0x380, vpobj(13, 6, 2, ids_p)); W32(0x00FCAA40 + 0xCD0, fpobj(23, 0));
+        const uint32_t t = VATAB + 0x400;
+        W32(0x00CF58C4, t); W32(0x00CF58C0, 2);
+        W8(t, 0); W8(t + 1, 2); W8(t + 2, 3); W8(t + 3, 0x18); W8(t + 4, 4); W8(t + 5, 4); W8(t + 6, 1); W8(t + 7, 4);
+        W32(0x012C9580, LIGHTS);
+        for (uint32_t i = 0; i < 20; i++) {
+            const uint32_t L = LIGHTS + 0x50 * i;
+            const float r = 1.0f + 0.5f * i, x = (i % 4) * 3.0f - 4.0f, y = (i % 3) - 1.0f, z = i == 6 || i == 9 ? -400.0f : 2.0f + i;
+            for (uint32_t m = 0; m < 3; m++) for (uint32_t w = 0; w < 3; w++) W32(L + 0x10 * m + 4 * w, fbits(m == w ? 1.0f + 0.125f * i : 0.0625f * (m + w)));
+            for (uint32_t m = 0; m < 3; m++) W32(L + 0x10 * m + 0xC, fbits(r + m));
+            W32(L + 0x30, fbits(x)); W32(L + 0x34, fbits(y)); W32(L + 0x38, fbits(z)); W32(L + 0x3C, fbits(1));
+            W32(L + 0x40, i == 3 || i == 11 ? 1u : 0x10u);
+        }
+        static const uint32_t nls[3] = {16, 3, 0};
+        for (uint32_t st = 0; st < 3; st++) {
+            W32(0x012C9654 + 4 * st, LLIST + 0x100 * st); W32(0x012C9664 + 4 * st, nls[st]);
+            for (uint32_t j = 0; j < nls[st]; j++) { W32(LLIST + 0x100 * st + 8 * j, 0xABCD0000u + j); W32(LLIST + 0x100 * st + 8 * j + 4, st == 1 ? 13 - j : j + 1); }
+        }
+        for (uint32_t o = 0; o < 4; o++) {
+            const uint32_t a = POBJ + 0x100 * o;
+            for (uint32_t w = 0; w < 4; w++) W32(a + 0x30 + 4 * w, fbits(0.25f * w + o));
+            W32(a + 0x4C, 0x00480000u + 0x1000 * o); W32(a + 0x50, 0x00490000u + 0x1000 * o);
+            W32(a + 0x54, o == 2 ? 0 : texd(70 + o)); W32(a + 0x5C, o & 1);
+            static const uint32_t qs[4] = {100, 64, 7, 0};
+            W32(a + 0x80, qs[o]); W32(a + 0x88, fbits(o == 1 ? -30.0f : 50.0f + o));
+        }
+    };
+    auto pt_recs = [&](const std::vector<PRec>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t r = RECS + 0x10 * (uint32_t)i;
+            W16(r, 0x58); W32(r + 4, POBJ + 0x100 * v[i].obj); W32(r + 8, v[i].set); W32(r + 0xC, 0x0BADF00Du);
+        }
+    };
+    k = 720;
+    /* 720: the mix (blend on / off, an empty texture skips its record, no lights + no quads, obj 0 again: cached tex) */
+    {
+        Opt o; fresh(o); pt_setup();
+        const std::vector<PRec> pm = {{0, 0}, {1, 1}, {2, 0}, {3, 2}, {0, 1}};
+        pt_recs(pm);
+        ok &= run(k++, 0x58, (uint32_t)pm.size(), 0x00EF7D60, func_007E4D08);
+    }
+    /* 721: n = 0; 722: a long quad count (many 256-vertex words) with set 0 */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); pt_setup();
+        W32(POBJ + 0x80, 0x523);
+        pt_recs({{0, 0}, {1, 0}});
+        ok &= run(k++, 0x58, v ? 2 : 0, 0x00EF7D60, func_007E4D08);
+    }
+    /* 723: FIFO room short of the per-record bound: the guest skips a record and goes on; the model says unsupported */
+    {
+        Opt o; fresh(o); pt_setup();
+        W32(0x012D70A4, FIFO + 0x8C00);
+        pt_recs({{0, 0}, {1, 1}, {0, 2}});
+        ok &= run(k++, 0x58, 3, 0x00EF7D60, func_007E4D08);
+    }
     /* ---- tie main pass, buckets 0x23 (00788678, OPD 0x00EF7BC8) / 0x24 (0078BCCC, OPD 0x00EF7BE8), frames 100-199 */
     k = 100;
     enum : uint32_t { BLK = 0x20900000, MTEX = 0x20A00000 };
@@ -445,7 +786,7 @@ int main(int argc, char** argv)
                     const uint32_t w[7] = {hdr(0x0A78, 1), 0x100 + q + i * 0x10, hdr(0x0310, 2), q & 2 ? 1u : 0u, 0x80030000u | q, hdr(0x1D7C, 1), 0xFFFF0000u | (q << 4) | i};
                     for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
                 } else {
-                    const uint32_t w[7] = {hdr(0x1EFC, 5), 10 + (q >> 1), fbits(0.5f * q + i), fbits(1.5f), fbits(-2.0f * q), fbits(0.125f * i), hdr(0x0100, 0)};
+                    const uint32_t w[7] = {hdr(0x1EFC, 5), 11 + (q >> 1), fbits(0.5f * q + i), fbits(1.5f), fbits(-2.0f * q), fbits(0.125f * i), hdr(0x0100, 0)};
                     for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
                 }
             }
@@ -476,7 +817,7 @@ int main(int argc, char** argv)
         for (uint32_t m = 0; m < 10; m++) for (uint32_t w = 0; w < 4; w++) W32(MATS + m * 0x80 + 0x50 + 4 * w, fbits(0.5f * w + m));
         for (uint32_t b = 0; b < 3; b++) {
             const uint32_t base = b == 0 ? 0xB2 : b == 1 ? 0x132 : 0x1C2;
-            for (uint32_t i = 0; i < 0x60; i++) {
+            for (uint32_t i = 0; i < 0x80; i++) {   /* 0x60..0x7F: the blended passes' | 0x20 with mat2 */
                 const uint32_t kk = 6 + (i * 7 + b * 3) % 11;
                 W32(0x00FCAA40 + 4 * (base + i), fpobj(kk, ring && (kk & 1) ? 12 : 0, false));
             }
@@ -562,6 +903,124 @@ int main(int argc, char** argv)
         recs({{0, A, 0, 0, 0, 0, 0x06}, {0, A, 0, 1, 1, 1, 0x02}});
         ok &= v ? run(k++, 0x24, 2, 0x00EF7BE8, func_0078BCCC) : run(k++, 0x23, 2, 0x00EF7BC8, func_00788678);
     }
+    /* 107-109: the far-range wrappers (bucket 6 0078D8E8 -> 007867A0, 0x27 0078E028 -> 00788678, 0x28 0078DC88 ->
+       0078BCCC): viewport / clip / scale from cfg2 +0x20..0x34 / +0x48 (k = [0x0078D8E0] = 0.5 in the image: the products are exact) */
+    auto far_cfg = [&](uint32_t v) {
+        W32(CFG2 + 0x20, 3 + v); W32(CFG2 + 0x24, 5 + 2 * v); W32(CFG2 + 0x30, 957 - v); W32(CFG2 + 0x34, 701 + 3 * v);
+        W32(CFG2 + 0x48, fbits(0.9921875f - 0.0703125f * v));
+    };
+    {
+        Opt o; o.ring_fp = false; fresh(o); far_cfg(0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x30, 8);
+        inst(0, false, 0, 0, 4); inst(1, false, 1, 3, 5);
+        recs({{0, A, 0, 0, 0, 1, 0}, {0, B, 1, 1, 1, 0, 0}, {6, A, 0, 0, 2, 2, 0}, {1, B, 0, 1, 3, 0, 0}});
+        ok &= run(k++, 0x06, 4, 0x00EF7C00, func_0078D8E8);
+    }
+    {
+        Opt o; fresh(o); main_setup(false); far_cfg(1);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 3, 1, 5, 3, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {2, B, 1, 1, 1, 1, 0x06}, {0, B, 0, 0, 2, 0, 0x11}});
+        ok &= run(k++, 0x27, 3, 0x00EF7C10, func_0078E028);
+    }
+    {
+        Opt o; fresh(o); main_setup(false); far_cfg(2);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 3, 1, 5, 3, 0x6);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {0, B, 1, 1, 1, 1, 0x16}, {0, A, 0, 0, 2, 0, 0x04}});
+        ok &= run(k++, 0x28, 3, 0x00EF7C08, func_0078DC88);
+    }
+    /* 110-114: the blended ties, bucket 0x3A (00789E58, OPD 0x00EF7BD0) / 0x3B (0078C500, OPD 0x00EF7BF0): c[10] from
+       cfg2 +0x188..0x1B8 (w - eps, eps doubled 0 / 1 / several times), the fade alpha (bit 0x100; dist inst +0xEC,
+       mesh +0x28 / +0x2A: a-fade, clamped at 0, b-fade, clamped at 1, neither) into c[20] past the 1/255 threshold */
+    auto blend_cfg = [&](uint32_t v) {
+        static const float ws[4] = {0.5f, 3000.0f, 100000.0f, -7.25f};
+        W32(CFG2 + 0x188, fbits(0.25f + v)); W32(CFG2 + 0x198, fbits(-1.5f * v)); W32(CFG2 + 0x1A8, fbits(8.0f)); W32(CFG2 + 0x1B8, fbits(ws[v]));
+    };
+    auto dist = [&](uint32_t kk, float d) { W32(POOL + kk * 0x100 + 0xEC, fbits(d)); };
+    /* 110: 0x3A: flags 0 / 2 (CALL 1 / 0, 00784F10 + 007844CC / 007848A8 + the inline loop), the alpha cases, a step
+       under the threshold (no write), FP / material changes and repeats (00783948 re-points 08E4), fixed FPs */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 5, 300, 9), Z = mesh(3, 3, 0xFFFF, 0, 9);
+        W16(C + 0x28, 0);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 3, 1, 5, 3, 0); inst_main(2, false, 3, 2, 6, 0xFFFF, 0x5);
+        inst_main(3, false, 0, 6, 7, 1, 0); inst_main(4, false, 1, 0, 4, 2, 0);
+        dist(0, 33.0f); dist(1, 33.1f); dist(2, 170.0f); dist(3, 33.12f); dist(4, 250.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x102}, {0, A, 1, 1, 1, 1, 0x106}, {2, B, 0, 3, 7, 0, 0x10D}, {2, C, 2, 2, 2, 2, 0x111},
+              {0, C, 0, 0, 3, 0, 0x110}, {0, Z, 0, 1, 9, 0, 0x04}, {2, B, 3, 2, 4, 5, 0x11E}, {0, A, 1, 3, 5, 0, 0x11E},
+              {0, A, 0, 1, 6, 1, 0x11E}, {2, C, 1, 4, 1, 0, 0x108}, {2, C, 0, 4, 2, 0, 0x108}, {0, A, 2, 0, 1, 0, 0x08}});
+        ok &= run(k++, 0x3A, 12, 0x00EF7BD0, func_00789E58);
+    }
+    /* 111: 0x3A with ring FPs (00783948's ring copy for an unchanged FP) and deferral */
+    {
+        Opt o; o.deferral = true; fresh(o); main_setup(true); blend_cfg(1);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 1, 3, 5, 2, 0x3); inst_main(2, true, 2, 1, 2, 0xFFFF, 0);
+        dist(0, 35.0f); dist(1, 47.5f); dist(2, 20.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x103}, {0, A, 1, 0, 1, 0, 0x103}, {2, B, 0, 1, 2, 1, 0x10B}, {2, B, 1, 1, 3, 0, 0x10B}, {0, B, 0, 2, 4, 0, 0x119}});
+        ok &= run(k++, 0x3A, 5, 0x00EF7BD0, func_00789E58);
+    }
+    /* 112: 0x3A, a flags & 8 record (00788F10 takes the rest): the run is unsupported (not judged) */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 0, 2, 4, 0xFFFF, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {8, A, 0, 1, 1, 0, 0x02}});
+        ok &= run(k++, 0x3A, 2, 0x00EF7BD0, func_00789E58);
+    }
+    /* 113: 0x3B: mat2 present / absent (FP | 0x40, units 8-0xC), the 00785528 FP-0 fallback under | 0x20, the alpha
+       cases, sel & 6, packets, masks, fixed FPs */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(2);
+        for (uint32_t i = 0; i < 0x80; i += 8) if (i & 0x20) W32(0x00FCAA40 + 4 * (0x1C2 + (i | 0x10)), 0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 6, 300, 9);
+        W16(C + 0x28, 0);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 3, 1, 5, 3, 0x6); inst_main(2, false, 4, 2, 6, 0xFFFF, 0x0); inst_main(3, false, 0, 5, 7, 1, 0xF);
+        dist(0, 33.0f); dist(1, 36.0f); dist(2, 160.0f); dist(3, 161.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x102}, {0, A, 1, 1, 1, 1, 0x116}, {0, B, 0, 2, 7, 0, 0x118}, {0, C, 2, 3, 2, 2, 0x111},
+              {0, B, 0, 0, 3, 0, 0x010}, {0, A, 0, 1, 9, 3, 0x104}, {0, C, 3, 2, 4, 5, 0x11E}, {0, C, 1, 3, 5, 0, 0x100}});
+        ok &= run(k++, 0x3B, 8, 0x00EF7BF0, func_0078C500);
+    }
+    /* 114: 0x3B with ring FPs, deferral and the gate closed (unit 6 the default) */
+    {
+        Opt o; o.deferral = true; o.gate = false; fresh(o); main_setup(true); blend_cfg(3);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 1, 3, 5, 2, 0); inst_main(2, true, 2, 1, 2, 0xFFFF, 0x2);
+        dist(0, 39.0f); dist(1, 30.0f); dist(2, 64.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x102}, {0, B, 1, 1, 1, 0, 0x107}, {0, B, 0, 1, 2, 1, 0x107}, {0, A, 1, 2, 3, 0, 0x106}});
+        ok &= run(k++, 0x3B, 4, 0x00EF7BF0, func_0078C500);
+    }
+    /* 115 / 116: bucket 0x3F (0078B400, OPD 0x00EF7BE0): VP [0x00FE84AC], FP [0x00FCAD00], unit 0 = [material] on a
+       material change (the gctx +0x1C cache), 1834 on +0xE6 changes from 0, the fade alpha, masks; 116 deferral, ring
+       FP and unit 0 already holding the first record's texture */
+    {
+        Opt o; fresh(o); main_setup(false); blend_cfg(0);
+        static const uint32_t ids3f[2] = {48, 49};
+        W32(0x00FE84AC, vpobj(3, 5, 2, ids3f)); W32(0x00FCAD00, fpobj(9, 0, false));
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 5, 300, 9);
+        W16(C + 0x28, 0);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 3, 1, 5, 3, 0); inst_main(2, false, 3, 2, 6, 0xFFFF, 0);
+        inst_main(3, false, 0, 6, 7, 1, 0);
+        dist(0, 33.0f); dist(1, 33.1f); dist(2, 170.0f); dist(3, 250.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x100}, {0, A, 1, 1, 1, 1, 0x100}, {0, B, 0, 1, 2, 3, 0x000}, {0, C, 2, 2, 3, 2, 0x100},
+              {0, C, 0, 2, 4, 0, 0x100}, {0, A, 0, 3, 5, 1, 0x100}, {0, B, 1, 0, 6, 0, 0x000}});
+        ok &= run(k++, 0x3F, 7, 0x00EF7BE0, func_0078B400);
+    }
+    {
+        Opt o; o.deferral = true; fresh(o); main_setup(true); blend_cfg(1);
+        static const uint32_t ids3f[3] = {5, 20, 44};
+        W32(0x00FE84AC, vpobj(1, 4, 3, ids3f)); W32(0x00FCAD00, fpobj(7, 12, false));
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 1, 3, 5, 2, 0); inst_main(2, true, 2, 1, 2, 0xFFFF, 0);
+        W32(GCTX + 0x1C, R32(MATS + 0 * 0x80));
+        dist(0, 35.0f); dist(1, 47.5f); dist(2, 20.0f);
+        recs({{0, A, 0, 0, 0, 0, 0x100}, {0, A, 1, 0, 1, 0, 0x100}, {0, B, 0, 1, 2, 1, 0x100}, {0, B, 1, 2, 3, 0, 0x100}});
+        ok &= run(k++, 0x3F, 4, 0x00EF7BE0, func_0078B400);
+    }
+    shrub_frames(fresh, ok);
+    shrubmain_frames(fresh, main_setup, ok);
+    shrub3_frames(fresh, main_setup, ok);
     moby_frames(fresh, ok);
     guppy_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);

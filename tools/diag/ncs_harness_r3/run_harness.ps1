@@ -1,4 +1,4 @@
-# Offline NCS harness for R3 (NATIVE_RE 14): extract the lifted tie pre-pass, build ncs_harness.exe, run it on the
+# Offline NCS harness for R3 (NATIVE_RE 14): extract the lifted tie pre-pass, sky and fixed-geometry callbacks, build ncs_harness.exe, run it on the
 # game image + synthetic data, check with word_oracle_r3.py. Nothing here boots the game or touches the build tree;
 # outputs go to tools\diag\ncs_harness_r3\gen\ and out\.
 # usage: run_harness.ps1 [-Elf <EBOOT.elf>] [-NoExtract] [-Src <model source dir>] [-Pixels [-PixelsNegative]]
@@ -24,7 +24,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 00788678 0078BCCC 007D1BF8 007D37A4 007D4220 00727C5C 007D5500
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190 0076B3F8 0076B9C8 0072B870 007E4D08 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 007D1BF8 007D37A4 007D4220 00789E58 0078C500 00792D40 00799248 007949F0 00797198 00799988 007995E8 007916F0 00791D40 00792370 007614B0 00796880 007953B8 00797A50 0078B400 00727C5C 007D5500
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -33,21 +33,44 @@ if (-not $Src) { $Src = "$root\project" }
 $bat = Join-Path $gen 'build.bat'
 $lobj = "$gen\lifted.obj"
 $relift = -not (Test-Path $lobj) -or (Get-Item "$gen\lifted.cpp").LastWriteTime -gt (Get-Item $lobj).LastWriteTime
+# content-keyed objects: a source is recompiled only when it, a header it may see, or the flags changed (mutants
+# rebuild one or two objects instead of all of them)
+$hdr = (@(Get-ChildItem "$Src\*.h", "$here\*.h", "$here\*.inc" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$root\project\r3_native*.h") |
+    Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA1).Hash }) -join ''
+$keys = @{}
+function Cc($srcf, $obj, $extra) {
+    $key = (Get-FileHash $srcf -Algorithm SHA1).Hash + $hdr + $flags + $extra
+    $kf = "$obj.key"
+    if ((Test-Path $obj) -and (Test-Path $kf) -and [IO.File]::ReadAllText($kf) -eq $key) { return '' }
+    Remove-Item $kf -ErrorAction SilentlyContinue
+    $script:keys[$kf] = $key
+    "clang-cl $flags $extra $inc /c `"$srcf`" /Fo`"$obj`" || exit /b 1"
+}
+$lines = @(
+    $(Cc "$Src\r3_native.cpp" "$gen\r3_native.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_tie.cpp" "$gen\r3_native_tie.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_sky.cpp" "$gen\r3_native_sky.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_misc.cpp" "$gen\r3_native_misc.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_moby.cpp" "$gen\r3_native_moby.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_tie_main.cpp" "$gen\r3_native_tie_main.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_tie_far.cpp" "$gen\r3_native_tie_far.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_shrub.cpp" "$gen\r3_native_shrub.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_shrub_main.cpp" "$gen\r3_native_shrub_main.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_shrub2.cpp" "$gen\r3_native_shrub2.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_guppy.cpp" "$gen\r3_native_guppy.obj" "-I`"$Src`"")
+    $(Cc "$here\ncs_harness.cpp" "$gen\ncs_harness.obj" '')
+    $(Cc "$here\pixel_replay.cpp" "$gen\pixel_replay.obj" '')
+) | Where-Object { $_ }
 @"
 @call "$root\tools\toolchain_env.bat" >nul
 cd /d "$gen"
 $(if ($relift) { "clang-cl $flags $inc /c `"$gen\lifted.cpp`" /Fo`"$lobj`" || exit /b 1" })
-clang-cl $flags -I"$Src" $inc /c "$Src\r3_native.cpp" /Fo"$gen\r3_native.obj" || exit /b 1
-clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie.cpp" /Fo"$gen\r3_native_tie.obj" || exit /b 1
-clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_moby.cpp" /Fo"$gen\r3_native_moby.obj" || exit /b 1
-clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie_main.cpp" /Fo"$gen\r3_native_tie_main.obj" || exit /b 1
-clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_guppy.cpp" /Fo"$gen\r3_native_guppy.obj" || exit /b 1
-clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
-clang-cl $flags $inc /c "$here\pixel_replay.cpp" /Fo"$gen\pixel_replay.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_moby.obj" "$gen\r3_native_guppy.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+$($lines -join "`r`n")
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_sky.obj" "$gen\r3_native_misc.obj" "$gen\r3_native_moby.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$gen\r3_native_shrub.obj" "$gen\r3_native_shrub_main.obj" "$gen\r3_native_shrub2.obj" "$gen\r3_native_guppy.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }
+foreach ($kf in $keys.Keys) { [IO.File]::WriteAllText($kf, $keys[$kf]) }
 $env:R3_NATIVE = 'shadow'
 $env:R3_NATIVE_EMIT = '1'
 Remove-Item Env:R3_NATIVE_RECORD, Env:R3_NATIVE_BUCKETS, Env:NCS_HARNESS_PIXELS -ErrorAction SilentlyContinue
