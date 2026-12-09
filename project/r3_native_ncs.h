@@ -250,5 +250,6 @@ bool shrub_main_21(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_main
 bool shrub_3e(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&), shrub_38(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&),
      shrub_39(ppu_context*, uint32_t, uint32_t, uint32_t, Ncs&);   /* r3_native_shrub2.cpp */
 bool occl_proxy(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);    /* r3_native_occl.cpp */
+bool screen_query(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);  /* r3_native_squery.cpp */
 
 } // namespace r3nv

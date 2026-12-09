@@ -514,6 +514,7 @@ add_executable(${PROJECT_NAME}
     r3_native_shrub_main.cpp # R3_NATIVE: shrub main 007949F0 / 00797198 / 00799988 / 007995E8
     r3_native_shrub2.cpp # R3_NATIVE: shrub buckets 0x38 / 0x39 / 0x3E (0x2E is not modelled)
     r3_native_occl.cpp # R3_NATIVE: occlusion proxies 0074ED10 (buckets 0x16 / 0x29)
+    r3_native_squery.cpp # R3_NATIVE: screen pixel-count queries 0073F32C (bucket 0x5A)
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
     ${RECOMP_SOURCES}

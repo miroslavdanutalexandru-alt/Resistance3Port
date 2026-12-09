@@ -113,6 +113,7 @@ void func_00789E58(ppu_context* ctx);
 void func_0078B400(ppu_context* ctx);
 void func_0078C500(ppu_context* ctx);
 void func_0074ED10(ppu_context* ctx);
+void func_0073F32C(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -378,6 +379,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
 #include "ncs_harness_moby.inc"
 #include <limits>
 #include "ncs_harness_occl.inc"
+#include "ncs_harness_squery.inc"
 
 int main(int argc, char** argv)
 {
@@ -1031,6 +1033,7 @@ int main(int argc, char** argv)
     shrub3_frames(fresh, main_setup, ok);
     moby_frames(fresh, ok);
     occl_frames(fresh, ok);
+    squery_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;
