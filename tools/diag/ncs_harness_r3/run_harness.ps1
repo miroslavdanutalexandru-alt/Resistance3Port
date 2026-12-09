@@ -24,7 +24,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190 0076B3F8 0076B9C8 0072B870 007E4D08 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 007D1BF8 007D37A4 007D4220 007D623C 007101E8 00711418 007124D8 0070D7B0 0070E038 0070E890 00789E58 0078C500 00792D40 00799248 007949F0 00797198 00799988 007995E8 007916F0 00791D40 00792370 007614B0 00796880 007953B8 00797A50 0078B400 00BAE198 00BAE1C8 0077AED0 00727C5C 007D5500
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190 0076B3F8 0076B9C8 0072B870 007E4D08 00788678 0078BCCC 0078D8E8 0078E028 0078DC88 007D1BF8 007D37A4 007D4220 007D623C 007101E8 00711418 007124D8 0070D7B0 0070E038 0070E890 00789E58 0078C500 00792D40 00799248 007949F0 00797198 00799988 007995E8 007916F0 00791D40 00792370 007614B0 00796880 007953B8 00797A50 0078B400 0074ED10 00BAE198 00BAE1C8 0077AED0 00727C5C 007D5500
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -35,7 +35,9 @@ $lobj = "$gen\lifted.obj"
 $relift = -not (Test-Path $lobj) -or (Get-Item "$gen\lifted.cpp").LastWriteTime -gt (Get-Item $lobj).LastWriteTime
 # content-keyed objects: a source is recompiled only when it, a header it may see, or the flags changed (mutants
 # rebuild one or two objects instead of all of them)
-$hdr = (@(Get-ChildItem "$Src\*.h", "$here\*.h", "$here\*.inc" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$root\project\r3_native*.h") |
+# (the recompiler / runtime headers too: a relift or a ps3recomp change must not reuse objects built against stale ones)
+$hdr = (@(Get-ChildItem "$Src\*.h", "$here\*.h", "$here\*.inc" -ErrorAction SilentlyContinue) + @(Get-ChildItem "$root\project\r3_native*.h") +
+        @(Get-ChildItem "$root\recompiled\*.h", "$root\ps3recomp\runtime\ppu\*.h", "$root\ps3recomp\include\*.h" -ErrorAction SilentlyContinue) |
     Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA1).Hash }) -join ''
 $keys = @{}
 function Cc($srcf, $obj, $extra) {
@@ -60,6 +62,7 @@ $lines = @(
     $(Cc "$Src\r3_native_shrub2.cpp" "$gen\r3_native_shrub2.obj" "-I`"$Src`"")
     $(Cc "$Src\r3_native_guppy.cpp" "$gen\r3_native_guppy.obj" "-I`"$Src`"")
     $(Cc "$Src\r3_native_rt.cpp" "$gen\r3_native_rt.obj" "-I`"$Src`"")
+    $(Cc "$Src\r3_native_occl.cpp" "$gen\r3_native_occl.obj" "-I`"$Src`"")
     $(Cc "$here\ncs_harness.cpp" "$gen\ncs_harness.obj" '')
     $(Cc "$here\pixel_replay.cpp" "$gen\pixel_replay.obj" '')
 ) | Where-Object { $_ }
@@ -68,7 +71,7 @@ $lines = @(
 cd /d "$gen"
 $(if ($relift) { "clang-cl $flags $inc /c `"$gen\lifted.cpp`" /Fo`"$lobj`" || exit /b 1" })
 $($lines -join "`r`n")
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_sky.obj" "$gen\r3_native_misc.obj" "$gen\r3_native_moby.obj" "$gen\r3_native_decal.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$gen\r3_native_shrub.obj" "$gen\r3_native_shrub_main.obj" "$gen\r3_native_shrub2.obj" "$gen\r3_native_rt.obj" "$gen\r3_native_guppy.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_sky.obj" "$gen\r3_native_misc.obj" "$gen\r3_native_moby.obj" "$gen\r3_native_decal.obj" "$gen\r3_native_tie_main.obj" "$gen\r3_native_tie_far.obj" "$gen\r3_native_shrub.obj" "$gen\r3_native_shrub_main.obj" "$gen\r3_native_shrub2.obj" "$gen\r3_native_occl.obj" "$gen\r3_native_rt.obj" "$gen\r3_native_guppy.obj" "$gen\pixel_replay.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }

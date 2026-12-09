@@ -93,6 +93,7 @@ const Family k_families[] = {
     { 0x00BAE198u, rt_shadow_19 },   /* RT pass, bucket 0x19 (00778978, r3_native_rt.cpp) */
     { 0x00BAE1C8u, rt_shadow_1a },   /* RT composite, bucket 0x1A (00779E00, r3_native_rt.cpp) */
     { 0x0077AED0u, rt_shadow_1c },   /* RT copy quad, bucket 0x1C (0077AED0, r3_native_rt.cpp) */
+    { 0x0074ED10u, occl_proxy },   /* occlusion proxies, buckets 0x16 / 0x29 (r3_native_occl.cpp) */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
