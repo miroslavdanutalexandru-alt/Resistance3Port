@@ -21,6 +21,8 @@ enum {
     R3NV_D_WOVF     = 1u << 9,   /* more register words than R3NV_MAX_W: wm/wv incomplete */
     R3NV_D_FPH      = 1u << 10,  /* fp_len / fp_hash valid: the FP ucode at SHADER_PROGRAM (a ring copy of the patched FP) */
     R3NV_D_COND     = 1u << 11,  /* the run wrote SET_RENDER_ENABLE (0x1E98) before this draw: it may render conditionally */
+    R3NV_D_ARRAYS   = 1u << 12,  /* DRAW_ARRAYS (sky dome): prim / first / count are the vertex range; also DEFERRED so
+                                    an indexed-only consumer skips it */
 };
 
 enum { R3NV_MAX_C = 64, R3NV_MAX_W = 128 };

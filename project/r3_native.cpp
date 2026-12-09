@@ -64,6 +64,10 @@ uint32_t g_open_bucket = ~0u, g_open_run = 0;
 struct Family { uint32_t emitter; family_fn fn; };
 const Family k_families[] = {
     { 0x007867A0u, tie_prepass },   /* tie pre-pass, buckets 2 / 4 / 0xD (r3_native_tie.cpp) */
+    { 0x0076DDE0u, sky_dome },      /* sky dome, bucket 0x32 (r3_native_sky.cpp) */
+    { 0x0076E4ECu, sky_clouds },    /* sky clouds, bucket 0x35 */
+    { 0x0076EE18u, sky_items },     /* sky items, buckets 0x33 / 0x36 */
+    { 0x0076F190u, sky_items_add }, /* sky items (additive), buckets 0x34 / 0x37 */
 };
 
 inline void st32(uint32_t ea, uint32_t v) { uint8_t* p = vm_base + ea; p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
@@ -171,6 +175,35 @@ void Ncs::draw(uint32_t first, uint32_t cnt, bool deferred)
             d.tok += hb;
         }
     }
+    finish_draw(d, deferred ? R3NV_D_DEFERRED : 0u, first, cnt);
+}
+
+void Ncs::draw_arrays(uint32_t prim, const uint32_t* w, uint32_t nw)
+{
+    Draw& d = draws.emplace_back();
+    char hb[48];
+    snprintf(hb, sizeof hb, "d %u", (uint32_t)draws.size() - 1);
+    d.tok = hb;
+    for (const auto& [m, v] : reg) tok(d.tok, "%04X=%08X", m, v);
+    if (has_vpw) tok(d.tok, "vpw=%X:%08X", vpw_n, vpw_h);
+    for (const auto& [id, v] : c) {
+        snprintf(hb, sizeof hb, " c%u=%08X,%08X,%08X,%08X", id, v[0], v[1], v[2], v[3]);
+        d.tok += hb;
+    }
+    snprintf(hb, sizeof hb, " draw=%02X:A:", prim);
+    d.tok += hb;
+    if (!nw) d.tok += "-";
+    uint32_t cnt = 0;
+    for (uint32_t i = 0; i < nw; i++) {
+        snprintf(hb, sizeof hb, "%s%X+%X", i ? "," : "", w[i] & 0xFFFFFFu, (w[i] >> 24) + 1);
+        d.tok += hb;
+        cnt += (w[i] >> 24) + 1;
+    }
+    finish_draw(d, R3NV_D_ARRAYS | R3NV_D_DEFERRED, nw ? w[0] : 0, cnt);
+}
+
+void Ncs::finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt)
+{
     d.clr.swap(pend_clr);
     d.unp = unp;
     unp = false;
@@ -180,7 +213,7 @@ void Ncs::draw(uint32_t first, uint32_t cnt, bool deferred)
     auto has = [&](uint32_t m, uint32_t& out) { const auto it = reg.find(m); if (it == reg.end()) return false; out = it->second; return true; };
     uint32_t dummy = 0;
     has(0x1738, r.r1738);
-    r.flags = (deferred ? R3NV_D_DEFERRED : 0u) | (d.unp ? R3NV_D_UNP : 0u) |
+    r.flags = flags | (d.unp ? R3NV_D_UNP : 0u) |
               (has(0x1690, r.r1690) ? R3NV_D_HAS1690 : 0u) |
               (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R3NV_D_HAS181C : 0u) |
               (has(0x1834, r.r1834) ? R3NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R3NV_D_HAS183C : 0u) |
