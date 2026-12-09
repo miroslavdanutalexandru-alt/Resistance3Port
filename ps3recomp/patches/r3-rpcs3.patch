@@ -7086,14 +7086,15 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..2091025 100644
+index 7cb1137..4dab716 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-@@ -3,22 +3,87 @@
+@@ -3,22 +3,88 @@
  #include "nv47_sync.hpp"
  
  #include "Emu/RSX/RSXThread.h"
 +#include "Emu/RSX/port_rsx_stall.h"
++#include "../../../../../../../include/ps3emu/port_hitch.h" // R3_LABEL_BUBBLE_DIAG
  #include "Emu/system_config.h"
  
 +#include <cstdio>
@@ -7177,7 +7178,7 @@ index 7cb1137..2091025 100644
  		}
  
  		void semaphore_acquire(context* ctx, u32 /*reg*/, u32 arg)
-@@ -38,8 +103,27 @@ namespace rsx
+@@ -38,8 +104,27 @@ namespace rsx
  			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
  			RSX(ctx)->last_sema_addr = addr;
  
@@ -7205,7 +7206,7 @@ index 7cb1137..2091025 100644
  				// Flip semaphore doesnt need wake-up delay
  				if (addr != ctx->fw.label_addr + 0x10)
  				{
-@@ -49,13 +133,26 @@ namespace rsx
+@@ -49,13 +134,39 @@ namespace rsx
  
  				return;
  			}
@@ -7233,10 +7234,23 @@ index 7cb1137..2091025 100644
 +			port_rsx_stall::sem_arg.store(arg, std::memory_order_relaxed);
 +			port_rsx_stall::sem_since.store(start, std::memory_order_release);
 +			struct r3_stall_clear { ~r3_stall_clear() { port_rsx_stall::sem_since.store(0, std::memory_order_release); } } r3_stall_clear_on_exit;
++
++			// R3_LABEL_BUBBLE_DIAG: the frame loop sees the RSX in this acquire; wait time by label at every exit
++			struct r3_lbub_acq
++			{
++				u32 idx = 0; int64_t t0 = 0;
++				~r3_lbub_acq() { if (t0) { g_port_lbub.rsx_acq = 0; g_port_lbub.acq_t[idx] += static_cast<int64_t>(__rdtsc()) - t0; g_port_lbub.acq_n[idx]++; } }
++			} r3_lbub;
++			if (g_port_lbub.on) [[unlikely]]
++			{
++				r3_lbub.idx = ((addr - ctx->fw.label_addr) >> 4) & 255;
++				r3_lbub.t0 = static_cast<int64_t>(__rdtsc());
++				g_port_lbub.rsx_acq = 1 + r3_lbub.idx;
++			}
  
  			while (sema != arg)
  			{
-@@ -71,6 +168,46 @@ namespace rsx
+@@ -71,6 +182,46 @@ namespace rsx
  					break;
  				}
  
@@ -7283,7 +7297,7 @@ index 7cb1137..2091025 100644
  				if (const auto tdr = static_cast<u64>(g_cfg.video.driver_recovery_timeout))
  				{
  					const u64 current = get_system_time();
-@@ -89,6 +226,15 @@ namespace rsx
+@@ -89,6 +240,15 @@ namespace rsx
  					{
  						// If longer than driver timeout force exit
  						rsx_log.error("nv406e::semaphore_acquire has timed out. semaphore_address=0x%X", addr);
@@ -7299,7 +7313,7 @@ index 7cb1137..2091025 100644
  						break;
  					}
  				}
-@@ -106,6 +252,14 @@ namespace rsx
+@@ -106,6 +266,14 @@ namespace rsx
  				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
  			}
  
@@ -10039,7 +10053,7 @@ index fa7671f..1063ce7 100644
  			break;
  		}
 diff --git a/rpcs3/Emu/RSX/RSXFIFO.cpp b/rpcs3/Emu/RSX/RSXFIFO.cpp
-index 107f5b2..75b0959 100644
+index 107f5b2..f928e45 100644
 --- a/rpcs3/Emu/RSX/RSXFIFO.cpp
 +++ b/rpcs3/Emu/RSX/RSXFIFO.cpp
 @@ -1,4 +1,5 @@
@@ -11143,7 +11157,7 @@ index 107f5b2..75b0959 100644
  				return;
  			}
  			case FIFO::FIFO_EMPTY:
-@@ -760,11 +1607,24 @@ namespace rsx
+@@ -760,13 +1607,27 @@ namespace rsx
  				if (performance_counters.state == FIFO::state::running)
  				{
  					performance_counters.FIFO_idle_timestamp = get_system_time();
@@ -11168,8 +11182,11 @@ index 107f5b2..75b0959 100644
 +					else s_r2_empty_backoff();
  				}
  
++				if (g_port_lbub.on) [[unlikely]] port_lbub_idle_poll(static_cast<u32>(performance_counters.state)); // R3_LABEL_BUBBLE_DIAG
  				return;
-@@ -777,7 +1637,85 @@ namespace rsx
+ 			}
+ 			case FIFO::FIFO_BUSY:
+@@ -777,7 +1638,85 @@ namespace rsx
  			case FIFO::FIFO_ERROR:
  			{
  				rsx_log.error("FIFO error: possible desync event (last cmd = 0x%x)", get_fifo_cmd());
@@ -11256,7 +11273,7 @@ index 107f5b2..75b0959 100644
  				return;
  			}
  			}
-@@ -797,12 +1735,20 @@ namespace rsx
+@@ -797,12 +1736,21 @@ namespace rsx
  						performance_counters.FIFO_idle_timestamp = get_system_time();
  						sync_point_request.release(true);
  					}
@@ -11268,6 +11285,7 @@ index 107f5b2..75b0959 100644
 +					}
  
  					performance_counters.state = FIFO::state::spinning;
++					if (g_port_lbub.on) [[unlikely]] port_lbub_idle_poll(2u); // R3_LABEL_BUBBLE_DIAG
  				}
  				else
  				{
@@ -11277,7 +11295,7 @@ index 107f5b2..75b0959 100644
  				}
  
  				//rsx_log.warning("rsx jump(0x%x) #addr=0x%x, cmd=0x%x, get=0x%x, put=0x%x", offs, m_ioAddress + get, cmd, get, put);
-@@ -820,6 +1766,8 @@ namespace rsx
+@@ -820,6 +1768,8 @@ namespace rsx
  				}
  
  				const u32 offs = cmd & RSX_METHOD_CALL_OFFSET_MASK;
@@ -11286,7 +11304,7 @@ index 107f5b2..75b0959 100644
  				fifo_ret_addr = fifo_ctrl->get_pos() + 4;
  				fifo_ctrl->set_get(offs);
  				last_known_code_start = offs;
-@@ -834,6 +1782,8 @@ namespace rsx
+@@ -834,6 +1784,8 @@ namespace rsx
  					return;
  				}
  
@@ -11295,7 +11313,15 @@ index 107f5b2..75b0959 100644
  				// Optimize returning to another CALL
  				if ((ctrl->put & ~3) != fifo_ret_addr)
  				{
-@@ -875,122 +1825,188 @@ namespace rsx
+@@ -865,6 +1817,7 @@ namespace rsx
+ 			state != FIFO::state::running)
+ 		{
+ 			performance_counters.state = FIFO::state::running;
++			if (g_port_lbub.on) [[unlikely]] port_lbub_resume(cmd, state == FIFO::state::spinning); // R3_LABEL_BUBBLE_DIAG
+ 
+ 			// Hack: Delay FIFO wake-up according to setting
+ 			// NOTE: The typical spin setup is a NOP followed by a jump-to-self
+@@ -875,122 +1828,188 @@ namespace rsx
  			}
  
  			// Update performance counters with time spent in idle mode
@@ -11561,7 +11587,7 @@ index 107f5b2..75b0959 100644
  
  				if (state & cpu_flag::again)
  				{
-@@ -1007,5 +2023,54 @@ namespace rsx
+@@ -1007,5 +2026,54 @@ namespace rsx
  		while (fifo_ctrl->read_unsafe(command));
  
  		fifo_ctrl->sync_get();
@@ -12192,7 +12218,7 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..655cda7 100644
+index a572df4..383fe3c 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
 @@ -1,6 +1,10 @@
@@ -12443,7 +12469,7 @@ index a572df4..655cda7 100644
  
  				// Give other contexts their turn
  				if (m_context_count > 1) [[unlikely]]
-@@ -907,15 +1024,65 @@ namespace rsx
+@@ -907,15 +1024,73 @@ namespace rsx
  				}
  
  				// Update other sub-units
@@ -12492,6 +12518,14 @@ index a572df4..655cda7 100644
 +							r2_poll_deferred_labels(true);
 +						}
 +					}
++					if (g_port_lbub.on) [[unlikely]] // R3_LABEL_BUBBLE_DIAG: deferred label writes, fence among them
++					{
++						const u32 fe = g_port_lbub.fence_ea;
++						u32 hit = 0;
++						for (const auto& d : m_r2_deferred_labels) hit |= (d.address == fe);
++						g_port_lbub.defer_fence = hit;
++						g_port_lbub.defer_n = static_cast<u32>(m_r2_deferred_labels.size());
++					}
 +				}
  
  				if (auto host_dma_ctrl = m_renderer->host_dma_writer())
@@ -12510,7 +12544,7 @@ index a572df4..655cda7 100644
  			run_FIFO();
  		}
  	}
-@@ -929,9 +1096,12 @@ namespace rsx
+@@ -929,9 +1104,12 @@ namespace rsx
  
  		// Retire the queued reports, then stop calling into the renderer's host queries
  		zcull_ctrl->sync(this);
@@ -12523,7 +12557,7 @@ index a572df4..655cda7 100644
  		g_access_violation_handler = nullptr;
  
  		// Clear any pending flush requests to release threads
-@@ -987,6 +1157,7 @@ namespace rsx
+@@ -987,6 +1165,7 @@ namespace rsx
  
  		// Queries still in flight complete as "always visible"
  		zcull_ctrl->set_provider(nullptr);
@@ -12531,7 +12565,7 @@ index a572df4..655cda7 100644
  
  		// Pending evaluations use the old backend's queries and cannot be handed to the new one. They pass as well.
  		for_each_context([this](context* ctx)
-@@ -1141,7 +1312,7 @@ namespace rsx
+@@ -1141,7 +1320,7 @@ namespace rsx
  				fifo_ctrl->sync_get();
  			}
  
@@ -12540,7 +12574,7 @@ index a572df4..655cda7 100644
  			{
  				performance_counters.idle_time += now - performance_counters.FIFO_idle_timestamp;
  			}
-@@ -1173,6 +1344,7 @@ namespace rsx
+@@ -1173,6 +1352,7 @@ namespace rsx
  		m_ctx = ctx;
  		load_fifo_channel(ctx->fifo);
  
@@ -12548,7 +12582,7 @@ index a572df4..655cda7 100644
  		if (performance_counters.state != FIFO::state::running)
  		{
  			performance_counters.FIFO_idle_timestamp = now;
-@@ -1377,6 +1549,7 @@ namespace rsx
+@@ -1377,6 +1557,7 @@ namespace rsx
  
  	bool thread::invalidate_fragment_program(u32 dst_dma, u32 dst_offset, u32 size)
  	{
@@ -12556,7 +12590,7 @@ index a572df4..655cda7 100644
  		return m_ctx->core.graph().invalidate_fragment_program(dst_dma, dst_offset, size);
  	}
  
-@@ -1557,6 +1730,7 @@ namespace rsx
+@@ -1557,6 +1738,7 @@ namespace rsx
  			}
  		}
  
@@ -12564,7 +12598,7 @@ index a572df4..655cda7 100644
  		rsx::reservation_lock<true> lock(sink, 16);
  		vm::_ptr<atomic_t<CellGcmReportData>>(sink)->store({timestamp(), value, 0});
  	}
-@@ -1621,6 +1795,8 @@ namespace rsx
+@@ -1621,6 +1803,8 @@ namespace rsx
  			zcull_ctrl->sync(this);
  		}
  
@@ -12573,7 +12607,7 @@ index a572df4..655cda7 100644
  		// Fragment constants may have been updated
  		m_ctx->graphics_state |= rsx::pipeline_state::fragment_constants_dirty;
  
-@@ -1632,12 +1808,345 @@ namespace rsx
+@@ -1632,12 +1816,345 @@ namespace rsx
  		//ensure(async_tasks_pending.load() == 0);
  	}
  
@@ -12919,7 +12953,7 @@ index a572df4..655cda7 100644
  	bool thread::is_fifo_idle(const context* ctx) const
  	{
  		const auto channel = ctx->fifo.ctrl;
-@@ -1761,8 +2270,42 @@ namespace rsx
+@@ -1761,8 +2278,42 @@ namespace rsx
  
  		if (kill_itself)
  		{
@@ -12964,7 +12998,7 @@ index a572df4..655cda7 100644
  		}
  
  		// Error. Should reset the queue
-@@ -1770,6 +2313,7 @@ namespace rsx
+@@ -1770,6 +2321,7 @@ namespace rsx
  		fifo_ret_addr = saved_fifo_ret;
  		std::this_thread::sleep_for(2ms);
  		fifo_ctrl->abort();
@@ -12972,7 +13006,7 @@ index a572df4..655cda7 100644
  
  		if (std::exchange(m_ctx->in_begin_end, false) && !REGS(m_ctx)->current_draw_clause.empty())
  		{
-@@ -2095,7 +2639,7 @@ namespace rsx
+@@ -2095,7 +2647,7 @@ namespace rsx
  		switch (request_code)
  		{
  		case rsx::mm_backend_ctrl::cmd_mm_flush:
@@ -12981,7 +13015,7 @@ index a572df4..655cda7 100644
  			break;
  		default:
  			if (!m_renderer->on_renderctl(request_code, args))
-@@ -2168,6 +2712,26 @@ namespace rsx
+@@ -2168,6 +2720,26 @@ namespace rsx
  
  	void thread::on_frame_end(context* ctx, u32 buffer, bool forced)
  	{
@@ -13008,7 +13042,7 @@ index a572df4..655cda7 100644
  		bool pause_emulator = false;
  
  		// MM sync. This is a pre-emptive operation, so we can use a deferred request.
-@@ -2192,7 +2756,7 @@ namespace rsx
+@@ -2192,7 +2764,7 @@ namespace rsx
  			frame_capture.replay_commands.push_back(std::move(replay_cmd));
  			capture::capture_display_tile_state(this, frame_capture.replay_commands.back());
  		}
@@ -13017,7 +13051,7 @@ index a572df4..655cda7 100644
  		{
  			capture_current_frame = false;
  
-@@ -2226,7 +2790,29 @@ namespace rsx
+@@ -2226,7 +2798,29 @@ namespace rsx
  			}
  		}
  
@@ -13048,7 +13082,7 @@ index a572df4..655cda7 100644
  		{
  			// NOTE: This is a workaround for buggy games.
  			// Some applications leave the zpass/stats gathering active but don't use the information.
-@@ -2277,9 +2863,29 @@ namespace rsx
+@@ -2277,9 +2871,29 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  

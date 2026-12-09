@@ -28,6 +28,7 @@ static u32 s_gcm_context_ea = 0;
 #include <stdlib.h>
 #include <stdint.h>
 #include "ps3emu/log_first.h"
+#include "ps3emu/port_hitch.h"   /* R3_LABEL_BUBBLE_DIAG: HLE PUT stamps */
 /* Resistance port: getenv() is called on hot paths (per draw / per method);
  * the UCRT version takes a lock and scans the environment every time, which
  * profiled at ~20% of the render thread. Cached by call-site string pointer. */
@@ -5129,6 +5130,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                 vm_write32(jmp_at, 0x20000000u | io_begin);   /* JUMP -> begin */
                 vm_write32(ctx + 0x8, begin);                 /* current = begin */
                 vm_write32(GCM_CONTROL_GUEST_ADDR + 0, io_begin);  /* put */
+                if (g_port_lbub.on) g_port_lbub.hle_put_t = (int64_t)__rdtsc();
                 s_fifo_getoff = io_begin;                          /* get */
                 put = io_begin;
                 static int n = 0;
@@ -5200,6 +5202,7 @@ static int gcm_r2rsx_recycle_segment(u32 ctx_ea, u32 cur, u32 count)
         return 0;
     /* put stops the RSX in front of the jump; the title's next flush lets it through */
     vm_write32(GCM_CONTROL_GUEST_ADDR + 0, io_cur);
+    if (g_port_lbub.on) g_port_lbub.hle_put_t = (int64_t)__rdtsc();   /* R3_LABEL_BUBBLE_DIAG */
     atomic_thread_fence(memory_order_release);
     vm_write32(cur, 0x20000000u | io_nb);
     vm_write32(ctx_ea + 0x0, nb);

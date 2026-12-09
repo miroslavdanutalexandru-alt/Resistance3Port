@@ -1699,6 +1699,12 @@ static void register_test_options()
                "minutes in a busy spot, then send logs\\run.log and the frametimes file. Costs a little speed. "
                "Off: no extra logs.",
                "PORT_PERF_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
+    add_option(SEC_PC, "t_lbubdiag", "Frame-fence wait log",
+               "Writes a [lbub] line to logs\\run.log every 5 s: while the game waits for the graphics chip at the end of "
+               "a frame, what the graphics thread was doing (running, waiting on a label, idle with nothing queued or with "
+               "a label held for the GPU), how each idle gap ended and who moved the command pointer. Nothing in the game "
+               "changes. Off: nothing is logged.",
+               "R3_LABEL_BUBBLE_DIAG", { {"Off", ""}, {"On  (writes to the log)", "1"} }, 0);
     add_option(SEC_PC, "t_fgdiag", "Frame generation log",
                "Records every presented frame to logs\\fgdiag.txt; press Pause in game to mark a moment with ghosting. "
                "Turn on to report frame-generation ghosting; Off: nothing is recorded.",
