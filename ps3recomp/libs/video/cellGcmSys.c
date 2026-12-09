@@ -734,7 +734,7 @@ s32 cellGcmGetConfiguration(CellGcmConfig* config)
  * Command buffer control
  * -----------------------------------------------------------------------*/
 
-/* NID: 0x8572A8E0 */
+/* NID: 0xA547ADDE */
 CellGcmControl* cellGcmGetControlRegister(void)
 {
     /* Return the GUEST address of the control register (not &s_control, a host
@@ -5646,7 +5646,7 @@ void cellGcmSetFlipHandler(CellGcmFlipHandler handler)
     gcm_update_handler_mask();
 }
 
-/* NID: 0xA547ADDE */
+/* NID: 0xA91B0402 */
 void cellGcmSetVBlankHandler(CellGcmVBlankHandler handler)
 {
     printf("[cellGcmSys] SetVBlankHandler(opd=0x%08X)\n", (unsigned)(size_t)handler);
