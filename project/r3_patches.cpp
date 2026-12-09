@@ -499,12 +499,15 @@ extern "C" void r3_phys_dt_tick(int above30)
         on = env_flag("R3_PHYS_DT_FIX") != 0;
         fprintf(stderr, "[patch] debris physics step (R3_PHYS_DT_FIX): %s\n", on ? "on" : "off");
     }
-    if (!on || !above30) {
+    const double h = (on && above30) ? r3_frame_step() : 1.0 / 30.0;
+    /* A full 1/30 step (switch off, 30 fps, or clamped) uses the SPU code's own words: its h is
+     * 0x3D088888, one ulp below (float)(1.0/30.0) = 0x3D088889. */
+    if (h >= 1.0 / 30.0) {
         r3_phys_dt_k[0] = 0x3D088888u; r3_phys_dt_k[1] = 0x41F00000u;
         r3_phys_dt_k[2] = 0x3F699999u; r3_phys_dt_k[3] = 0x3F800000u;
         return;
     }
-    const double h = r3_frame_step(), r = 30.0 * h;
+    const double r = 30.0 * h;
     r3_phys_dt_k[0] = f2u((float)h);
     r3_phys_dt_k[1] = f2u((float)(1.0 / h));
     r3_phys_dt_k[2] = f2u((float)std::pow((double)u2f(0x3F699999u), r));
