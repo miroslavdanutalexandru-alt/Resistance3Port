@@ -1,4 +1,4 @@
-/* Offline NCS harness for R3 (NATIVE_RE §14; the R3 port of R2's tools\diag\ncs_harness, §9.13): runs the tie
+/* Offline NCS harness for R3 (NATIVE_RE ?14; the R3 port of R2's tools\diag\ncs_harness, ?9.13): runs the tie
  * pre-pass callback's LIFTED guest code (gen\lifted.cpp, extracted by extract_lifted.py) on synthetic guest memory
  * laid over the game's own EBOOT.elf image (its constants: the AA / fade floats at 0x00786778.., the c[17] vector, the
  * 007BC720 select mask), and r3_native.cpp's token model on the same memory, then writes what word_oracle_r3.py reads:
@@ -333,6 +333,8 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
     return true;
 }
 
+#include "ncs_harness_moby.inc"
+
 int main(int argc, char** argv)
 {
     if (argc < 3) { fprintf(stderr, "usage: ncs_harness <out dir> <EBOOT.elf>\n"); return 2; }
@@ -540,6 +542,8 @@ int main(int argc, char** argv)
         inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 0, 3, 4, 0xFFFF, 0);
         recs({{0, A, 0, 0, 0, 0, 0x06}, {0, A, 0, 1, 1, 1, 0x02}});
         ok &= v ? run(k++, 0x24, 2, 0x00EF7BE8, func_0078BCCC) : run(k++, 0x23, 2, 0x00EF7BC8, func_00788678);
-    }    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    }
+    moby_frames(fresh, ok);
+    printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }
