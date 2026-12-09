@@ -229,6 +229,16 @@ void Ncs::finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt)
     d.clr.swap(pend_clr);
     d.unp = unp;
     unp = false;
+    const bool has_imm = !pend_imm.empty();
+    if (has_imm) {
+        d.tok += " imm=";
+        char hb[24];
+        for (size_t i = 0; i < pend_imm.size(); i++) {
+            snprintf(hb, sizeof hb, "%s%04X:%08X", i ? "," : "", pend_imm[i].first, pend_imm[i].second);
+            d.tok += hb;
+        }
+        pend_imm.clear();
+    }
     if (!records) return;
     r3nv_ndraw& r = nd.emplace_back();
     memset(&r, 0, sizeof r);
@@ -239,7 +249,7 @@ void Ncs::finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt)
               (has(0x1690, r.r1690) ? R3NV_D_HAS1690 : 0u) |
               (has(0x181C, r.r181c) && has(0x1820, r.r1820) ? R3NV_D_HAS181C : 0u) |
               (has(0x1834, r.r1834) ? R3NV_D_HAS1834 : 0u) | (has(0x183C, r.r183c) ? R3NV_D_HAS183C : 0u) |
-              (has(0x1E98, dummy) ? R3NV_D_COND : 0u);
+              (has(0x1E98, dummy) ? R3NV_D_COND : 0u) | (has_imm ? R3NV_D_WOVF : 0u);
     r.first = first & 0xFFFFFFu;
     r.count = cnt;
     for (const auto& [id, v] : c) {

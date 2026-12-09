@@ -34,6 +34,9 @@ Inputs
       draw=PP:I:-            empty draw (LOD with index count 0): SET_BEGIN_END(PP) and END, no 0x1824 between
       clr=V                  CLEAR_REPORT_VALUE written before this draw (since the previous draw's end)
       rep=VVVVVVVV           GET_REPORT argument written after this draw (before the next SET_BEGIN_END)
+      imm=MMMM:VVVVVVVV[,..] the NV4097 words written between SET_BEGIN_END(prim) and SET_BEGIN_END(0) other than
+                             the draw words (immediate-mode vertices: 1C00.. / 1980.. / 1900.. ..), in FIFO order;
+                             several imm= tokens concatenate. Those words are judged here, not as MMMM= state
       vpw=N:H                the vertex program in effect: N instructions (hex), H = FNV-1a 32 over its 4N
                              0x0B80-0x0BFC words (FIFO order, each word MSB first) written after the last
                              0x1E9C before the draw; 0x0B80-0x0BFC are then left out of cover for this draw
@@ -161,11 +164,12 @@ def packets(data, base, follows, depth=0, missing=None):
 
 
 class FifoDraw:
-    __slots__ = ('regs', 'consts', 'prim', 'kind', 'ranges', 'clr', 'rep', 'ea', 'vp')
+    __slots__ = ('regs', 'consts', 'prim', 'kind', 'ranges', 'clr', 'rep', 'ea', 'vp', 'imm')
 
     def __init__(self, regs, consts, prim, ea, vp=None):
         self.regs, self.consts, self.prim, self.ea = regs, consts, prim, ea
         self.kind, self.ranges, self.clr, self.rep = '-', [], [], []
+        self.imm = []       # [(method, value, ea)] written inside SET_BEGIN_END(prim) .. SET_BEGIN_END(0)
         self.vp = vp        # [(value, ea)] of the 0x0B80-0x0BFC words after the last 0x1E9C, None = no 0x1E9C in the range
 
 
@@ -184,7 +188,7 @@ def fifo_draws(cb, late=True):
     data = cb[which] or b''
     follows = cb['follows'].get(FIFO_LATE if which == 'late' else FIFO_EARLY, {})
     regs, consts, load, vp = {}, {}, 0, None
-    draws, cur, clr = [], None, []
+    draws, cur, clr, inside = [], None, [], False
     cb['unfollowed'] = []
     for ea, m, v in packets(data, cb['put0'], follows, missing=cb['unfollowed']):
         if m >= 0x2000:                              # other subchannels (not NV4097)
@@ -204,6 +208,7 @@ def fifo_draws(cb, late=True):
         elif VP_BASE <= m < VP_END and vp is not None:
             vp.append((v, ea))
         if m == BEGIN_END:
+            inside = bool(v)
             if v:
                 cur = FifoDraw(dict(regs), {k: list(c) for k, c in consts.items()}, v, ea, None if vp is None else list(vp))
                 cur.clr, clr = clr, []
@@ -225,6 +230,9 @@ def fifo_draws(cb, late=True):
             if draws:
                 draws[-1].kind = 'L'
             continue
+        if inside and m != NOP and cur is not None:
+            cur.imm.append((m, v, ea))                # immediate vertex data: judged per draw by imm=, not as state
+            continue
         regs[m] = (v, ea)
     return draws, which
 
@@ -237,6 +245,7 @@ TOK_DRAW = re.compile(r'^draw=([0-9A-Fa-f]+):([IAL]):?(.*)$')
 # 0x0B40-0x0B64 TEX_COORD_CONTROL is not here: it is part of the FP key and always tokened (8334c03), a miss FAILs
 UNP_SET = ({0x08E4, 0x1D60}, (0x1A00, 0x1C00), (0x1840, 0x1880))
 TOK_VPW = re.compile(r'^vpw=([0-9A-Fa-f]+):([0-9A-Fa-f]{1,8})$')
+TOK_IMM = re.compile(r'^imm=([0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,8}(?:,[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,8})*)$')
 
 
 def unpredicted_reg(m):
@@ -262,7 +271,7 @@ def read_ncs(path):
 
 
 def parse_tokens(toks, where):
-    out = {'regs': {}, 'consts': {}, 'draw': None, 'clr': [], 'rep': [], 'unp': False, 'vpw': None}
+    out = {'regs': {}, 'consts': {}, 'draw': None, 'clr': [], 'rep': [], 'unp': False, 'vpw': None, 'imm': None}
     for tok in toks:
         if tok.startswith('unp='):
             out['unp'] = True
@@ -271,6 +280,11 @@ def parse_tokens(toks, where):
             if not m:
                 raise ValueError(f'{where}: bad token {tok}')
             out['vpw'] = (int(m.group(1), 16), int(m.group(2), 16))
+        elif tok.startswith('imm='):
+            m = TOK_IMM.match(tok)
+            if not m:
+                raise ValueError(f'{where}: bad token {tok}')
+            out['imm'] = (out['imm'] or []) + [tuple(int(x, 16) for x in p.split(':')) for p in m.group(1).split(',')]
         elif tok.startswith('clr='):
             out['clr'].append(int(tok[4:], 16))
         elif tok.startswith('rep='):
@@ -345,6 +359,18 @@ def check_draw(k, nd, fd, f0, late=True, unp=False):
                 return f'vp: ncs {n:X} instructions, fifo {len(words) / 4:g} (0x0B80 words after the last 0x1E9C){where}', inherited, 0
             if fnv1a32_words(words) != h:
                 return f'vp: FNV-1a ncs {h:08X}, fifo {fnv1a32_words(words):08X} over {n:X} instructions{where}', inherited, 0
+    if fd.imm or nd['imm'] is not None:
+        got, want = [(m, v) for m, v, _ in fd.imm], nd['imm'] or []
+        if nd['imm'] is None:
+            return (f'imm: {len(got)} words inside SET_BEGIN_END ({ea_s(fd.imm[0][2])}..) but the descriptor has no '
+                    f'imm token', inherited, 0)
+        for i in range(max(len(got), len(want))):
+            g = got[i] if i < len(got) else None
+            n_ = want[i] if i < len(want) else None
+            if g != n_:
+                gs = f'{mname(g[0])}={g[1]:08X} ({ea_s(fd.imm[i][2])})' if g else 'none'
+                ns = f'{mname(n_[0])}={n_[1]:08X}' if n_ else 'none'
+                return f'imm: word {i} of {len(got)}: ncs {ns}, fifo {gs}', inherited, 0
     if nd['clr'] != fd.clr:
         return f'events: CLEAR_REPORT_VALUE ncs {nd["clr"]}, fifo {fd.clr}', inherited, 0
     if nd['rep'] != fd.rep:
@@ -652,6 +678,35 @@ def selftest():
     assert got == [(0x0A70, 1), (0x0A74, 1), (0x1834, 0x901)] and miss == [0x100C], (got, miss)
     rc, t = run_case(good + ['run seq 8 bucket 0x02 emitter 0x00664B54 draws 0'])
     assert rc == 0 and 'WARN' not in t, t
+    # immediate-mode quads (r2-logic-fixer's 0x1A ask): every word between BEGIN(8) and END is judged in order,
+    # the last quad included; the vertex words are not MMMM= state
+    def q(k): return [0x1C10, 0x3F800000 + k, 0x1984, 0x00010000 + k]
+    b10 = b''
+    for qd in range(2):
+        b10 += w(hdr(0x1808, 1), 8)
+        for k in range(4):
+            a = q(4 * qd + k)
+            b10 += w(hdr(a[0], 1), a[1], hdr(a[2], 1), a[3])
+        b10 += w(hdr(0x1808, 1), 0)
+    raw10 = rec(REC_CB, [2, 2, 0x00DC0000, 0x0066B024, 0, 1, put0 + 0x3000, 10])
+    for flags in (FIFO_EARLY, FIFO_LATE):
+        raw10 += rec(REC_FIFO, [put0 + 0x3000, put0 + 0x3000 + len(b10), flags, 2, 10, 0], b10)
+    raw += raw10
+
+    def imm(qd, bad=-1):
+        return 'imm=' + ','.join(f'{q(i)[j]:X}:{q(i)[j + 1] ^ (1 if i == bad and j else 0):08X}'
+                                 for i in range(4 * qd, 4 * qd + 4) for j in (0, 2))
+    d10 = 'run seq 10 bucket 0x1A emitter 0x00779E00 draws 2\nd 0 draw=8:A:- %s\nd 1 draw=8:A:- %s\n'
+    fd10 = fifo_draws({'late': b10, 'early': b10, 'put0': put0, 'follows': {}})[0]
+    assert len(fd10) == 2 and fd10[0].kind == '-' and len(fd10[1].imm) == 8 and 0x1C10 not in fd10[1].regs
+    rc, t = run_case(good, extra=d10 % (imm(0), imm(1)))
+    assert rc == 0 and '| 10 | 0x1A | 0x00779E00 | 2/2 | late | 0 | ok' in t, t
+    rc, t = run_case(good, extra=d10 % (imm(0), imm(1, bad=7)))
+    assert rc == 1 and 'FAIL draw 1: imm: word 7 of 8: ncs NV4097+0x1984=00010006, fifo NV4097+0x1984=00010007' in t, t
+    rc, t = run_case(good, extra=d10 % (imm(0), ''))
+    assert rc == 1 and 'FAIL draw 1: imm: 8 words inside SET_BEGIN_END' in t, t
+    rc, t = run_case(good, extra=d10 % (imm(0), imm(1) + ' ' + imm(1)))
+    assert rc == 1 and 'FAIL draw 1: imm: word 8 of 8: ncs NV4097+0x1C10=3F800004, fifo none' in t, t
     print('selftest ok')
     return 0
 
