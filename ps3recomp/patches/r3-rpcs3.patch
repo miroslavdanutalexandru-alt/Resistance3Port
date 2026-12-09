@@ -51701,7 +51701,7 @@ index 0000000..b72f402
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
 new file mode 100644
-index 0000000..8fe9495
+index 0000000..7890ff0
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
 @@ -0,0 +1,556 @@
@@ -51965,7 +51965,7 @@ index 0000000..8fe9495
 +	}
 +
 +	// R2PORT (RSX_PASS_PREWARM): the aim-blur program builds on the prewarm worker at renderer start-up instead of at
-+	// the first aim of a session (render thread). Only when the host can use it: R3_DOF_GPU_APPROX on (default off,
++	// the first aim of a session (render thread). Only when the host can use it: R3_DOF_GPU_APPROX on (default on again since 2026-12-09,
 +	// "Aim blur: PC fast") and R3_DOF_GPU not off (r3_native_dof.c reads both the same way)
 +	void r3_dof_gpu_prewarm()
 +	{
@@ -51980,7 +51980,7 @@ index 0000000..8fe9495
 +			if (w == "0" || w == "off" || w == "false" || w == "no") return false;
 +			return def;
 +		};
-+		if (!vk::r2_pass_prewarm_on() || !flag("R3_DOF_GPU_APPROX", false) || !flag("R3_DOF_GPU", true)) return;
++		if (!vk::r2_pass_prewarm_on() || !flag("R3_DOF_GPU_APPROX", true) || !flag("R3_DOF_GPU", true)) return;
 +		vk::r2_prewarm_compute({ vk::get_compute_task<vk::r3dof_gpu_task>() });
 +	}
 +

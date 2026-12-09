@@ -44,8 +44,9 @@
  *   R3_DOF_GPU_APPROX=1  "Aim blur: PC fast": job 419 is skipped and a host
  *                     approximation (r3_dof_fast.c) writes its output, after
  *                     the PS3 path was checked on probe frames ([dof-fast]
- *                     lines; see fast_entry). Not pixel-identical. Default 0
- *                     (R3_DOF_GPU_APPROX_DEFAULT, "PS3 exact" since 2026-12); 1 = "PC fast".
+ *                     lines; see fast_entry). Not pixel-identical. Default 1
+ *                     (R3_DOF_GPU_APPROX_DEFAULT, "PC fast" again since 2026-12-09);
+ *                     0 = "PS3 exact" (the 2026-12-07 default).
  *   R3_DOF_GPU=0      with R3_DOF_GPU_APPROX=1: the host approximation runs on
  *                     the CPU (light buffer readback). Default 1: the RSX
  *                     computes it in Vulkan compute (VKR3DofGpu.cpp, [dof-gpu]).

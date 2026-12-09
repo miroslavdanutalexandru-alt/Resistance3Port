@@ -15,9 +15,10 @@
 #ifndef R3_DOF_EXACT_MT_DEFAULT
 #define R3_DOF_EXACT_MT_DEFAULT 1
 #endif
-/* R3_DOF_GPU_APPROX unset: 0 = "Aim blur: PS3 exact" (accuracy first, 2026-12; 1 = PC fast, the old default) */
+/* R3_DOF_GPU_APPROX unset: 1 = "Aim blur: PC fast" (the default again since 2026-12-09: PS3 exact, the 2026-12-07
+ * default, gave ADS green squares, older-frame overlaps and long stalls); 0 = "PS3 exact" */
 #ifndef R3_DOF_GPU_APPROX_DEFAULT
-#define R3_DOF_GPU_APPROX_DEFAULT 0
+#define R3_DOF_GPU_APPROX_DEFAULT 1
 #endif
 
 #ifdef __cplusplus
