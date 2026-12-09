@@ -1806,6 +1806,18 @@ extern "C" int ppu_vmx_nj = ppu_fp_env("PS3_PPU_VMX_NJ", 1);
 /* PS3_PPU_ACCURATE_VEXPLOG (default 1): vexptefp / vlogefp return the Cell's estimates (ppu_vmx.h,
  * bit-exact with RPCS3, which always uses them). 0 = the exact exp2f / log2f, as before. */
 extern "C" int ppu_vmx_explog_hw = ppu_fp_env("PS3_PPU_ACCURATE_VEXPLOG", 1);
+/* PPU_VEC_STORE_COH (default 1): stvx / stvxl / dcbz to a line an SPU has
+ * reserved serialise through the lock-line lock and raise the SPU's
+ * lost-reservation event like a scalar store (ppu_recomp.h vm_raw_st16 /
+ * vm_raw_zero128). On a Cell any store kills the reservation; before this the
+ * raw stores did not, so an SPU parked on that line slept until a timed
+ * re-poll. 0 = the old raw stores. */
+extern "C" int vm_raw_st_coh = ppu_fp_env("PPU_VEC_STORE_COH", 1);
+extern "C" void vm_raw_store_coh(uint32_t ea, const void* src, uint32_t n)
+{
+    if (vm_oob(ea, n)) return;
+    VM_WRITE_COH(ea, src, n);
+}
 static struct VmInlineInit {
     VmInlineInit() {
         static const char* const vars[] = {

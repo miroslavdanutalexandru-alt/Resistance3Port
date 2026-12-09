@@ -960,6 +960,12 @@ static void register_test_options()
                "long idle waits (where spinning never helps) switch the spin off for the short hand-offs between jobs "
                "403 and 406 too, so they pay a Windows wake-up again. Only the timing changes. Off: one decision per lane.",
                "PORT_SPU_LR_SPIN_SITE", { {"Off", ""}, {"On", "1"} }, 0);
+    // ppu_loader.cpp PPU_VEC_STORE_COH (default 1): stvx / dcbz on an SPU-reserved line wake the SPU like a scalar store
+    add_option(SEC_PC, "t_vecstorecoh", "Vector stores wake waiting jobs  (accuracy)",
+               "On the PS3 any store by the main processor to a memory line a processor job is watching tells that job "
+               "at once. The 16-byte vector stores and the cache-line clear did not, so such a job only noticed on its "
+               "next 1 ms re-check. On: they notify like every other store. Off: old behaviour.",
+               "PPU_VEC_STORE_COH", { {"On  (PS3 behaviour)", ""}, {"Off  (old)", "0"} }, 0);
     // sys_timer.c R3_JOBWAIT_HELP (napping SPU pollers woken by the store they wait for / the game thread's job wait)
     add_option(SEC_PC, "t_jobhelp", "Wake waiting jobs early  (performance)",
                "The game thread often waits for processor jobs that are themselves waiting for new data and take short naps "

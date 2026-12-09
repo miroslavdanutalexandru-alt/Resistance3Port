@@ -157,9 +157,26 @@ extern uint8_t* vm_base;
 static inline void vm_raw_ld16(void* dst, uint64_t ea) {   /* quadword-aligned */
     uint64_t lo = VM_RAW_LD(uint64_t, ea), hi = VM_RAW_LD(uint64_t, ea + 8);
     memcpy(dst, &lo, 8); memcpy((uint8_t*)dst + 8, &hi, 8); }
+/* stvx / stvxl / dcbz on a line an SPU has reserved take the same out-of-line
+ * path as a scalar store (lock-line lock, lost-reservation event, wake), as a
+ * Cell store from any unit kills the line's reservation. One flag test while
+ * no SPU holds a reservation. PPU_VEC_STORE_COH=0 = old raw stores. */
+extern volatile int g_spu_coh_armed;
+extern unsigned char* g_spu_coh_bitmap_p;
+extern int vm_raw_st_coh;
+void vm_raw_store_coh(uint32_t ea, const void* src, uint32_t n);
+static inline int vm_raw_line_reserved(uint32_t ea) {
+    if (!g_spu_coh_armed || !vm_raw_st_coh) return 0;
+    const uint32_t l = ea >> 7;
+    return (g_spu_coh_bitmap_p[l >> 3] >> (l & 7)) & 1u; }
 static inline void vm_raw_st16(uint64_t ea, const void* src) {
+    if (vm_raw_line_reserved((uint32_t)ea)) { vm_raw_store_coh((uint32_t)ea, src, 16); return; }
     uint64_t lo, hi; memcpy(&lo, src, 8); memcpy(&hi, (const uint8_t*)src + 8, 8);
     VM_RAW_ST(uint64_t, ea, lo); VM_RAW_ST(uint64_t, ea + 8, hi); }
+static inline void vm_raw_zero128(uint64_t ea) {           /* dcbz, line-aligned */
+    static const uint8_t z[128] = {0};
+    if (vm_raw_line_reserved((uint32_t)ea)) { vm_raw_store_coh((uint32_t)ea, z, 128); return; }
+    memset(vm_base + (uint32_t)ea, 0, 128); }
 extern int      vm_inline_ok;
 /* PS3_PPU_FMADDS_INTERP (runtime/ppu/ppu_loader.cpp), read once at start-up. */
 extern int      ppu_fp_fmadds_interp;
@@ -2955,7 +2972,7 @@ class PPULifter:
             ra = _reg_idx(ops[0])
             rb = _reg_idx(ops[1])
             return (f"{{ uint64_t ea = ({_xea(ra,rb)}) & ~0x7FULL; "
-                    f"memset(vm_base + (uint32_t)ea, 0, 128); }}")
+                    f"vm_raw_zero128(ea); }}")
 
         if mn in ("dcbt", "dcbtst", "dcbf", "dcbst", "dcba", "icbi"):
             return f"/* {mn}: cache hint, no-op */;"
