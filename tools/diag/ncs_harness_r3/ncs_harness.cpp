@@ -74,6 +74,11 @@ void r3nv_push_run(uint32_t, const struct r3nv_ndraw*, uint32_t n) { g_nrec += n
 void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd);
 }
 void func_007867A0(ppu_context* ctx);
+void func_00788678(ppu_context* ctx);
+void func_0078BCCC(ppu_context* ctx);
+void func_0078D8E8(ppu_context* ctx);
+void func_0078E028(ppu_context* ctx);
+void func_0078DC88(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -260,16 +265,41 @@ static void rec_out(uint32_t t, const std::vector<uint32_t>& head, const std::st
     g_bin += tail;
 }
 
-static bool run(uint32_t k, uint32_t bucket, uint32_t n)
+/* REC_FOLLOW for every top-level CALL of a FIFO copy: the target's words up to and including its RETURN (packet walk) */
+static void follow_recs(const std::string& data, uint32_t put0, uint32_t fl, uint32_t bucket)
+{
+    const uint32_t n = (uint32_t)data.size() / 4, io = R32(0x012D6F54);
+    for (uint32_t i = 0; i < n;) {
+        uint32_t h;
+        memcpy(&h, &data[4 * i], 4);
+        h = _byteswap_ulong(h);
+        if ((h & 3) == 2) {
+            const uint32_t tea = (h & ~3u) + io;
+            std::string t;
+            for (uint32_t j = 0; j < 0x4000;) {
+                const uint32_t w = R32(tea + 4 * j), cnt = (w & 3) || (w & 0xFFFF0003u) == 0x00020000u ? 0 : (w >> 18) & 0x7FF;
+                for (uint32_t q = 0; q <= cnt; q++) put32(t, _byteswap_ulong(R32(tea + 4 * (j + q))));
+                j += 1 + cnt;
+                if ((w & 0xFFFF0003u) == 0x00020000u || (w & 3)) break;
+            }
+            rec_out(7, {put0 + 4 * i, h & ~3u, tea, fl, bucket, 1}, t);
+            i++;
+            continue;
+        }
+        i += (h & 3) || (h & 0xFFFF0003u) == 0x00020000u || (h & 0xE0000003u) == 0x20000000u ? 1 : 1 + ((h >> 18) & 0x7FF);
+    }
+}
+
+static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, void (*fn)(ppu_context*) = func_007867A0)
 {
     g_frame = k;
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
-    ctx.gpr[1] = STACK; ctx.gpr[2] = R32(OPD + 4); ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x2E000000;
-    r3nv_run(&ctx, 1, bucket, OPD);
+    ctx.gpr[1] = STACK; ctx.gpr[2] = R32(opd + 4); ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x2E000000;
+    r3nv_run(&ctx, 1, bucket, opd);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
-    func_007867A0(&g);
+    fn(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
@@ -291,8 +321,11 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n)
     g_bin.clear();
     const uint32_t hd[5] = {0x44463252u, 1, k, 0, 0};
     g_bin.append((const char*)hd, 20);
-    rec_out(1, {1, bucket, OPD, 0x007867A0u, RECS, n, put0, 1}, "");
-    for (uint32_t fl = 1; fl <= 2; fl++) rec_out(4, {put0, put1, fl, bucket, 1, 0}, fl == 1 ? data : late);
+    rec_out(1, {1, bucket, opd, R32(opd), RECS, n, put0, 1}, "");
+    for (uint32_t fl = 1; fl <= 2; fl++) {
+        rec_out(4, {put0, put1, fl, bucket, 1, 0}, fl == 1 ? data : late);
+        follow_recs(fl == 1 ? data : late, put0, fl, bucket);
+    }
     char path[600];
     snprintf(path, sizeof path, "%s\\fifodiff_f%06u.bin", g_dir, k);
     FILE* f = fopen(path, "wb");
@@ -380,6 +413,165 @@ int main(int argc, char** argv)
         inst(0, false, 0, 0, 4); inst(1, false, 0, 8, 4);
         recs({{0, A, 0, 0, 0, 0, 0}, {2, B, 0, 1, 1, 0, 0}});
         ok &= run(k++, 0x02, 2);
+    }
+    /* ---- tie main pass, buckets 0x23 (00788678, OPD 0x00EF7BC8) / 0x24 (0078BCCC, OPD 0x00EF7BE8), frames 100-199 */
+    k = 100;
+    enum : uint32_t { BLK = 0x20900000, MTEX = 0x20A00000 };
+    /* the prebuilt blocks 0x012D81C0 + 8 * i: 8 packets of 0x20 (7 words each), the code at +0x100 up to RETURN:
+       VP (1E9C / 0B80 bursts / 1EA0 / 1FF0 / 1FF4 / 1EF8), constants by 1EFC, plain state */
+    auto blocks = [&]() {
+        for (uint32_t i = 0; i < 4; i++) {
+            const uint32_t b = BLK + i * 0x1000;
+            W32(0x012D81C0 + 8 * i, b); W16(0x012D81C4 + 8 * i, 0x40);
+            for (uint32_t q = 0; q < 8; q++) {
+                const uint32_t p = b + q * 0x20;
+                if (q & 1) {
+                    const uint32_t w[7] = {hdr(0x0A78, 1), 0x100 + q + i * 0x10, hdr(0x0310, 2), q & 2 ? 1u : 0u, 0x80030000u | q, hdr(0x1D7C, 1), 0xFFFF0000u | (q << 4) | i};
+                    for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
+                } else {
+                    const uint32_t w[7] = {hdr(0x1EFC, 5), 10 + (q >> 1), fbits(0.5f * q + i), fbits(1.5f), fbits(-2.0f * q), fbits(0.125f * i), hdr(0x0100, 0)};
+                    for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
+                }
+            }
+            uint32_t a = b + 0x100;
+            auto put = [&](uint32_t v) { W32(a, v); a += 4; };
+            const uint32_t ni = 5 + i;
+            put(hdr(0x1E9C, 1)); put(0x10 + i * 0x20);
+            for (uint32_t w = 0; w < ni * 4;) {
+                const uint32_t m = ni * 4 - w < 16 ? ni * 4 - w : 16;
+                put(hdr(0x0B80, m));
+                for (uint32_t j = 0; j < m; j++, w++) put(0x40001C6Cu + w * 0x01010101u + i * 0x111);
+            }
+            put(hdr(0x1EA0, 1)); put(0x10 + i * 0x20);
+            put(hdr(0x1FF0, 2)); put(0x0000FF0Fu ^ i); put(0x00003FE1u ^ i);
+            put(hdr(0x1EF8, 1)); put(i & 1);
+            put(hdr(0x1EFC, 9)); put(44 + i);
+            for (uint32_t j = 0; j < 8; j++) put(fbits(0.25f * j - i));
+            put(0x40000000u | hdr(0x1D78, 2)); put(1); put(0x10 + i);   /* non-incrementing: 1D78 = the last */
+            put(hdr(0x0A7C, 1)); put(0x20 + i);
+            put(0x00020000u);   /* RETURN */
+        }
+    };
+    /* material +0x40 = the unit-7 slot; the FP tables [0xB2 / 0x132 / 0x1C2 + (mat2 ? 0x40 : 0 | sel)] (fixed FPs
+       unless ring); formats 0x00CF585C / 0x00CF586C; units 4 / 5 / 6 / 13 sources; the room chain 0x012D7090 */
+    auto main_setup = [&](bool ring) {
+        blocks();
+        for (uint32_t m = 0; m < 10; m++) W32(MATS + m * 0x80 + 0x40, m % 4);
+        for (uint32_t m = 0; m < 10; m++) for (uint32_t w = 0; w < 4; w++) W32(MATS + m * 0x80 + 0x50 + 4 * w, fbits(0.5f * w + m));
+        for (uint32_t b = 0; b < 3; b++) {
+            const uint32_t base = b == 0 ? 0xB2 : b == 1 ? 0x132 : 0x1C2;
+            for (uint32_t i = 0; i < 0x60; i++) {
+                const uint32_t kk = 6 + (i * 7 + b * 3) % 11;
+                W32(0x00FCAA40 + 4 * (base + i), fpobj(kk, ring && (kk & 1) ? 12 : 0, false));
+            }
+        }
+        const uint32_t tC = VATAB + 0x200, tD = VATAB + 0x240;
+        W32(0x00CF586C, tC); W32(0x00CF5868, 5); W32(0x00CF585C, tD); W32(0x00CF5858, 3);
+        for (uint32_t j = 0; j < 5; j++) { W8(tC + 4 * j, j * 3); W8(tC + 4 * j + 1, 2); W8(tC + 4 * j + 2, 4 - j % 2); W8(tC + 4 * j + 3, 0x14 + 4 * j); }
+        for (uint32_t j = 0; j < 3; j++) { W8(tD + 4 * j, j + 1); W8(tD + 4 * j + 1, 3 + j); W8(tD + 4 * j + 2, 2); W8(tD + 4 * j + 3, 0x0C); }
+        W32(0x012B65A8, MTEX);
+        for (uint32_t w = 0; w < 0x400; w++) W32(MTEX + 4 * w, 0x55000000u + w);
+        W32(0x012C8A68, texd(61)); W32(0x012C5E34, texd(62));
+        for (uint32_t w = 0; w < 8; w++) W32(0x012B2914 + 4 * w, 0x66660000u + w);
+        W32(0x012D7090, GCTX); W32(0x012B1FD8, 0);
+        W32(0x012C8D24, 0x40);   /* report slot base: the 1E98 mode bits stay apart from the offset */
+        for (uint32_t w = 0; w < 4; w++) W32(0x012C5F28 + 4 * w, 0x3F80BEEFu + w);
+    };
+    /* the main-pass instance fields: +0xC0 c17, +0xD0 stream, +0xE0 unit-7 base, +0xE4 index-buffer kind / unit 4
+       slot, +0xF4 fade, +0xF8..0xFC the packed colour (c[4]); mat2 0xFFFF for the material-table slots in nomat2 */
+    auto inst_main = [&](uint32_t kk, bool deferred, uint32_t e6, uint32_t m1, uint32_t m2, uint32_t e4, uint32_t nomat2) {
+        const uint32_t a = inst(kk, deferred, e6, m1, m2);
+        for (uint32_t w = 0; w < 4; w++) W32(a + 0xC0 + 4 * w, fbits(7.0f - w * 0.5f + kk));
+        W32(a + 0xD0, (kk & 1 ? 0x80000000u : 0u) | (0x10700000u + kk * 0x100));
+        W32(a + 0xE0, TEXD + 0x2000 + kk * 0x100);
+        W16(a + 0xE4, e4);
+        W32(a + 0xF4, fbits(0.75f + 0.125f * kk));
+        W16(a + 0xF8, 0x1234 + kk * 0x1111); W16(a + 0xFA, 0x8001 - kk); W16(a + 0xFC, 0x00FF << (kk % 4));
+        for (uint32_t s = 0; s < 4; s++) if (nomat2 >> s & 1) W16(R32(a + 0xF0) + 4 * s + 2, 0xFFFF);
+        return a;
+    };
+    /* record bits: sel = bits & 0x1F (FP select; & 6 unit 7), packet = (bits >> 2) & 7 */
+    /* 100: 0x23: flags 0 / 2 alternating (CALL 1 / 0, formats), material / mat2 / FP changes, mat2 0xFFFF, sel & 6 on
+       and off (unit 7 / 1AEC), packets cached and not, lightmap / default unit 0xC, e4 0xFFFF or not, masks, reports
+       in and out of range, a 0-index LOD (no draw), fixed FPs */
+    {
+        Opt o; fresh(o); main_setup(false);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 5, 300, 9), Z = mesh(3, 3, 0xFFFF, 0, 9);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 3, 1, 5, 3, 0); inst_main(2, false, 3, 2, 6, 0xFFFF, 0x5); inst_main(3, false, 0, 6, 7, 1, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {0, A, 1, 1, 1, 1, 0x06}, {2, B, 0, 2, 7, 0, 0x0D}, {2, C, 2, 3, 2, 2, 0x11},
+              {0, C, 0, 0, 3, 0, 0x10}, {0, Z, 0, 1, 9, 0, 0x04}, {2, B, 3, 2, 4, 5, 0x1E}, {0, A, 1, 3, 5, 0, 0x1E},
+              {0, B, 0, 3, 6, 1, 0x00}, {2, A, 2, 0, 1, 0, 0x08}});
+        ok &= run(k++, 0x23, 10, 0x00EF7BC8, func_00788678);
+    }
+    /* 101: 0x23 with ring FPs and deferral (two slots in the list) */
+    {
+        Opt o; o.deferral = true; fresh(o); main_setup(true);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 1, 3, 5, 2, 0x3); inst_main(2, true, 2, 1, 2, 0xFFFF, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {0, B, 1, 1, 1, 0, 0x07}, {2, B, 0, 2, 2, 1, 0x0B}, {2, A, 1, 0, 3, 0, 0x02}, {0, B, 0, 1, 4, 0, 0x19}});
+        ok &= run(k++, 0x23, 5, 0x00EF7BC8, func_00788678);
+    }
+    /* 102: 0x23, a flags & 8 record (00787798): the run is unsupported (not judged) */
+    {
+        Opt o; fresh(o); main_setup(false);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0); inst_main(1, false, 0, 2, 4, 0xFFFF, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {8, A, 0, 1, 1, 0, 0x02}});
+        ok &= run(k++, 0x23, 2, 0x00EF7BC8, func_00788678);
+    }
+    /* 103: 0x24: the key (mat2 present) switching CALL 2 / 3 and c[20], formats per branch, the 00785528 FP-0
+       fallback (sel & ~0x10), sel & 6, packets, lightmaps, masks, reports, fixed FPs */
+    {
+        Opt o; fresh(o); main_setup(false);
+        for (uint32_t i = 0; i < 0x60; i += 8) W32(0x00FCAA40 + 4 * (0x1C2 + (i | 0x10)), 0);   /* sel 0x10..: FP 0 */
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7), C = mesh(2, 2, 6, 300, 9);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 3, 1, 5, 3, 0x6); inst_main(2, false, 4, 2, 6, 0xFFFF, 0x0); inst_main(3, false, 0, 5, 7, 1, 0xF);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {0, A, 1, 1, 1, 1, 0x16}, {0, B, 0, 2, 7, 0, 0x18}, {0, C, 2, 3, 2, 2, 0x11},
+              {0, B, 0, 0, 3, 0, 0x10}, {0, A, 0, 1, 9, 3, 0x04}, {0, C, 3, 2, 4, 5, 0x1E}, {0, B, 1, 3, 5, 0, 0x00}});
+        ok &= run(k++, 0x24, 8, 0x00EF7BE8, func_0078BCCC);
+    }
+    /* 104: 0x24 with ring FPs and deferral */
+    {
+        Opt o; o.deferral = true; fresh(o); main_setup(true);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x130, 8);
+        inst_main(0, true, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 1, 3, 5, 2, 0); inst_main(2, true, 2, 1, 2, 0xFFFF, 0x2);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {0, B, 1, 1, 1, 0, 0x07}, {0, B, 0, 2, 2, 1, 0x0B}, {0, A, 1, 0, 3, 0, 0x06}});
+        ok &= run(k++, 0x24, 4, 0x00EF7BE8, func_0078BCCC);
+    }
+    /* 105 / 106: gate closed (config +0x1C = 0: 0A70 = 1 only, unit 6 the default) */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; o.gate = false; fresh(o); main_setup(false);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 0, 3, 4, 0xFFFF, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x06}, {0, A, 0, 1, 1, 1, 0x02}});
+        ok &= v ? run(k++, 0x24, 2, 0x00EF7BE8, func_0078BCCC) : run(k++, 0x23, 2, 0x00EF7BC8, func_00788678);
+    }
+    /* 107-109: the far-range wrappers (bucket 6 0078D8E8 -> 007867A0, 0x27 0078E028 -> 00788678, 0x28 0078DC88 ->
+       0078BCCC): viewport / clip / scale from cfg2 +0x20..0x34 / +0x48 (k = [0x0078D8E0] = 0.5 in the image: the products are exact) */
+    auto far_cfg = [&](uint32_t v) {
+        W32(CFG2 + 0x20, 3 + v); W32(CFG2 + 0x24, 5 + 2 * v); W32(CFG2 + 0x30, 957 - v); W32(CFG2 + 0x34, 701 + 3 * v);
+        W32(CFG2 + 0x48, fbits(0.9921875f - 0.0703125f * v));
+    };
+    {
+        Opt o; o.ring_fp = false; fresh(o); far_cfg(0);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 3, 0x30, 8);
+        inst(0, false, 0, 0, 4); inst(1, false, 1, 3, 5);
+        recs({{0, A, 0, 0, 0, 1, 0}, {0, B, 1, 1, 1, 0, 0}, {6, A, 0, 0, 2, 2, 0}, {1, B, 0, 1, 3, 0, 0}});
+        ok &= run(k++, 0x06, 4, 0x00EF7C00, func_0078D8E8);
+    }
+    {
+        Opt o; fresh(o); main_setup(false); far_cfg(1);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x2); inst_main(1, false, 3, 1, 5, 3, 0);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {2, B, 1, 1, 1, 1, 0x06}, {0, B, 0, 0, 2, 0, 0x11}});
+        ok &= run(k++, 0x27, 3, 0x00EF7C10, func_0078E028);
+    }
+    {
+        Opt o; fresh(o); main_setup(false); far_cfg(2);
+        const uint32_t A = mesh(0, 0, 0xFFFF, 0x24, 7), B = mesh(1, 1, 2, 0x40, 7);
+        inst_main(0, false, 0, 0, 4, 0xFFFF, 0x1); inst_main(1, false, 3, 1, 5, 3, 0x6);
+        recs({{0, A, 0, 0, 0, 0, 0x02}, {0, B, 1, 1, 1, 1, 0x16}, {0, A, 0, 0, 2, 0, 0x04}});
+        ok &= run(k++, 0x28, 3, 0x00EF7C08, func_0078DC88);
     }
     shrub_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
