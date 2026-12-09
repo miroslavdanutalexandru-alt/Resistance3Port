@@ -378,4 +378,38 @@ bool tie_blend_3b(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t
     return true;
 }
 
+/* bucket 0x3F, 0078B400: blended ties with one texture: the VP 00B79CCC([0x00FE84AC]) and FP 00B79884([0x00FCAD00]) bound
+   once, blend as 0x3A, 1680 / 1684, formats 0x00CF585C (mask 3), c[20] = 1s, c[10]; per record 1834 (tracker from 0),
+   00783E0C, unit 0 = [material] (inline 1A00 / 1840 on the gctx+0x1C cache, as 00B7DDA4) on a material change, the fade
+   alpha (0x3A compare), the 1738 mesh loop. No CALL block, packet, c[4], material FP step or 1E98 */
+bool tie_blend_3f(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
+{
+    s.vp(ld32(0x00FE84ACu));
+    s.fp(ld32(0x00FCAD00u));
+    blend_state(s);
+    s.reg[0x1680] = 0x80000000u; s.reg[0x1684] = 0x80000008u;
+    s.formats(ld32(0x00CF585Cu), ld32(0x00CF5858u), 3);
+    s.cst(20, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    if (!c10(s)) { s.unsupported = true; return false; }
+    const uint32_t pool = ld32(0x012C8D18u), mats = ld32(0x012B6500u);
+    uint32_t e6 = 0, matid = ~0u;
+    float prev = f32(ld32(POOL3A));
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + 0x10 * i;
+        const RecView r(rec, pool);
+        if (ld16(r.inst + 0xE6) != e6) {
+            e6 = ld16(r.inst + 0xE6);
+            s.reg[0x1834] = 0x901 - e6;
+        }
+        instance(ctx, s, r.inst, r.m0);
+        if (r.matid != matid) {
+            matid = r.matid;
+            s.texture(0, ld32(mats + matid * 0x80));
+        }
+        alpha(s, prev, fade(r.inst, r.m0, ld32(rec + 0xC) & 0x100), false);
+        meshes(s, r.m0, r.mask, r.lod, r.inst, 0);
+    }
+    return true;
+}
+
 } // namespace r3nv
