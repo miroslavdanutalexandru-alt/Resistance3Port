@@ -545,7 +545,7 @@ int main(int argc, char** argv)
         ok &= v ? run(k++, 0x24, 2, 0x00EF7BE8, func_0078BCCC) : run(k++, 0x23, 2, 0x00EF7BC8, func_00788678);
     }
     /* 107-109: the far-range wrappers (bucket 6 0078D8E8 -> 007867A0, 0x27 0078E028 -> 00788678, 0x28 0078DC88 ->
-       0078BCCC): viewport / clip / scale from cfg2 +0x20..0x34 / +0x48 (odd sizes: inexact float products) */
+       0078BCCC): viewport / clip / scale from cfg2 +0x20..0x34 / +0x48 (k = [0x0078D8E0] = 0.5 in the image: the products are exact) */
     auto far_cfg = [&](uint32_t v) {
         W32(CFG2 + 0x20, 3 + v); W32(CFG2 + 0x24, 5 + 2 * v); W32(CFG2 + 0x30, 957 - v); W32(CFG2 + 0x34, 701 + 3 * v);
         W32(CFG2 + 0x48, fbits(0.9921875f - 0.0703125f * v));
