@@ -7,9 +7,13 @@
  * SET_RENDER_ENABLE (1E98) the pre-pass occlusion report of the record, then the material / FP step (00784F10,
  * 007848A8, 00785528) and the mesh loops (007844CC / 007846D4 / inline) into the draw leaf 007840D0.
  * 00788678's flags & 8 records go to 00787798 (not modelled: the run is unsupported).
+ * Also the blended twins (NATIVE_RE §14.4): bucket 0x3A 00789E58 (OPD 0x00EF7BD0) and 0x3B 0078C500 (OPD 0x00EF7BF0):
+ * blend SRC_ALPHA / ONE_MINUS_SRC_ALPHA, depth writes off, c[10] (cfg2 w - eps), the per-record fade alpha in c[20],
+ * FP index bit 0x20 and 00783948's FP re-emit; no 1E98. 00789E58's flags & 8 records go to 00788F10 (unsupported).
  * RE: tmp\audit\r3\disc\d7.c (callbacks), d8.c (00783E0C, 00784F10, 007848A8, 00785528, 007844CC, 007846D4, 007E8938,
  * 007E8A0C, 00761230), d10.c (00BAE1F8, 0085C3AC), d11.c (00BAA7E0); wt\r3-native\scratch\dis_788678.txt / dis_78bccc.txt.
  */
+#include <cmath>
 #include "r3_native_ncs.h"
 
 void func_00762F34(ppu_context* ctx);   /* out[4] (r3) = the s16 x4 at r4 * 1 / [0x012B64D0] (pure leaf) */
@@ -79,14 +83,16 @@ void cond(Ncs& s, uint32_t rec)
 }
 
 /* the material / FP step: 00784F10 (v 0, FP 0x132), 007848A8 (v 1, FP 0xB2, units 4 / 0xE from inst+0xE4),
-   00785528 (v 2, FP 0x1C2, FP 0 -> sel & ~0x10) */
-void material(Ncs& s, Trk& t, int v, uint32_t inst, uint32_t matid, uint32_t mat2id, uint32_t sel, uint32_t lm)
+   00785528 (v 2, FP 0x1C2, FP 0 -> sel & ~0x10). blend (r8 = 1, the blended passes): FP index | 0x20, and
+   00783948(inst, 1, fp, changed) re-points an unchanged FP first (08E4 as 00B9C3D4; a changed one is left to 00B79884) */
+void material(Ncs& s, Trk& t, int v, uint32_t inst, uint32_t matid, uint32_t mat2id, uint32_t sel, uint32_t lm, bool blend = false)
 {
-    const uint32_t hi = mat2id != 0xFFFF ? 0x40u : 0u, base = v == 0 ? 0x132u : v == 1 ? 0xB2u : 0x1C2u;
+    const uint32_t hi = (mat2id != 0xFFFF ? 0x40u : 0u) | (blend ? 0x20u : 0u), base = v == 0 ? 0x132u : v == 1 ? 0xB2u : 0x1C2u;
     uint32_t fp = ld32(0x00FCAA40u + 4 * ((hi | sel) + base));
     if (v == 2 && fp == 0) { sel &= ~0x10u; fp = ld32(0x00FCAA40u + 4 * ((hi | sel) + base)); }
     const uint32_t fp0 = t.fp, mats = ld32(0x012B6500u), mat = mats + matid * 0x80;
     bool b = matid != t.mat || fp0 != fp;
+    if (blend && !b) s.fp_program(fp);
     if (b) {
         t.fp = fp;   /* the FP constant patches (00BAB4F4 / 00B9C5D0, 0x012C5F28 rows) only reach a ring copy */
         if (matid != t.mat) {
@@ -219,6 +225,155 @@ bool tie_main_24(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t 
             c4(ctx, s, r.inst);   /* 007846D4 */
             meshes(s, r.m0, r.mask, r.lod, r.inst, 1);
         }
+    }
+    return true;
+}
+
+namespace {
+
+inline float f32(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+inline uint32_t bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+inline double f64(uint32_t ea) { const uint64_t u = (uint64_t)ld32(ea) << 32 | ld32(ea + 4); double d; memcpy(&d, &u, 8); return d; }
+
+/* fnmsubs of singles: -(a * c - b) rounded once to single (the double step made round-to-odd from the exact error) */
+float fnmsubs(float a, float c, float b)
+{
+    const double p = (double)a * c, nb = -(double)b, s = p + nb;   /* p exact (24 x 24 bits) */
+    const double bv = s - p, av = s - bv, e = (p - av) + (nb - bv);
+    double r = s;
+    uint64_t u;
+    memcpy(&u, &r, 8);
+    if (e != 0 && std::isfinite(r) && !(u & 1)) {
+        if ((e > 0) == !std::signbit(r)) u += 1; else u -= 1;
+        memcpy(&r, &u, 8);
+    }
+    return -(float)r;
+}
+
+constexpr uint32_t POOL3A = 0x00789E30u;   /* +0 1.0, +4 eps, +8 K8, +0xC threshold, +0x10 K10, +0x18 / +0x20 doubles */
+
+/* c[10] = cfg2 +0x188 / +0x198 / +0x1A8 and +0x1B8 - e, e = eps doubled until the difference shows (00789E58 /
+   0078C500 after 007C2EC8); a -inf w never ends in the guest: unsupported */
+bool c10(Ncs& s)
+{
+    const uint32_t cfg = ld32(ld32(0x00F1F070u) + 0x10);
+    const float w = f32(ld32(cfg + 0x1B8));
+    float e = f32(ld32(POOL3A + 4)), r = w - e;
+    for (uint32_t j = 0; r == w; j++) {
+        if (j == 400) return false;
+        e = e + e;
+        r = w - e;
+    }
+    s.cst(10, ld32(cfg + 0x188), ld32(cfg + 0x198), ld32(cfg + 0x1A8), bits(r));
+    return true;
+}
+
+/* the record's fade alpha (rec+0xC bit 0x100): u16 mesh+0x28 a fades out by (a - dist) / (a K8) below 1, clamped at
+   D18; else u16 mesh+0x2A b fades by (dist - b K10) / (b K8) clamped to [D18, D20]; else 1 */
+float fade(uint32_t inst, uint32_t mesh, bool on)
+{
+    const float one = f32(ld32(POOL3A));
+    if (!on) return one;
+    const uint32_t a = ld16(mesh + 0x28), b = ld16(mesh + 0x2A);
+    const float dist = f32(ld32(inst + 0xEC)), k8 = f32(ld32(POOL3A + 8));
+    const double d18 = f64(POOL3A + 0x18), d20 = f64(POOL3A + 0x20);
+    if (a) {
+        const float fa = (float)a, q = (fa - dist) / (fa * k8);
+        if (q < one) return (float)(q >= 0 ? (double)q : d18);
+    }
+    if (!b) return one;
+    const float fb = (float)b, x = fnmsubs(fb, f32(ld32(POOL3A + 0x10)), dist) / (fb * k8);
+    const float y = (float)(x >= 0 ? (double)x : d18), z = (float)((double)y - d20);
+    return (float)(z >= 0 ? d20 : (double)y);
+}
+
+/* c[20] = {1, 1, 1, alpha} when alpha moved by more than the threshold (0x3B: also when unordered) */
+void alpha(Ncs& s, float& prev, float al, bool nan_writes)
+{
+    const float d = std::fabs(al - prev), th = f32(ld32(POOL3A + 0xC));
+    if (nan_writes ? !(d <= th) : d > th) {
+        s.cst(20, 0x3F800000u, 0x3F800000u, 0x3F800000u, bits(al));
+        prev = al;
+    }
+}
+
+/* the blended prologue: 0A70 = 0, blend on (0310) SRC_ALPHA / ONE_MINUS_SRC_ALPHA (0314 / 0318), 1680-168C,
+   00761230(1, 1, 0) (unit 13 the default) */
+void blend_state(Ncs& s)
+{
+    s.reg[0x0A70] = 0; s.reg[0x0310] = 1; s.reg[0x0314] = 0x302; s.reg[0x0318] = 0x03030303u;
+}
+void blend_units(Ncs& s)
+{
+    s.reg[0x1680] = 0x80000000u; s.reg[0x1684] = 0x80000008u; s.reg[0x1688] = 0x8000000Cu; s.reg[0x168C] = 0x80000010u;
+    s.texture(6, ld8(ld32(0x00F1F070u) + 0x1C) != 0 ? 0x012B2914u : 0x012B2220u);
+    s.texture(5, ld32(0x012C8A68u));
+    s.texture(13, 0x012B2200u);
+}
+
+} // namespace
+
+/* bucket 0x3A, 00789E58: 0x23's blended twin (no 1E98, mat2 forced 0xFFFF, the fade alpha in c[20]); flags & 8 go to
+   00788F10 for the rest of the run (not modelled: unsupported) */
+bool tie_blend_3a(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
+{
+    blend_state(s);
+    blend_units(s);
+    s.cst(20, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    if (!c10(s)) { s.unsupported = true; return false; }
+    const uint32_t pool = ld32(0x012C8D18u);
+    Trk t;
+    uint32_t prev_flags = ~0u;
+    float prev = f32(ld32(POOL3A));
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + 0x10 * i;
+        const RecView r(rec, pool);
+        if (r.flags != prev_flags) {
+            if (r.flags & 8) { s.unsupported = true; return false; }
+            if (r.flags & 2) { s.call(0); s.formats(ld32(0x00CF5864u), ld32(0x00CF5860u), 0xFFFFFFFFu); }
+            else { s.call(1); s.formats(ld32(0x00CF586Cu), ld32(0x00CF5868u), 0xFFFFFFFFu); }
+            prev_flags = r.flags;
+        }
+        s.reg[0x1834] = 0x901 - ld16(r.inst + 0xE6);
+        instance(ctx, s, r.inst, r.m0);
+        s.packet(r.k);
+        c4(ctx, s, r.inst);
+        alpha(s, prev, fade(r.inst, r.m0, ld32(rec + 0xC) & 0x100), false);
+        if (r.flags & 2) {
+            material(s, t, 1, r.inst, r.matid, 0xFFFF, r.sel, r.lm, true);
+            meshes(s, r.m0, r.mask, r.lod, r.inst, 1);
+        } else {
+            material(s, t, 0, r.inst, r.matid, 0xFFFF, r.sel, r.lm, true);
+            meshes(s, r.m0, r.mask, r.lod, r.inst, 2);
+        }
+    }
+    return true;
+}
+
+/* bucket 0x3B, 0078C500: 0x24's blended twin: CALL 2 and the 0x00CF585C formats once, unit 4 (0085C3AC), no 1E98,
+   the fade alpha in c[20], 00785528 then c[4], the mesh loop without 1690 */
+bool tie_blend_3b(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t n, Ncs& s)
+{
+    blend_state(s);
+    s.formats(ld32(0x00CF585Cu), ld32(0x00CF5858u), 0xFFFFFFFFu);
+    s.call(2);
+    blend_units(s);
+    s.cst(20, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u);
+    s.texture(4, 0x01353F80u + 0x30E0u);
+    if (!c10(s)) { s.unsupported = true; return false; }
+    const uint32_t pool = ld32(0x012C8D18u);
+    Trk t;
+    float prev = f32(ld32(POOL3A));
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = recs + 0x10 * i;
+        const RecView r(rec, pool);
+        instance(ctx, s, r.inst, r.m0);
+        s.reg[0x1834] = 0x901 - ld16(r.inst + 0xE6);
+        s.packet(r.k);
+        alpha(s, prev, fade(r.inst, r.m0, ld32(rec + 0xC) & 0x100), true);
+        material(s, t, 2, r.inst, r.matid, r.mat2id, r.sel, r.lm, true);
+        c4(ctx, s, r.inst);
+        meshes(s, r.m0, r.mask, r.lod, r.inst, 0);
     }
     return true;
 }
