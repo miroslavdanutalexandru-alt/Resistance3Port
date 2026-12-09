@@ -1064,7 +1064,7 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
                     "SPU DMA %llu (lag avg %.1f us, max %.1f), jump-to-self rewritten %llu; last fifo[GET] %08X %08X %08X %08X | "
                     "idle polls %llu, max gap %.3f ms, gaps >= 1 ms %llu | SPU DMA to control page %llu, label page %llu, fence slot %llu | "
                     "acquire waits:%s | releases:%s | both idle (0x41 wait, GET==PUT) %u samples, last PUT %08X GET %08X fence %08X wants tag %08X | "
-                    "true overlap RSX idle + 0x41 wait %.2f ms/f, GET==PUT spin after it %.2f ms/f (%llu), FUN_007E5808 drains %.2f ms/f (%llu), "
+                    "true overlap RSX idle + 0x41 wait %.2f ms/f, RSX idle with the fence release deferred %.2f ms/f, GET==PUT spin after it %.2f ms/f (%llu), FUN_007E5808 drains %.2f ms/f (%llu), "
                     "PUT advances seen %.1f/f, %.1f KB/f\n",
             fr, L.fence_ea, tot, cm[LB_RUN], cm[LB_ACQ], cm[LB_IDLE_FENCE], cm[LB_IDLE_DEFER], cm[LB_IDLE_NONE], cm[LB_SPIN],
             (unsigned long long)be, be ? L.end_idle / tpm / (double)be : 0.0, L.end_idle_max / tpm,
@@ -1076,9 +1076,9 @@ static void r3_lbub_sample(const void* vctx, uint32_t lr, int64_t qpc)
             (unsigned long long)L.polls, L.poll_gap_max / tpm, (unsigned long long)L.poll_gap_1ms,
             (unsigned long long)L.spu_ctrl_n, (unsigned long long)L.spu_lab_n, (unsigned long long)L.spu_fence_n, top[0] ? top : " none", rel,
             s_lbub_both_n, s_lbub_both[0], s_lbub_both[1], s_lbub_both[2], s_lbub_both[3],
-            L.overlap_t / tpm / nf, L.spin_t / tpm / nf, (unsigned long long)L.spin_n, L.drain_t / qpm / nf, (unsigned long long)L.drain_n,
+            L.overlap_t / tpm / nf, L.defidle_t / tpm / nf, L.spin_t / tpm / nf, (unsigned long long)L.spin_n, L.drain_t / qpm / nf, (unsigned long long)L.drain_n,
             (double)L.put_n / nf, (double)L.put_bytes / 1024.0 / nf);
-    L.overlap_t = 0; L.spin_t = 0; L.spin_n = 0; L.drain_t = 0; L.drain_n = 0; L.put_n = 0; L.put_bytes = 0;
+    L.overlap_t = 0; L.defidle_t = 0; L.spin_t = 0; L.spin_n = 0; L.drain_t = 0; L.drain_n = 0; L.put_n = 0; L.put_bytes = 0;
     s_lbub_both_n = 0;
     for (int i = 0; i < LB_COUNT; i++) { L.cat[i] = 0; L.cat_n[i] = 0; }
     for (int i = 0; i < 3; i++) { L.end_n[i] = 0; L.end_lag[i] = 0; L.end_lag_max[i] = 0; }

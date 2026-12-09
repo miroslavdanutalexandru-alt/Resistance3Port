@@ -1325,6 +1325,12 @@ static void register_test_options()
                "renderer can keep going (RPCS3's \"Allow Host GPU Labels\"; needs a GPU with VK_EXT_external_memory_host, "
                "the log says if it took effect). Off: as before.",
                "R2_HOST_LABELS", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
+    // nv47_sync.hpp write_gcm_label R3_FRAME_LABEL_FAST (labels 0x40/0x41 written at decode)
+    add_option(SEC_PC, "t_framelabelfast", "Frame markers written at once  (test)",
+               "The two end-of-frame markers the game waits for are written as soon as the renderer reaches them, as the "
+               "PS3 does, instead of after the GPU has answered the frame's visibility checks. May help end-of-frame "
+               "stutter; watch lens flares and other effects that depend on visibility checks. Off: as before.",
+               "R3_FRAME_LABEL_FAST", { {"Off  (old)", ""}, {"On  (test)", "1"} }, 0);
     // VKTextureCache.cpp texpool_lock RSX_TEXPOOL_LOCK (cached image pool changed only under m_cached_pool_lock)
     add_option(SEC_PC, "t_texpool_lock", "Crash fix: texture pool when video memory is full",
                "The game could crash (in the \"Vulkan Driver Manager\" thread) when video memory ran low. The renderer "

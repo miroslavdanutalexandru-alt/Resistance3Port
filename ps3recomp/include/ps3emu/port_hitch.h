@@ -268,6 +268,7 @@ typedef struct port_lbub_state {
     volatile int64_t  overlap_t;       /* RSX idle while the frame loop waits on 0x41 (rdtsc)   */
     volatile int64_t  drain_t;         /* frame loop: usleep in the FUN_007E5808 GET==PUT drains (QPC) */
     volatile uint64_t drain_n;
+    volatile int64_t  defidle_t;       /* rsx::thread: FIFO idle with the fence release deferred (rdtsc) */
 } port_lbub_state;
 #ifdef __cplusplus
 __declspec(selectany) port_lbub_state g_port_lbub = {};
