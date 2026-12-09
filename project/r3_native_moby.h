@@ -44,8 +44,9 @@ struct FabCache {
 
 /* 007CFAB8: p4 = the record's +0xC low byte, p5 = the FP column switch (main 0, guppy 6), light = stack +0x80 (0 or
    the 4-float lighting block). Models the FIFO only: the FP constant patches (00B9C5D0 / 00BAB4F4 / 0x012C5F28 rows,
-   the light block) write the FP's ucode in memory; 007C2EC8 / 00756D78 (p5 != 0 and not 1 / 2) are taken as
-   FIFO-free. false = unsupported (u16 [W+4] & 0x2000: the 007C883C / 00BAA570 table path) */
+   the light block) write the FP's ucode in memory; 007C2EC8 / 00756D78 (p5 != 0 and not 1 / 2) are FIFO-free
+   (native-shrubs: 152-function callee tree, 184 guppy draws). u16 [W+4] & 0x2000 selects the 0x1B2 FP table (its
+   007C883C / 00BAA570 rows are in-memory patches too). Always returns true. */
 bool cfab8(Leaf& L, FabCache& c, uint32_t W, uint32_t mat, uint32_t matid, uint32_t p4, uint32_t p5, uint32_t light);
 
 /* 007CF830: v = mat +0x24..0x2C (x the float3 [W+8] + 16 * (u16 [W+4] & 0x200 ? mesh[0x28] : 0) unless

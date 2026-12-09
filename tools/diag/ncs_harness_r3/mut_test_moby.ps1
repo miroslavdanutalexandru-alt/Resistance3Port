@@ -1,6 +1,6 @@
 # Mutation test for the R3 native moby model: each mutation is a one-token edit of a copy of the model source
 # (gen\mut\), run through run_harness.ps1 -Src; the oracle must FAIL (non-zero exit) for every one.
-# State-equivalent mutants left out (the word oracle judges state): 183C written only on a change (a rewrite of the same value), omitting the a2c fp_program (fixed FPs: same 08E4; ring FPs: 08E4 already unpredicted), the 0x8000 room stop at 0x4000 (frame 608 then becomes unsupported = SKIP, never a wrong word).
+# State-equivalent mutants left out (the word oracle judges state): 183C written only on a change (a rewrite of the same value), omitting the a2c fp_program (fixed FPs: same 08E4; ring FPs: 08E4 already unpredicted), the 0x8000 room stop at 0x4000 (frame 608 then becomes unsupported = SKIP, never a wrong word), the 8 unit15 term of cfab8's 0x2000 FP index (unit15 forces ch and the FP becomes [0x242 + col], so that term only picks which ucode 00BAA570 patches in memory).
 # Not judgeable at word level: the main / blended epilogues (0A6C / 0A70 / 183C / 1738 / vertex-array off / va_mask / c[10] restore / units 7, 15 after the last draw: the oracle judges state at draws only; dropped mutants were main 0A6C, 1738, array off, va_mask, all MISSED as expected), texture units (Ncs::texture only marks the state unpredicted in the R3 framework), and extra writes of state the guest never writes (c[7] at [0x012B1F60] = 1).
 # usage: mut_test_moby.ps1 [-Only <n>]
 param([int]$Only = -1)
@@ -86,7 +86,12 @@ $muts = @(
     @('r3_native_moby.cpp', 'moby::cfab8(L, fc, W, mat, matid, rc & 0xFF, 1, 0)', 'moby::cfab8(L, fc, W, mat, matid, rc & 0xFF, 0, 0)', 'blend cfab8 p5'),
     @('r3_native_moby.cpp', 'const uint32_t bl = (ld32(ld32(W) + 0x14) >> 31) & 1u;', 'const uint32_t bl = (ld32(ld32(W) + 0x14) >> 30) & 1u;', 'blend location bit'),
     @('r3_native_moby.cpp', 's.reg[0x1688] = b + 0xCu;', 's.reg[0x1688] = b + 0x8u;', 'blend 1688'),
-    @('r3_native_moby.cpp', 'for (uint32_t j = 0; j < 3; ++j) v[j] = v[j] * fu(ld32(t + 4 * j));', 'for (uint32_t j = 0; j < 2; ++j) v[j] = v[j] * fu(ld32(t + 4 * j));', 'blend scale z')
+    @('r3_native_moby.cpp', 'for (uint32_t j = 0; j < 3; ++j) v[j] = v[j] * fu(ld32(t + 4 * j));', 'for (uint32_t j = 0; j < 2; ++j) v[j] = v[j] * fu(ld32(t + 4 * j));', 'blend scale z'),
+    @('r3_native_moby.cpp', 'fpv = ld32(0x00FCAA40u + 4 * (0x1B2u + 8 * unit15', 'fpv = ld32(0x00FCAA40u + 4 * (0x1B3u + 8 * unit15', 'cfab8 0x2000 base'),
+    @('r3_native_moby.cpp', '+ 4 * p5pos + 2 * ((p4 & 0x10)', '+ 0 * p5pos + 2 * ((p4 & 0x10)', 'cfab8 0x2000 p5'),
+    @('r3_native_moby.cpp', '2 * ((p4 & 0x10) != 0) + unit7));', '2 * ((p4 & 0x20) != 0) + unit7));', 'cfab8 0x2000 p4 bit'),
+    @('r3_native_moby.cpp', '2 * ((p4 & 0x10) != 0) + unit7));', '2 * ((p4 & 0x10) != 0)));', 'cfab8 0x2000 unit7'),
+    @('r3_native_moby.cpp', 'if (ld16(W + 4) & 0x2000)', 'if (ld16(W + 4) & 0x4000)', 'cfab8 0x2000 bit')
 )
 $caught = 0; $total = 0; $rows = @()
 for ($k = 0; $k -lt $muts.Count; $k++) {

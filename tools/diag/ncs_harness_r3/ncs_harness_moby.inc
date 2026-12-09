@@ -187,6 +187,8 @@ static void mm_setup(bool ring)
         const uint32_t kk = 6 + (i * 7) % 11;
         W32(0x00FCAA40 + 4 * (0x1C2 + i), fpobj(kk, ring && (kk & 1) ? 12 : 0, false));
     }
+    /* the u16 [W+4] & 0x2000 FP table [0x1B2 + 8 unit15 + 4 (p5 > 0) + 2 (p4 & 0x10) + unit7] */
+    for (uint32_t i = 0; i < 0x10; i++) W32(0x00FCAA40 + 4 * (0x1B2 + i), fpobj(17 + i, 0, false));
     W32(0x012C8A68, texd(61)); W32(0x012C5E34, texd(62));
     for (uint32_t w = 0; w < 8; w++) W32(0x012B2914 + 4 * w, 0x66660000u + w);
     for (uint32_t m = 0; m < 10; m++) {
@@ -402,13 +404,15 @@ template <class Fresh> static void moby_frames(Fresh fresh, bool& ok)
         mm_recs({{0, MA, 0, WA, 0}, {2, MA, 0, WA, 4}, {8, MA, 0, WA, 0}});
         ok &= mb_run(k++, 0x2A, 3, OPD_MAIN, func_007D37A4);
     }
-    /* 615: an object with W+4 bit 0x2000 (007CFAB8's lit path): unsupported */
+    /* 615: objects with W+4 bit 0x2000 (007CFAB8's 0x1B2 FP table + in-memory 00BAA570 patches): every index bit
+       (unit7, p4 & 0x10, unit15), then back to a plain object */
     {
         Opt o; fresh(o); mb_common(); mm_setup(false);
         const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24);
-        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0), WB = mm_obj(1, mb_inst(1, true, false), 0x2123, -1, 0, 0);
-        mm_recs({{0, MA, 0, WA, 0}, {0, MA, 0, WB, 0}});
-        ok &= mb_run(k++, 0x2A, 2, OPD_MAIN, func_007D37A4);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0), WB = mm_obj(1, mb_inst(1, true, false), 0x2123, -1, 0, 0),
+                       WC = mm_obj(2, mb_inst(2, true, false), 0x2123, -1, texd(80), texd(81)), WD = mm_obj(3, mb_inst(0, true, false), 0x2123, -1, texd(82), 0);
+        mm_recs({{0, MA, 0, WA, 0}, {0, MA, 0, WB, 0}, {0, MA, 0, WB, 0x10}, {0, MA, 0, WC, 0x16}, {0, MA, 0, WD, 0x02}, {0, MA, 0, WC, 0x04}, {0, MA, 0, WA, 0}});
+        ok &= mb_run(k++, 0x2A, 7, OPD_MAIN, func_007D37A4);
     }
     /* 616: no records: prologue + epilogue */
     {
@@ -480,13 +484,14 @@ template <class Fresh> static void moby_frames(Fresh fresh, bool& ok)
         mm_recs({});
         ok &= mb_run(k++, 0x3C, 0, OPD_BL, func_007D4220);
     }
-    /* 633: W+4 bit 0x2000 at the second record: unsupported */
+    /* 633: W+4 bit 0x2000 with p5 = 1 (the 4 (p5 > 0) term of the 0x1B2 index), unit 7 / 15, p4 & 0x10 */
     {
         Opt o; fresh(o); mb_common(); mm_setup(false);
         const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24);
-        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0), WB = mm_obj(1, mb_inst(1, true, false), 0x2123, -1, 0, 0);
-        mm_recs({{0, MA, 0, WA, 0}, {0, MA, 0, WB, 0}});
-        ok &= mb_run(k++, 0x3C, 2, OPD_BL, func_007D4220);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0), WB = mm_obj(1, mb_inst(1, true, false), 0x2123, -1, 0, 0),
+                       WC = mm_obj(2, mb_inst(2, true, false), 0x2123, -1, texd(80), texd(81));
+        mm_recs({{0, MA, 0, WA, 0}, {0, MA, 0, WB, 0}, {0, MA, 0, WB, 0x10}, {0, MA, 0, WC, 0x12}, {0, MA, 0, WA, 0}});
+        ok &= mb_run(k++, 0x3C, 5, OPD_BL, func_007D4220);
     }
     /* 634: c[20] thresholds as 618 (bit 0x10 materials 1 + 2^-14 / 1 + 2^-13 / 1 + 2^-13 + 2^-15) with a fixed alpha,
        units 7 / 15 bound at entry and released by the epilogue */

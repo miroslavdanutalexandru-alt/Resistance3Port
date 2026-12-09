@@ -229,11 +229,16 @@ static void unbind(Ncs& s, uint32_t unit)
 bool cfab8(Leaf& L, FabCache& c, uint32_t W, uint32_t mat, uint32_t matid, uint32_t p4, uint32_t p5, uint32_t light)
 {
     Ncs& s = L.s;
-    if (ld16(W + 4) & 0x2000) return false;
-    const uint32_t col = ((int64_t)(int32_t)p5 > 0 ? 0x20u : 0u) + (p4 & 0xFF);   /* neg / sradi 63 / neg */
+    const uint32_t p5pos = (int64_t)(int32_t)p5 > 0 ? 1u : 0u;                       /* neg / sradi 63 / neg */
+    const uint32_t col = p5pos * 0x20u + (p4 & 0xFF);
     uint32_t fpv = ld32(0x00FCAA40u + 4 * (col + 0x1C2));
     const bool unit7 = (p4 & 6) != 0 && ld32(W + 0x20) != 0;
     const bool unit15 = unit7 && ld32(W + 0x24) != 0;
+    /* u16 [W+4] & 0x2000 (007CFBCC..007CFE88): FP [0x00FCAA40 + 4 (0x1B2 + 8 unit15 + 4 (p5 > 0) + 2 (p4 & 0x10) +
+       unit7)]; 007C883C / 007C65E8 build 10 + 10 rows and 00BAA570 patches them into that FP's ucode in memory
+       (no FIFO words; the guest's memory side effect, as with the other constant patches) */
+    if (ld16(W + 4) & 0x2000)
+        fpv = ld32(0x00FCAA40u + 4 * (0x1B2u + 8 * unit15 + 4 * p5pos + 2 * ((p4 & 0x10) != 0) + unit7));
     const bool newmat = matid != c.mat;
     bool ch = newmat || fpv != c.fp || unit15 || !(fu(ld32(W + 0x30)) == fu(c.f30)) || !(fu(ld32(W + 0x3C)) == fu(c.f3c));
     if (p5) {
