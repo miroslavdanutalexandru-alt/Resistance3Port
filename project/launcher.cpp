@@ -1088,6 +1088,13 @@ static void register_test_options()
                "diagnostics per draw are skipped when none of them is switched on. Same picture, same results. "
                "Off: the visibility-result check runs every time, as before.",
                "RSX_HK_ZCULL_FAST", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
+    // RSXZCULL.cpp r3_on_cb_submitted (RSX_ZCULL_HINT_COALESCE): queries already sent by an ordinary submit are not hinted again
+    add_option(SEC_PC, "t_zcullhint", "Fewer early visibility-result sends  (performance)",
+               "The renderer sends visibility checks the game reads to the graphics card early, which ends and sends "
+               "the command buffer being recorded. It did not notice when an ordinary send had already taken a check "
+               "along, so it could send a nearly empty command buffer once more. Now it does. Same checks, same "
+               "results, nothing waits longer. Off: as before.",
+               "RSX_ZCULL_HINT_COALESCE", { {"On  (faster)", ""}, {"Off  (old)", "0"} }, 0, {}, "rpcs3");
     // VKDraw.cpp RSX_TEX_RT_REUSE eligibility, VKProgramPipeline.cpp r2_push (RSX_TEXFLICKER_FIX, port of R2_TEXFLICKER_FIX)
     add_option(SEC_PC, "t_texflicker", "Texture flicker fix for the reuse / changed-texture switches",
                "Hardens two renderer switches. 'Reuse render-target textures between draws' (test switch) never reuses "
