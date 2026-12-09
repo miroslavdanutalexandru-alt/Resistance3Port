@@ -24,6 +24,13 @@ int ppu_fp_fmadds_interp = 0, ppu_fp_fmas_exact = 1, ppu_fp_farith_exact = 1;   
 unsigned char* g_spu_coh_bitmap_p = nullptr;
 volatile int g_spu_coh_armed = 0;
 void r3_spin_relax(void) {}   /* a lifted delay loop (007E9C30) extracted with the particles callees */
+/* game-side hooks of functions the occlusion closure reaches (menu / HUD / anim / spin); never run by the frames */
+void r3_spin_relax_w18(void) {}
+uint32_t r3_hud_msg_patch(ppu_context*, uint32_t*) { return 0; }
+void r3_hud_msg_restore(uint32_t, const uint32_t*) {}
+uint32_t r3_menu_rows_append(ppu_context*) { return 0; }
+void r3_menu_rows_after(ppu_context*, uint32_t) {}
+void r3_anim_blend_guard_ex(ppu_context*, uint32_t, uint32_t, uint32_t) {}
 }
 static const size_t VM_SIZE = 0x100000000ull;
 
@@ -105,6 +112,7 @@ void func_0078DC88(ppu_context* ctx);
 void func_00789E58(ppu_context* ctx);
 void func_0078B400(ppu_context* ctx);
 void func_0078C500(ppu_context* ctx);
+void func_0074ED10(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -368,6 +376,8 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
 #include "ncs_harness_shrubmain.inc"
 #include "ncs_harness_shrub3.inc"
 #include "ncs_harness_moby.inc"
+#include <limits>
+#include "ncs_harness_occl.inc"
 
 int main(int argc, char** argv)
 {
@@ -1020,6 +1030,7 @@ int main(int argc, char** argv)
     shrubmain_frames(fresh, main_setup, ok);
     shrub3_frames(fresh, main_setup, ok);
     moby_frames(fresh, ok);
+    occl_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;

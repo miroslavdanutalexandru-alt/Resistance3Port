@@ -9,8 +9,9 @@ import os
 import re
 import sys
 
-START = re.compile(r'^void func_([0-9A-F]{8})\(ppu_context\* ctx\) \{$', re.M)
-CALL = re.compile(r'\bfunc_([0-9A-F]{8})\b')   # calls and tail-call trampolines (g_trampoline_fn = func_X)
+# hooked functions keep the original as a static func_X_body (called by the hook wrapper), extracted like any callee
+START = re.compile(r'^(?:static )?void func_([0-9A-F]{8}(?:_body)?)\(ppu_context\* ctx\) \{$', re.M)
+CALL = re.compile(r'\bfunc_([0-9A-F]{8}(?:_body)?)\b')   # calls and tail-call trampolines (g_trampoline_fn = func_X)
 END = '\n}\n#undef _RCX_RL'
 
 
@@ -27,9 +28,14 @@ def main():
             if s.startswith('#undef _RCX_RL\n', e):
                 e += len('#undef _RCX_RL\n')
             d = s.rfind('#define _RCX_RL', 0, m.start())
-            if d < 0 or s.find('\n}\n', d, m.start()) >= 0:
+            pre = ''
+            if d >= 0 and m.group(1).endswith('_body') and s.find('\n}\n', d, m.start()) >= 0:
+                # the hook wrapper sits between the define and the original body: repeat the define for the body
+                pre = s[d:s.find('\n', d) + 1]
                 d = m.start()
-            idx[m.group(1)] = (n, d, e)
+            elif d < 0 or s.find('\n}\n', d, m.start()) >= 0:
+                d = m.start()
+            idx[m.group(1)] = (n, d, e, pre)
     seen, todo = [], list(roots)
     while todo:
         a = todo.pop(0)
@@ -38,7 +44,7 @@ def main():
         if a not in idx:
             sys.exit(f'func_{a} not found in {src}')
         seen.append(a)
-        n, d, e = idx[a]
+        n, d, e, _ = idx[a]
         todo += [c for c in CALL.findall(text[n][d:e]) if c != a and c not in seen]
     first = files[0]
     pro = text[first][:text[first].find('#define _RCX_RL')]
@@ -53,8 +59,8 @@ def main():
         f.write(pro)
         f.write('\n'.join(decl) + '\n')
         for a in seen:
-            n, d, e = idx[a]
-            f.write('/* %s */\n%s\n' % (n, text[n][d:e]))
+            n, d, e, pre = idx[a]
+            f.write('/* %s */\n%s%s\n' % (n, pre, text[n][d:e]))
     print(f'{len(seen)} functions -> {out}')
 
 
