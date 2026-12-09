@@ -1,7 +1,7 @@
 /* R3 NCS harness: the bucket-0x19 RT pass (project\r3_native_rt.cpp, NATIVE_RE §16e), frames 340-349, and bucket 0x1A
- * (00779E00, NATIVE_RE �16f), frames 350-359. Included by
+ * (00779E00, NATIVE_RE §16f), frames 350-359. Included by
  * ncs_harness.cpp after ncs_harness_moby.inc (it reuses mb_common / mb_mesh / mb_inst / mb_run); main() calls
- * rt_frames(fresh, ok) and rt1a_frames(fresh, ok). 00BAE198 (OPD 0x00EF7BA8) -> 00778978(view 0x012C80A0, records, n). */
+ * rt_frames(fresh, ok), rt1a_frames(fresh, ok) and rt1c_frames(fresh, ok) (bucket 0x1C 0077AED0, frames 360-369). 00BAE198 (OPD 0x00EF7BA8) -> 00778978(view 0x012C80A0, records, n). */
 enum : uint32_t { RT_E = 0x20D00000, RT_S = 0x20D80000, RT_VIEW = 0x012C80A0 };
 
 /* RT entry k: +0..0x3F the 4x4 (c[8..11] transposed), +0xBC the polygon-offset scale, +0xF0 / +0xF2 u16 size,
@@ -263,12 +263,62 @@ template <class Fresh> static void rt1a_frames(Fresh fresh, bool& ok)
         rt1a_recs({E0, E0});
         ok &= mb_run(k++, 0x1A, 2, OPD_1A, func_00BAE1C8);
     }
-    /* 357: no MSAA with [view+0x938] set and threshold 0: the stencil still needs MSAA (0328 / 0348 = 0 only) */
+    /* 357: no MSAA with [view+0x938] set and threshold 0: "[view+0x938] && MSAA" is false, so neither the stencil nor
+       the 0328 / 0348 = 0 branch is taken (the area alone would stencil every rectangle) */
     {
         Opt o; fresh(o); mb_common();
         Rt1aOpt r; r.aa = false; r.thr = 0; rt1a_setup(r);
         const uint32_t E0 = rt1a_e(0, 100, 50, 200, 100, false, 1, 0, 0.5f), E1 = rt1a_e(1, 300, 200, 64, 32, true, 2, 1, 0.5f);
         rt1a_recs({E0, E1, E0});
         ok &= mb_run(k++, 0x1A, 3, OPD_1A, func_00BAE1C8);
+    }
+}
+
+/* ---- bucket 0x1C: OPD 0x00EF7BA0 -> 0077AED0(records, n), the RT copy quad (NATIVE_RE §16g), frames 360-369 */
+enum : uint32_t { RT1C_S = 0x20DC0000, RT1C_T = 0x20DC1000 };
+
+struct Rt1cOpt { uint32_t x = 16, y = 8, w = 1264, h = 697, z = 0x3D800000u, aa = 2, vamask = 0x0003; bool tex_cached = false, vp_cached = false, ring = false; };
+
+/* S (the record's +8's +0x10) x / y / w / h / z; the surface view+0x940 (+4..+0x50) and 0x012B25B0; the unit-0
+   descriptor [view+0x9C8] and the context's cache; FP [0x00FCABF4]; VP [0x00FE8800] */
+static void rt1c_setup(const Rt1cOpt& o)
+{
+    const uint32_t S = RT1C_S + 0x100, P = RT1C_S;
+    W32(P + 0x10, S);
+    W32(S + 0x20, o.x); W32(S + 0x24, o.y); W32(S + 0x30, o.w); W32(S + 0x34, o.h); W32(S + 0x48, o.z);
+    for (uint32_t j = 0; j < 0x15; j++) W32(RT_VIEW + 0x940 + 4 * j, 0x0C000000u + j * 0x515);
+    W32(RT_VIEW + 0x940 + 0xC, 0x00000121u | (o.aa << 12));
+    for (uint32_t j = 0; j < 0x15; j++) W32(0x012B25B0 + 4 * j, 0x0D000000u + j * 0x101);
+    for (uint32_t w = 0; w < 8; w++) W32(RT1C_T + 4 * w, 0x44440000u + w * 0x11);
+    W32(RT_VIEW + 0x9C8, RT1C_T);
+    W32(GCTX + 0x1C, o.tex_cached ? RT1C_T : 0);
+    W32(0x00FCABF4, fpobj(44, o.ring ? 10 : 0));
+    static const uint32_t ids_c[2] = {30, 31};
+    W32(0x00FE8800, vpobj(24, 5, 2, ids_c));
+    if (o.vp_cached) W32(GCTX + 0x60, R32(0x00FE8800));
+    W16(GCTX + 0x18, o.vamask);
+    W32(RECS + 8, RT1C_S);
+}
+
+void func_0077AED0(ppu_context* ctx);
+
+template <class Fresh> static void rt1c_frames(Fresh fresh, bool& ok)
+{
+    enum : uint32_t { OPD_1C = 0x00EF7BA0 };
+    uint32_t k = 360;
+    /* 360: MSAA surface, offset origin, a new unit-0 descriptor, the VP and FP loaded */
+    { Opt o; fresh(o); mb_common(); Rt1cOpt r; rt1c_setup(r); ok &= mb_run(k++, 0x1C, 1, OPD_1C, func_0077AED0); }
+    /* 361: no MSAA, origin 0 with a 25-bit x (vcfux rounding) and w > 0xFFFF, the descriptor and VP cached, arrays 0 / 2 /
+       4-7 on before (the formats' disables) */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1cOpt r; r.x = 0x1000001; r.y = 0; r.w = 0x12345; r.h = 720; r.aa = 0; r.tex_cached = true; r.vp_cached = true; r.vamask = 0x00F5;
+        rt1c_setup(r); ok &= mb_run(k++, 0x1C, 1, OPD_1C, func_0077AED0);
+    }
+    /* 362: a ring FP (08E4 unpredicted), z = -0, an empty rectangle, n = 0 (unused) */
+    {
+        Opt o; fresh(o); mb_common();
+        Rt1cOpt r; r.x = 640; r.y = 352; r.w = 0; r.h = 0; r.z = 0x80000000u; r.ring = true; r.aa = 4;
+        rt1c_setup(r); ok &= mb_run(k++, 0x1C, 0, OPD_1C, func_0077AED0);
     }
 }

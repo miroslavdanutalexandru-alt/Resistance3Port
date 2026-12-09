@@ -1023,6 +1023,7 @@ int main(int argc, char** argv)
     moby_frames(fresh, ok);
     rt_frames(fresh, ok);
     rt1a_frames(fresh, ok);
+    rt1c_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;

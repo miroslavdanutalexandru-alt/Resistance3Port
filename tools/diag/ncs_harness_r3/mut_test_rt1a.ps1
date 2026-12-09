@@ -9,7 +9,9 @@ $mutdir = "$here\gen\mut"
 
 $muts = @(
     @('r3_native_rt.cpp', 'uf(hk) ^ ld32(0x00B7DBD4u)', 'uf(hk)', 'viewport 0A34 sign [0x00B7DBD4]'),
-    @('r3_native_rt.cpp', 'uf((float)x + wk)', 'uf(wk)', 'viewport 0A20 origin (vaddfp)'),
+    @('r3_native_rt.cpp', 'uf((float)x + wk); s.reg[0x0A24] = uf((float)y + hk);
+    s.reg[0x0A28]', 'uf(wk); s.reg[0x0A24] = uf((float)y + hk);
+    s.reg[0x0A28]', 'viewport 0A20 origin (vaddfp)'),
     @('r3_native_rt.cpp', 's.reg[0x0A00] = w << 16 | x;', 's.reg[0x0A00] = w << 16;', 'viewport 0A00 x'),
     @('r3_native_rt.cpp', 's.cst(6, uf(a + 0.0f), uf(b + 0.0f), uf(a), uf(b));', 's.cst(6, uf(b + 0.0f), uf(a + 0.0f), uf(a), uf(b));', 'c6 (00BAAE00) order'),
     @('r3_native_rt.cpp', 'ld16(e + 0xE4) * ld16(e + 0xE6) > ld32(view + 0x930)', 'ld16(e + 0xE4) + ld16(e + 0xE6) > ld32(view + 0x930)', 'stencil area test'),
@@ -20,11 +22,11 @@ $muts = @(
     @('r3_native_rt.cpp', '<< 16 | ld16(e + 0xE8);', '<< 16 | ld16(e + 0xEA);', 'scissor restore +0xE8'),
     @('r3_native_rt.cpp', '0x6Bu : ld8(e + 0xF7) ? 0x6Cu : 0x6Au', '0x6Bu : 0x6Au', 'FP 0x6C by +0xF7'),
     @('r3_native_rt.cpp', 'ld32(0x012B5210u) ? 0x6Bu', 'ld32(0x012B5210u) ? 0x6Au', 'FP 0x6B by [0x012B5210]'),
-    @('r3_native_rt.cpp', 'uf(std::fmaf((float)x1, A[0], B[0]))', 'uf(std::fmaf((float)x0, A[0], B[0]))', 'last vertex x1'),
+    @('r3_native_rt.cpp', 'const uint32_t vx[4] = {x0, x0, x1, x1}', 'const uint32_t vx[4] = {x1, x0, x1, x1}', 'imm vertex 0 x0'),
     @('r3_native_rt.cpp', 'lin(zero, fw, tk + t1, tk - t1, A[0], B[0]);', 'lin(zero, fw, tk - t1, tk + t1, A[0], B[0]);', 'tan mapping order'),
     @('r3_native_rt.cpp', 'lin(zero, fh, fy, fy + fh, A[3], B[3]);', 'lin(zero, fw, fy, fy + fh, A[3], B[3]);', 'y mapping range h'),
     @('r3_native_rt.cpp', 'fu(ld32(S + 0x10)) * half', 'fu(ld32(S + 0x10))', 'tanf(fov * 0.5)'),
-    @('r3_native_rt.cpp', 's.reg[0x1980] = y0 << 16 | x1;', 's.reg[0x1980] = y1 << 16 | x1;', '1980 packed y0'),
+    @('r3_native_rt.cpp', 'vy[v] << 16 | vx[v]', 'vx[v] << 16 | vy[v]', 'imm 1980 packing y << 16 | x'),
     @('r3_native_rt.cpp', 'if (ld32(view + 0x938) == 0) s.reg[0x0380] = 1;', '', '0380 without [view+0x938]'),
     @('r3_native_rt.cpp', 's.reg[0x1D6C] = 0x4A0;', 's.reg[0x1D6C] = 0x4A1;', '0x93C 1D6C'),
     @('r3_native_rt.cpp', 's.reg[0x0320] = 0x80078007u;', 's.reg[0x0320] = 0x80078006u;', 'prologue 0320'),
@@ -33,7 +35,16 @@ $muts = @(
     @('r3_native_rt.cpp', 's.reg[0x1D94] = 2;', '', 'stencil clear 1D94'),
     @('r3_native_rt.cpp', 's.formats(ld32(0x00CF582Cu), ld32(0x00CF5828u), 0xFFFFFFFFu);', 's.formats(ld32(0x00CF582Cu), ld32(0x00CF5828u), 3u);', 'stencil formats mask ~0'),
     @('r3_native_rt.cpp', 'if (ld32(view + 0x938) && aa) {', 'if (ld32(view + 0x938)) {', 'stencil needs MSAA'),
-    @('r3_native_rt.cpp', 's.reg[0x0A38] = uf((z - 0.0f) * 1.0f);', 's.reg[0x0A38] = 0x3F800000u;', 'viewport 0A38 = z')
+    @('r3_native_rt.cpp', 's.reg[0x0A38] = uf((z - 0.0f) * 1.0f);', 's.reg[0x0A38] = 0x3F800000u;', 'viewport 0A38 = z'),
+    @('r3_native_rt.cpp', 'vy[4] = {y0, y1, y1, y0}', 'vy[4] = {y0, y0, y1, y0}', 'imm vertex 1 y1'),
+    @('r3_native_rt.cpp', 'const uint32_t vx[4] = {x0, x0, x1, x1}, vy[4] = {y0, y1, y1, y0};', 'const uint32_t vx[4] = {x0, x1, x1, x0}, vy[4] = {y0, y0, y1, y1};', 'imm vertex order (winding)'),
+    @('r3_native_rt.cpp', '            s.imm(0x1980, vy[v] << 16 | vx[v]);
+            s.imm(0x1984, 0x10000);', '            s.imm(0x1984, 0x10000);
+            s.imm(0x1980, vy[v] << 16 | vx[v]);', 'imm word order 1980 / 1984'),
+    @('r3_native_rt.cpp', 'for (uint32_t v = 0; v < 4; v++) {
+            s.imm(0x1C10, uf(', 'for (uint32_t v = 0; v < 3; v++) {
+            s.imm(0x1C10, uf(', 'imm 4th vertex (incl. the last quad)'),
+    @('r3_native_rt.cpp', 's.imm(0x1C18, uf(std::fmaf((float)vx[v], A[2], B[2])));', 's.imm(0x1C18, uf(std::fmaf((float)vx[v], A[0], B[0])));', 'imm 1C18 map (a2 / b2)')
 )
 $caught = 0; $total = 0; $rows = @()
 for ($k = 0; $k -lt $muts.Count; $k++) {

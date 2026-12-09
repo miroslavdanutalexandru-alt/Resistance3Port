@@ -32,7 +32,7 @@
  * moby\d_b440.txt / d_0c60.txt.
  */
 /*
- * Bucket 0x1A (NATIVE_RE �16f): 00BAE1C8 (OPD 0x00EF7BB0) = 00779E00(view 0x012C80A0, records, n), the screen-space
+ * Bucket 0x1A (NATIVE_RE §16f): 00BAE1C8 (OPD 0x00EF7BB0) = 00779E00(view 0x012C80A0, records, n), the screen-space
  * RT composite. Gate 0073F9A8(0x100): nothing unless [0x012B1FDC] & 2 and !([0x012B1FE0] & 0x100).
  * S = [[rec0+8]+0x10] (read before the n check). Prologue: 0310 / 0304 / 0A70 / 0A74 / 1FEC = 0 (00B7EFBC); the
  * surface 00B7DA10(0x012B2754); the viewport 00B7DBD8(1.0, 0.0, [S+0x48], x [S+0x20], y [S+0x24], w [S+0x30],
@@ -52,11 +52,24 @@
  * ([0x012B5210]: [0x00FCABEC]; e+0xF7: [0x00FCABF0]); its constants (memory only); unit 5 = e+0x104; FP; then one
  * immediate quad: 1714 x3 = 0, BEGIN QUADS, 4 x {1C10..1C1C = {fx a0 + b0, fy a1 + b1, fx a2 + b2, fy a3 + b3}
  * (vmaddfp), 1980 = fy << 16 | fx, 1984 = 0x10000} at (x0, y0), (x0, y1), (x1, y1), (x1, y0), fx / fy = the u16
- * (e+0xE0 / +0xE2 (+ e+0xE4 / +0xE6) - [S+0x20] / [S+0x24]), END. The vertex words are registers to the oracle: the
- * model leaves the last vertex in s.reg (judged at the next BEGIN).
+ * (e+0xE0 / +0xE2 (+ e+0xE4 / +0xE6) - [S+0x20] / [S+0x24]), END. The vertex words are imm= words of the draw (Ncs::imm,
+ * judged in order by word_oracle_r3).
  * The restore after the loop (0077AC5C..) follows the last draw: not modelled.
  * RE: tmp\audit\native\r3\rt1a\d779E00x.txt (lvlx / lvrx decoded), d00779740.txt, d00B7DBD8.txt, d00BAAE00.txt,
  * d00BAE0C8.txt, d00BAB4F4.txt, d0073F9A8.txt.
+ */
+/*
+ * Bucket 0x1C (NATIVE_RE §16g): OPD 0x00EF7BA0 = 0077AED0(records, n) directly (no thunk, no gate, n unused), the full-RT
+ * copy quad. S = [[rec0+8]+0x10], view = 0x012C80A0. 1FEC / 0310 / 0304 / 0A70 / 0A74 / 1FEC = 0; the surface of
+ * view+0x940 inline (00B7DA10's words); the viewport inline (lvlx S+0x20 / 24 / 30 / 34, vslw [0x00410C10],
+ * vmaddfp 0.5 [0x00410C14] + -0, vxor [0x00410C18]): 0A00 / 0A04 = w / h << 16 | x / y, 0394 = 0, 0398 = z [S+0x48],
+ * 0A20 / 0A24 = x / y + w / h * 0.5, 0A28 / 0A2C = 0, 0A30 = w * 0.5, 0A34 = -(h * 0.5), 0A38 = z, 0A3C = 0; the scissor
+ * 08C0 / 08C4 = w / h << 16 | x / y; c6 = {w / 2, h / 2, w / 2, h / 2}; (006E5780 is a no-op) c28 = 0; VP [0x00FE8800];
+ * formats(0, 0, 0); unit 0 = [view+0x9C8] (inline 1A00 / 1840 against the context's unit-0 cache gctx+0x1C); FP
+ * [0x00FCABF4]; 1714 x3 = 0, BEGIN QUADS, 4 x {1C10..1C1C = {0, 0, fx, fy}, 1980 = fy << 16 | fx (u16), 1984 =
+ * 0x10000} at (x, y), (x, y + h), (x + w, y + h), (x + w, y), END (imm= words). After it (not judged: the callback's last draw):
+ * 0A70 = 1, 0A74 = 1, the surface 0x012B25B0, the same viewport again, 1FEC = 1, 1FD8 = 1, [view+0x9C8] =
+ * view+0x994 (memory only). RE: tmp\audit\native\r3\rt1c\d77AED0.txt.
  */
 #include "r3_native_moby.h"
 #include <cmath>
@@ -313,15 +326,58 @@ bool rt_shadow_1a(ppu_context* ctx, uint32_t /*bucket*/, uint32_t recs, uint32_t
         const uint32_t ex = ld16(e + 0xE0), ey = ld16(e + 0xE2), ew = ld16(e + 0xE4), eh = ld16(e + 0xE6);
         const uint32_t x0 = (ex - x) & 0xFFFF, y0 = (ey - y) & 0xFFFF, x1 = (ex + ew - x) & 0xFFFF, y1 = (ey + eh - y) & 0xFFFF;
         s.reg[0x1714] = 0;
+        const uint32_t vx[4] = {x0, x0, x1, x1}, vy[4] = {y0, y1, y1, y0};
+        for (uint32_t v = 0; v < 4; v++) {
+            s.imm(0x1C10, uf(std::fmaf((float)vx[v], A[0], B[0])));
+            s.imm(0x1C14, uf(std::fmaf((float)vy[v], A[1], B[1])));
+            s.imm(0x1C18, uf(std::fmaf((float)vx[v], A[2], B[2])));
+            s.imm(0x1C1C, uf(std::fmaf((float)vy[v], A[3], B[3])));
+            s.imm(0x1980, vy[v] << 16 | vx[v]);
+            s.imm(0x1984, 0x10000);
+        }
         s.draw_arrays(8, nullptr, 0);
-        /* the last of the 4 vertices (x1, y0) stays in the registers */
-        s.reg[0x1C10] = uf(std::fmaf((float)x1, A[0], B[0]));
-        s.reg[0x1C14] = uf(std::fmaf((float)y0, A[1], B[1]));
-        s.reg[0x1C18] = uf(std::fmaf((float)x1, A[2], B[2]));
-        s.reg[0x1C1C] = uf(std::fmaf((float)y0, A[3], B[3]));
-        s.reg[0x1980] = y0 << 16 | x1;
-        s.reg[0x1984] = 0x10000;
     }
+    return true;
+}
+
+bool rt_shadow_1c(ppu_context* /*ctx*/, uint32_t /*bucket*/, uint32_t recs, uint32_t /*n*/, Ncs& s)
+{
+    const uint32_t view = RT_VIEW, S = ld32(ld32(recs + 8) + 0x10);
+    s.reg[0x1FEC] = 0; s.reg[0x0310] = 0; s.reg[0x0304] = 0; s.reg[0x0A70] = 0; s.reg[0x0A74] = 0;
+    const uint32_t x = ld32(S + 0x20), y = ld32(S + 0x24), w = ld32(S + 0x30), h = ld32(S + 0x34), sh = ld32(0x00410C10u) & 31;
+    const float k = fu(ld32(0x00410C14u)), wk = std::fmaf((float)w, k, -0.0f), hk = std::fmaf((float)h, k, -0.0f);
+    auto viewport = [&] {
+        s.reg[0x0A00] = w << sh | x; s.reg[0x0A04] = h << sh | y;
+        s.reg[0x0394] = 0; s.reg[0x0398] = ld32(S + 0x48);
+        s.reg[0x0A20] = uf((float)x + wk); s.reg[0x0A24] = uf((float)y + hk);
+        s.reg[0x0A28] = 0; s.reg[0x0A2C] = 0;
+        s.reg[0x0A30] = uf(wk); s.reg[0x0A34] = uf(hk) ^ ld32(0x00410C18u);
+        s.reg[0x0A38] = ld32(S + 0x48); s.reg[0x0A3C] = 0;
+    };
+    surface(s, view + 0x940);
+    viewport();
+    s.reg[0x08C0] = w << 16 | x; s.reg[0x08C4] = h << 16 | y;
+    s.cst(6, uf(wk), uf(hk), uf(wk), uf(hk));
+    s.cst(28, 0, 0, 0, 0);
+    s.vp(ld32(0x00FE8800u));
+    s.formats(0, 0, 0);
+    s.texture(0, ld32(view + 0x9C8));
+    s.fp(ld32(0x00FCABF4u));
+    s.reg[0x1714] = 0;
+    {
+        const float fx0 = (float)x, fy0 = (float)y, fx1 = fx0 + (float)w, fy1 = fy0 + (float)h;
+        const float px[4] = {fx0, fx0, fx1, fx1}, py[4] = {fy0, fy1, fy1, fy0};
+        const uint32_t pk[4] = {0, h << 16, h << 16 | (w & 0xFFFF), w & 0xFFFF};
+        for (uint32_t v = 0; v < 4; v++) {
+            s.imm(0x1C10, 0); s.imm(0x1C14, 0); s.imm(0x1C18, uf(px[v])); s.imm(0x1C1C, uf(py[v]));
+            s.imm(0x1980, pk[v]); s.imm(0x1984, 0x10000);
+        }
+    }
+    s.draw_arrays(8, nullptr, 0);
+    s.reg[0x0A70] = 1; s.reg[0x0A74] = 1;
+    surface(s, 0x012B25B0u);
+    viewport();
+    s.reg[0x1FEC] = 1; s.reg[0x1FD8] = 1;
     return true;
 }
 
