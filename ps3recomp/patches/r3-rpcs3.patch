@@ -65276,10 +65276,10 @@ index 0000000..a6698e9
 +extern "C" void port_shader_record_level(const char* level);
 diff --git a/rpcs3/Emu/RSX/port_rbattr.h b/rpcs3/Emu/RSX/port_rbattr.h
 new file mode 100644
-index 0000000..b398639
+index 0000000..6c51bfe
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_rbattr.h
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,324 @@
 +#pragma once
 +
 +// R3PORT: RSX readback attribution and the texture-miss readback avoidance (shared by the R2 and R3 ports).
@@ -65320,7 +65320,9 @@ index 0000000..b398639
 +// RSX_RT_GPU_REINTERPRET_CHECK (default 8): the first N such textures also run the readback and compare the bytes the
 +//   texture reads (logs "[rt-reint] check"); the readback result is used for those. So are the first 4 builds that
 +//   recopy a surface already copied for an earlier build (a bound surface drawn to since).
-+// RSX_RT_GPU_REINTERPRET_CHECK_EVERY (default 600, 0 = off): after those, also 1 in N builds.
++// RSX_RT_GPU_REINTERPRET_CHECK_EVERY (default 0 = off since 2026-12; 600 = the old default): after those, also 1 in N builds.
++//   Each check submits and waits for the GPU mid-frame (VKR3RtReinterpret.cpp) and then takes the readback path as well,
++//   a 3-10 ms hitch every 600 GPU-path calls during play; a check only logs (the texture is the same when it passes).
 +// RSX_ADS_RSX_LATE (default 0 since 2026-12, accuracy first: it serves an older image; 1 = the old default): for small (<= 256 KB) colour textures the reinterpret does not cover, whose readback would
 +//   wait for the GPU, every other frame the texture built from the previous frame's readback is used instead (never two
 +//   frames in a row, never for 0x30030000..0x304B0000, the light buffer / ADS blur region).
@@ -65399,7 +65401,7 @@ index 0000000..b398639
 +		bool attrib = true;
 +		bool reint = true;
 +		long check = 8;
-+		long check_every = 600;
++		long check_every = 0;
 +		bool late = true;
 +		bool narrow = true;
 +		bool neighbour = true;
@@ -65414,7 +65416,7 @@ index 0000000..b398639
 +			r.attrib = env_on("RSX_RB_ATTRIB", false); // diagnostics only: opt-in
 +			r.reint = env_on("RSX_RT_GPU_REINTERPRET", true);
 +			r.check = r.reint ? std::max(0L, env_int("RSX_RT_GPU_REINTERPRET_CHECK", 8)) : 0;
-+			r.check_every = r.reint ? std::max(0L, env_int("RSX_RT_GPU_REINTERPRET_CHECK_EVERY", 600)) : 0;
++			r.check_every = r.reint ? std::max(0L, env_int("RSX_RT_GPU_REINTERPRET_CHECK_EVERY", 0)) : 0;
 +			r.late = env_on("RSX_ADS_RSX_LATE", false);
 +			r.narrow = env_on("RSX_RT_NARROW_READ", true);
 +			r.neighbour = env_on("RSX_AV_NEIGHBOUR_SKIP", false);
