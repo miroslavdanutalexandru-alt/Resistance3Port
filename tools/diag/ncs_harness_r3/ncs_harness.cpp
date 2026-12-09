@@ -303,6 +303,8 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n)
     return true;
 }
 
+#include "ncs_harness_moby.inc"
+
 int main(int argc, char** argv)
 {
     if (argc < 3) { fprintf(stderr, "usage: ncs_harness <out dir> <EBOOT.elf>\n"); return 2; }
@@ -379,6 +381,7 @@ int main(int argc, char** argv)
         recs({{0, A, 0, 0, 0, 0, 0}, {2, B, 0, 1, 1, 0, 0}});
         ok &= run(k++, 0x02, 2);
     }
+    moby_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;
 }
