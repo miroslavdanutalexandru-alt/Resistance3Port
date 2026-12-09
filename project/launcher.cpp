@@ -960,6 +960,12 @@ static void register_test_options()
                "long idle waits (where spinning never helps) switch the spin off for the short hand-offs between jobs "
                "403 and 406 too, so they pay a Windows wake-up again. Only the timing changes. Off: one decision per lane.",
                "PORT_SPU_LR_SPIN_SITE", { {"Off", ""}, {"On", "1"} }, 0);
+    // spu_channels.c PORT_SPU_LR_SPIN_ADAPT=0 (test, default off): the hand-off spin skips the adaptive gate
+    add_option(SEC_PC, "t_lrspinalways", "Job hand-off spin on every wait  (performance test)",
+               "Needs Faster job hand-off. Normally a job thread whose waits are mostly long stops spinning before it "
+               "sleeps, and then its short hand-offs pay a Windows wake-up too. On: it spins on every hand-off wait. "
+               "Uses a little more CPU while jobs wait. Only the timing changes.",
+               "PORT_SPU_LR_SPIN_ADAPT", { {"Off", ""}, {"On", "0"} }, 0);
     // ppu_loader.cpp PPU_VEC_STORE_COH (default 1): stvx / dcbz on an SPU-reserved line wake the SPU like a scalar store
     add_option(SEC_PC, "t_vecstorecoh", "Vector stores wake waiting jobs  (accuracy)",
                "On the PS3 any store by the main processor to a memory line a processor job is watching tells that job "
