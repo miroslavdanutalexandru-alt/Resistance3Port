@@ -61,7 +61,8 @@ static inline __m256i g_shf_ap(const g_shf* s, __m256i a, __m256i b)
 /* float ops: spu_helpers.h fast path (clamped; identical with or without SPU_XF_RZ_TRUST under RZ).
  * PS3_SPU_ACCURATE_XFLOAT (default on): exponent-255 operands stay as they are
  * and each op is followed by the helpers' rare-lane guard (exact lane redo when
- * an operand or the result has |x| >= FLT_MAX), as the lifted spu_fa/fm/fma..;
+ * the result has |x| >= FLT_MAX, which any exponent-255 operand forces), as
+ * the lifted spu_fa/fm/fma..;
  * off: g_xf_in clamps them (old behaviour). */
 static inline __m256 g_xf_in(__m256i x) { return spu__xf8_in(x); }
 static inline __m256 g_xf_out(__m256 r)

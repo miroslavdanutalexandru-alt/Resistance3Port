@@ -425,6 +425,10 @@ void spu_coh_notify_write(uint32_t ea)
 volatile long long g_spu_coh_range_wakes = 0;
 volatile long long g_spu_coh_range_deferred = 0;
 
+/* spu_coh_notify_range mode: 2 = break the reservations (PORT_NOTIFY_ALL_WRITES=1), 1 = wake only
+ * (PORT_RSX_WRITE_WAKE, default), 0 = nothing (PORT_RSX_WRITE_WAKE=0, old). Set before any range is queued. */
+static int s_range_mode = -1;
+
 /* Under the lock-line lock. */
 static void coh_range_locked(uint32_t l0, uint32_t l1)
 {
@@ -433,6 +437,15 @@ static void coh_range_locked(uint32_t l0, uint32_t l1)
         if (!c || !c->resv_valid) continue;
         const uint32_t rl = c->resv_ea >> SPU_COH_LINE_SHIFT;
         if (rl < l0 || rl > l1) continue;
+        if (s_range_mode == 1) {
+            /* Wake only: the parked SPU re-runs its predicate, whose spu_resv_lost_poll compares the line
+             * with its GETLLAR snapshot and raises SPU_EVENT_LR only if the bytes changed. That is the
+             * check its PORT_SPU_SCHED_MS re-poll makes anyway, so the guest sees the same result,
+             * without the up-to-1 ms wait. The reservation itself is left alone. */
+            g_spu_coh_range_wakes++;
+            spu_ch_wake(c);
+            continue;
+        }
         SPU_EVENT_SET(c, SPU_EVENT_LR);
         c->resv_valid = 0;
         g_spu_lr_raise++;
@@ -501,15 +514,17 @@ static void coh_drain_pending_locked(void)
 
 void spu_coh_notify_range(uint32_t ea, uint32_t size)
 {
-    static int s_on = -1;
     if (!size || !s_coh_armed) return;
-    if (__builtin_expect(s_on < 0, 0)) {
-        /* Default off since 2026-11-17: the T1 retest brought back black ADS
-         * frames (22 label-77 double stores) with it on; 1 = on. */
+    if (__builtin_expect(s_range_mode < 0, 0)) {
+        /* Breaking the reservations is default off since 2026-11-17: the T1 retest brought back black ADS
+         * frames (22 label-77 double stores) with it on; PORT_NOTIFY_ALL_WRITES=1 = on. Otherwise
+         * PORT_RSX_WRITE_WAKE (default on, 0 = old): wake the SPUs parked on a written line so they
+         * re-check it now instead of at their next 1 ms re-poll ([spu-sched] "missed wakes"). */
         const char* e = getenv("PORT_NOTIFY_ALL_WRITES");
-        s_on = (e && e[0] == '1');
+        const char* w = getenv("PORT_RSX_WRITE_WAKE");
+        s_range_mode = (e && e[0] == '1') ? 2 : (w && w[0] == '0') ? 0 : 1;
     }
-    if (!s_on) return;
+    if (!s_range_mode) return;
     const uint64_t end = (uint64_t)ea + size;
     const uint32_t l0 = ea >> SPU_COH_LINE_SHIFT;
     const uint32_t l1 = (uint32_t)((end > 0x100000000ull ? 0xFFFFFFFFull : end - 1) >> SPU_COH_LINE_SHIFT);
