@@ -926,11 +926,15 @@ int main(int argc, char** argv)
     if (const char* pd = getenv("PORT_PERF_DIAG"); pd && *pd && *pd != '0') {
         static const char* const k_diag[] = { "PORT_HITCH_LOG", "SPU_JOB_TIMING", "PORT_SPU_SCHED_STATS", "R2_RSX_PROF",
                                               "RSX_GPU_TIME", "PORT_FRAMETIME", "PORT_SPU_WAIT_STATS",
-                                              "R3_NATIVE_JOBS_STATS", "R3_JOBWAIT_HELP_STATS" };
+                                              "R3_NATIVE_JOBS_STATS", "R3_JOBWAIT_HELP_STATS",
+                                              /* rsx::thread busy vs wait per frame in the [hitch] 5 s line, and every
+                                               * long flip split ("[hitch] rsx flip": decode, state, ... vs fifo-idle /
+                                               * label / gpu-wait), next to the [spu-jobs] lines: RSX decode vs SPU limit */
+                                              "PORT_HITCH_RSX_SPLIT" };
         for (const char* k : k_diag)
             if (!(getenv(k) && *getenv(k))) _putenv_s(k, "1");
         fprintf(stderr, "[perf-diag] PORT_PERF_DIAG=1: hitch/spike + wait sites, SPU job timing, SPU sched stats, "
-                        "renderer profiler, GPU time, frame-time report (+ R3: SPU wait stats, native-job and "
+                        "renderer profiler, GPU time, frame-time report (+ R3: rsx::thread busy/wait split, SPU wait stats, native-job and "
                         "job-wait-help counters)\n");
     }
     port_cpu_profile_init();
