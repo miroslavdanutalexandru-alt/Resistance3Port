@@ -1,4 +1,4 @@
-# Offline NCS harness for R3 (NATIVE_RE 14): extract the lifted tie pre-pass, build ncs_harness.exe, run it on the
+# Offline NCS harness for R3 (NATIVE_RE 14): extract the lifted tie pre-pass and sky callbacks, build ncs_harness.exe, run it on the
 # game image + synthetic data, check with word_oracle_r3.py. Nothing here boots the game or touches the build tree;
 # outputs go to tools\diag\ncs_harness_r3\gen\ and out\.
 # usage: run_harness.ps1 [-Elf <EBOOT.elf>] [-NoExtract] [-Src <model source dir>]
@@ -19,7 +19,7 @@ if (-not $Elf) {
 }
 if (-not $Elf) { throw 'EBOOT.elf not found (pass -Elf)' }
 if (-not $NoExtract -or -not (Test-Path "$gen\lifted.cpp")) {
-    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0
+    python "$here\extract_lifted.py" "$root\recompiled" "$gen\lifted.cpp" 007867A0 0076DDE0 0076E4EC 0076EE18 0076F190
     if ($LASTEXITCODE) { throw 'extract failed' }
 }
 $inc = "-I`"$root\recompiled`" -I`"$root\project`" -I`"$root\ps3recomp\runtime\ppu`" -I`"$root\ps3recomp\include`""
@@ -34,8 +34,9 @@ cd /d "$gen"
 $(if ($relift) { "clang-cl $flags $inc /c `"$gen\lifted.cpp`" /Fo`"$lobj`" || exit /b 1" })
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native.cpp" /Fo"$gen\r3_native.obj" || exit /b 1
 clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_tie.cpp" /Fo"$gen\r3_native_tie.obj" || exit /b 1
+clang-cl $flags -I"$Src" $inc /c "$Src\r3_native_sky.cpp" /Fo"$gen\r3_native_sky.obj" || exit /b 1
 clang-cl $flags $inc /c "$here\ncs_harness.cpp" /Fo"$gen\ncs_harness.obj" || exit /b 1
-clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
+clang-cl /nologo "$gen\ncs_harness.obj" "$gen\r3_native.obj" "$gen\r3_native_tie.obj" "$gen\r3_native_sky.obj" "$lobj" /Fe"$gen\ncs_harness.exe" || exit /b 1
 "@ | Set-Content -Encoding ascii $bat
 & $env:ComSpec /c "`"$bat`"" 2>&1 | Tee-Object "$gen\build.log" | Select-Object -Last 30
 if ($LASTEXITCODE) { throw "harness build failed ($gen\build.log)" }

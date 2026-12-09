@@ -74,6 +74,10 @@ void r3nv_push_run(uint32_t, const struct r3nv_ndraw*, uint32_t n) { g_nrec += n
 void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd);
 }
 void func_007867A0(ppu_context* ctx);
+void func_0076DDE0(ppu_context* ctx);
+void func_0076E4EC(ppu_context* ctx);
+void func_0076EE18(ppu_context* ctx);
+void func_0076F190(ppu_context* ctx);
 
 /* ------------------------------------------------------------------ the game image (PT_LOAD segments of EBOOT.elf) */
 static std::vector<uint8_t> g_elf;
@@ -260,16 +264,16 @@ static void rec_out(uint32_t t, const std::vector<uint32_t>& head, const std::st
     g_bin += tail;
 }
 
-static bool run(uint32_t k, uint32_t bucket, uint32_t n)
+static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, void (*fn)(ppu_context*) = func_007867A0)
 {
     g_frame = k;
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
-    ctx.gpr[1] = STACK; ctx.gpr[2] = R32(OPD + 4); ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x2E000000;
-    r3nv_run(&ctx, 1, bucket, OPD);
+    ctx.gpr[1] = STACK; ctx.gpr[2] = R32(opd + 4); ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x2E000000;
+    r3nv_run(&ctx, 1, bucket, opd);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
-    func_007867A0(&g);
+    fn(&g);
     while (g_trampoline_fn) { auto f = g_trampoline_fn; g_trampoline_fn = nullptr; f(&g); }
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
@@ -291,7 +295,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n)
     g_bin.clear();
     const uint32_t hd[5] = {0x44463252u, 1, k, 0, 0};
     g_bin.append((const char*)hd, 20);
-    rec_out(1, {1, bucket, OPD, 0x007867A0u, RECS, n, put0, 1}, "");
+    rec_out(1, {1, bucket, opd, R32(opd), RECS, n, put0, 1}, "");
     for (uint32_t fl = 1; fl <= 2; fl++) rec_out(4, {put0, put1, fl, bucket, 1, 0}, fl == 1 ? data : late);
     char path[600];
     snprintf(path, sizeof path, "%s\\fifodiff_f%06u.bin", g_dir, k);
@@ -378,6 +382,99 @@ int main(int argc, char** argv)
         inst(0, false, 0, 0, 4); inst(1, false, 0, 8, 4);
         recs({{0, A, 0, 0, 0, 0, 0}, {2, B, 0, 1, 1, 0, 0}});
         ok &= run(k++, 0x02, 2);
+    }
+    /* ---- sky, buckets 0x32-0x37 (r3_native_sky.cpp), frames 500-599 */
+    k = 500;
+    struct SkyItem { uint32_t first, cnt; bool tex0; uint64_t key; uint32_t t8, t9; };
+    enum : uint32_t { SKYDAT = 0x20800000, ITEMS = 0x20810000, SKYM = 0x20820000, KEYS = 0x20830000, KFPS = 0x20831000 };
+    /* sky = 0x012C5C60 (dat, +4 dome vertices, +0x10 f1, +0x28 / +0x40 layers, +0x90 c42, +0xA0.. FP patch rows);
+       FP table [0x14C..0x15C], VP table [0x68..0x70], formats [0x00CF5848..54], the item FP lookup 0x012B6500 +0x20 / 60 / 64 */
+    auto sky_setup = [&](uint32_t dome_slots, uint32_t cloud_slots, uint32_t item_slots, uint32_t add_slots) {
+        const uint32_t sky = 0x012C5C60;
+        W32(sky, SKYDAT); W32(sky + 4, 0x00410000);
+        W32(sky + 0x10, 0x3FF40000); W32(sky + 0x14, 0);   /* 1.25 */
+        for (uint32_t j = 0; j < 6; j++) { const double d = 0.5 + 0.25 * j; uint64_t u; memcpy(&u, &d, 8); W32(sky + 0x28 + 8 * j, (uint32_t)(u >> 32)); W32(sky + 0x2C + 8 * j, (uint32_t)u); }
+        for (uint32_t w = 0; w < 0x80 / 4 + 0x20; w++) W32(sky + 0x90 + 4 * w, fbits(0.0625f * w - 1.0f));
+        for (uint32_t w = 0; w < 0x40; w++) W32(SKYDAT + 0x60 + 4 * w, fbits(0.2f + 0.1f * w));
+        W32(SKYDAT + 0xE8, texd(40)); W32(SKYDAT + 0xEC, texd(41)); W32(SKYDAT + 0xF0, texd(42));
+        W32(SKYDAT + 0xF8, 0x00420000); W32(SKYDAT + 0xFC, 0x80430000);
+        W32(0x00FCAA40 + 0x14C, fpobj(8, dome_slots)); W32(0x00FCAA40 + 0x150, fpobj(9, cloud_slots));
+        W32(0x00FCAA40 + 0x154, fpobj(10, cloud_slots ? 0 : 7)); W32(0x00FCAA40 + 0x158, fpobj(11, item_slots));
+        W32(0x00FCAA40 + 0x15C, fpobj(12, add_slots));
+        static const uint32_t ids_s[2] = {50, 51}, ids_t[1] = {60};
+        W32(0x00FE8400 + 0x68, vpobj(5, 5, 2, ids_s)); W32(0x00FE8400 + 0x6C, vpobj(6, 6, 1, ids_t)); W32(0x00FE8400 + 0x70, vpobj(7, 4, 0, ids_t));
+        /* vertex formats {index, type, size, stride}: the dome table, the item table */
+        const uint32_t tA = VATAB + 0x100, tB = VATAB + 0x140;
+        W32(0x00CF584C, tA); W32(0x00CF5848, 4); W32(0x00CF5854, tB); W32(0x00CF5850, 4);
+        static const uint8_t ia[4] = {0, 1, 2, 8}, ib[4] = {0, 2, 3, 9};   /* dome mask 3: index 2 / 8 off */
+        for (uint32_t j = 0; j < 4; j++) {
+            W8(tA + 4 * j, ia[j]); W8(tA + 4 * j + 1, 2 + j); W8(tA + 4 * j + 2, 3 + (j & 1)); W8(tA + 4 * j + 3, 0x20);
+            W8(tB + 4 * j, ib[j]); W8(tB + 4 * j + 1, 5 - j); W8(tB + 4 * j + 2, 2); W8(tB + 4 * j + 3, 0x18);
+        }
+        /* item FP lookup: keys 0x1111.. / 0x2222.. / 0x3333.., FPs fixed / patched (0x15 slots: 0x13 and 0x14) / fixed */
+        W32(0x012B6560, KEYS); W32(0x012B6564, 3); W32(0x012B6520, KFPS);
+        for (uint32_t j = 0; j < 3; j++) {
+            W32(KEYS + 8 * j, 0x11111111u * (j + 1)); W32(KEYS + 8 * j + 4, 0xA0000000u + j);
+            W32(KFPS + 16 * j, fpobj(13 + j, j == 1 ? 0x15 : 0));
+        }
+    };
+    auto sky_mat = [&](uint32_t i, bool blend) {
+        const uint32_t m = SKYM + 0x100 * i;
+        for (uint32_t w = 0; w < 16; w++) W32(m + 4 * w, fbits(0.03125f * (w + 1) + i));
+        W32(m + 0x40, blend ? 1 : 0);
+        return m;
+    };
+    auto sky_recs = [&](const std::vector<SkyItem>& v) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const uint32_t it = ITEMS + (uint32_t)i * 0x40, r = RECS + (uint32_t)i * 0x10;
+            W32(it, v[i].first); W16(it + 4, v[i].cnt); W32(it + 8, v[i].tex0 ? texd(44 + (uint32_t)i % 3) : 0);
+            W32(it + 0x20, v[i].t8); W32(it + 0x24, v[i].t9);
+            W32(it + 0x28, (uint32_t)(v[i].key >> 32)); W32(it + 0x2C, (uint32_t)v[i].key);
+            W16(r, 2); W16(r + 2, 0x123); W32(r + 4, it); W32(r + 8, sky_mat((uint32_t)i, false));
+        }
+    };
+    const uint64_t K1 = 0x11111111A0000000ull, K2 = 0x22222222A0000001ull, K3 = 0x33333333A0000002ull, KX = 0x44444444ull;
+    /* 500: dome, fixed FP (08E4 predicted); 501: dome, FP with slots 6.. patched (08E4 UNPREDICTED), unit 5 bound */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); sky_setup(v ? 8 : 0, 0, 0, 0);
+        W32(RECS + 8, sky_mat(0, false));
+        ok &= run(k++, 0x32, 1, 0x00EF7B68, func_0076DDE0);
+    }
+    /* 502: clouds with blend ([m+0x40] != 0), fixed FP, unit 5 already cached (no write); 503: clouds without blend,
+       the +0x154 FP patched */
+    for (uint32_t v = 0; v < 2; v++) {
+        Opt o; fresh(o); sky_setup(0, v ? 0 : 0, 0, 0);
+        if (v) W32(0x00FCAA40 + 0x154, fpobj(10, 9));
+        else W32(GCTX + 0x1C + 4 * 5, R32(SKYDAT + 0xEC));
+        W32(RECS + 8, sky_mat(0, v == 0));
+        ok &= run(k++, 0x35, 1, 0x00EF7B70, func_0076E4EC);
+    }
+    const std::vector<SkyItem> mix = {
+        {0x1000, 0x30, true, 0, 0, 0},                 /* no item FP */
+        {0x2000, 0x150, true, K1, texd(50), texd(51)}, /* item FP (fixed) + units 8 / 9; >256 indices */
+        {0x3000, 0x24, false, 0, 0, 0},                /* sky FP rebound; tex 0 = 0 */
+        {0x4000, 0x60, true, K2, texd(50), 0},         /* patched item FP (0x13 / 0x14), unit 8 again (disabled since) */
+        {0x5000, 0, true, K3, 0, texd(52)},            /* 0 indices, unit 9 only */
+        {0x6000, 0x100, true, KX, texd(53), 0},        /* key not in the table: no item FP (t8 ignored) */
+        {0x7000, 0x101, true, K1, 0, 0},               /* item FP, no units */
+    };
+    /* 504 / 505: items 0x33 / 0x36 (fixed sky FP), 506 / 507: items 0x34 / 0x37 (slot 5 patched, then fixed) */
+    for (uint32_t v = 0; v < 4; v++) {
+        Opt o; fresh(o); sky_setup(0, 0, v == 1 ? 3 : 0, v == 2 ? 6 : 0);
+        sky_recs(mix);
+        const bool add = v >= 2;
+        ok &= run(k++, add ? (v == 2 ? 0x34 : 0x37) : (v == 0 ? 0x33 : 0x36), (uint32_t)mix.size(),
+                  add ? 0x00EF7B80 : 0x00EF7B78, add ? func_0076F190 : func_0076EE18);
+    }
+    /* 508: item FP with units 0 / 8 / 9 already cached (no texture writes, nothing UNPREDICTED), then a record without
+       one on the same unit-0 texture: its draw judges the unit 8 / 9 disables (1B0C / 1B2C = 0) */
+    {
+        Opt o; fresh(o); sky_setup(0, 0, 0, 0);
+        const std::vector<SkyItem> v = {{0x1000, 0x40, true, K1, texd(54), texd(55)}, {0x1100, 0x40, true, 0, 0, 0}};
+        sky_recs(v);
+        W32(ITEMS + 0x40 + 8, R32(ITEMS + 8));
+        W32(GCTX + 0x1C, R32(ITEMS + 8)); W32(GCTX + 0x1C + 4 * 8, texd(54)); W32(GCTX + 0x1C + 4 * 9, texd(55));
+        ok &= run(k++, 0x33, 2, 0x00EF7B78, func_0076EE18);
     }
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
     return ok && !g_bad ? 0 : 1;

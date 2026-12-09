@@ -71,6 +71,8 @@ struct Ncs {
         if (tex[unit] == t) return;
         tex[unit] = t;
         unp = true;
+        for (uint32_t m = 0x1A00 + 0x20 * unit; m < 0x1A20 + 0x20 * unit; m += 4) reg.erase(m);   /* a modelled disable */
+        reg.erase(0x1840 + 4 * unit);
     }
 
     /* 007E6AD8(gctx, tab, n, mask): 1740 + 4 * i = format for the masked entries, then 2 for ((old | 7) & ~new) */
@@ -137,6 +139,9 @@ struct Ncs {
 
     /* one guest draw: DRAW_INDEX_ARRAY of cnt indices from first (deferred: the range is patched in later) */
     void draw(uint32_t first, uint32_t cnt, bool deferred);
+    /* one guest DRAW_ARRAYS draw: SET_BEGIN_END(prim), the raw 0x1814 words (first = w & 0xFFFFFF, count = (w >> 24) + 1) */
+    void draw_arrays(uint32_t prim, const uint32_t* w, uint32_t nw);
+    void finish_draw(Draw& d, uint32_t flags, uint32_t first, uint32_t cnt);
     std::string text() const;   /* the "d K ..." lines */
     void finish();              /* events into the records */
 };
@@ -145,5 +150,9 @@ struct Ncs {
 typedef bool (*family_fn)(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 
 bool tie_prepass(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);   /* r3_native_tie.cpp */
+bool sky_dome(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);      /* r3_native_sky.cpp */
+bool sky_clouds(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool sky_items(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
+bool sky_items_add(ppu_context* ctx, uint32_t bucket, uint32_t recs, uint32_t n, Ncs& s);
 
 } // namespace r3nv
