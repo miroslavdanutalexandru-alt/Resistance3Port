@@ -120,6 +120,7 @@ static bool mb_run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd, void (
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.gpr[1] = STACK; ctx.gpr[2] = R32(opd + 4); ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x2E000000;
+    px_begin();
     r3nv_run(&ctx, 1, bucket, opd);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
@@ -128,6 +129,7 @@ static bool mb_run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd, void (
     const uint32_t put1 = R32(GCTX + 8);
     if (put1 < put0 || put1 > FIFO_END) { fprintf(stderr, "harness: frame %u: bad put %08X\n", k, put1); return false; }
     std::string data((const char*)vm_base + put0, put1 - put0);
+    px_end(k, put0, put1, data);   /* no deferred draws in the moby passes: the late copy is the FIFO */
     g_bin.clear();
     const uint32_t hd[5] = {0x44463252u, 1, k, 0, 0};
     g_bin.append((const char*)hd, 20);
@@ -144,7 +146,93 @@ static bool mb_run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd, void (
     return true;
 }
 
+/* ---- the main pass 007D37A4 (bucket 0x2A, OPD 0x00EF7CF8), frames 612+ */
+enum : uint32_t { MM_BLK = 0x20C00000, MM_TAB = 0x20C80000 };
+
+/* the prebuilt block 8 (007E8938(8)): 64 packets of 0x20 (7 words) for 007E8A0C, the CALL code at +0x800 */
+static void mm_block(uint32_t bi = 8)
+{
+    const uint32_t blk = MM_BLK + (bi - 8) * 0x1000;
+    W32(0x012D81C0 + 8 * bi, blk); W16(0x012D81C4 + 8 * bi, 0x200);
+    for (uint32_t q = 0; q < 64; q++) {
+        const uint32_t p = blk + q * 0x20;
+        if (q & 1) {
+            const uint32_t w[7] = {hdr(0x0A78, 1), 0x100 + q, hdr(0x0310, 2), q & 2 ? 1u : 0u, 0x80030000u | q, hdr(0x1D7C, 1), 0xFFFF0000u | (q << 4)};
+            for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
+        } else {
+            /* block 9 (blended) packets skip c10, so the prologue's nudged c[10] reaches the draws */
+            const uint32_t cid = bi == 9 ? 11 + (q >> 1) % 7 : 10 + (q >> 1) % 8;
+            const uint32_t w[7] = {hdr(0x1EFC, 5), cid, fbits(0.5f * q + bi), fbits(1.5f), fbits(-2.0f * q), fbits(0.125f * q), hdr(0x0100, 0)};
+            for (uint32_t j = 0; j < 7; j++) W32(p + 4 * j, w[j]);
+        }
+    }
+    uint32_t a = blk + 0x800;
+    auto put = [&](uint32_t v) { W32(a, v); a += 4; };
+    put(hdr(0x1E9C, 1)); put(0x30 + bi);
+    put(hdr(0x0B80, 12)); for (uint32_t w = 0; w < 12; w++) put(0x40001C6Cu + w * 0x01010101u + bi);
+    put(hdr(0x1EA0, 1)); put(0x30 + bi);
+    put(hdr(0x1FF0, 2)); put(0x0000FF07u); put(0x00003FE3u);
+    put(hdr(0x1EF8, 1)); put(1);
+    put(hdr(0x1EFC, 5)); put(30); for (uint32_t j = 0; j < 4; j++) put(fbits(0.75f * j + 2));
+    put(hdr(0x0A7C, 1)); put(0x31);
+    put(0x00020000u);
+}
+
+/* the main-pass tables on top of mb_common(): FP table 0x00FCAA40 [0x1C2 + p4] / [0x242 + p4] (fixed or ring FPs),
+   unit 5 / 6 / 13 sources, material +0x24..0x2C (c[20]), +0x40 (units 7 / 15 index), cfab8's 0x012CAB00 flags */
+static void mm_setup(bool ring)
+{
+    mm_block(8); mm_block(9);
+    for (uint32_t i = 0; i < 0x140; i++) {
+        const uint32_t kk = 6 + (i * 7) % 11;
+        W32(0x00FCAA40 + 4 * (0x1C2 + i), fpobj(kk, ring && (kk & 1) ? 12 : 0, false));
+    }
+    W32(0x012C8A68, texd(61)); W32(0x012C5E34, texd(62));
+    for (uint32_t w = 0; w < 8; w++) W32(0x012B2914 + 4 * w, 0x66660000u + w);
+    for (uint32_t m = 0; m < 10; m++) {
+        const uint32_t a = R32(0x012B6500) + m * 0x80;
+        W32(a + 0x24, fbits(1.0f + 0.5f * m)); W32(a + 0x28, fbits(0.75f - 0.125f * m)); W32(a + 0x2C, fbits(0.3f * m));
+        W32(a + 0x40, m % 4);
+        if (m == 4 || m == 7) W8(a + 0x23, (m & 2) | 0x10);
+    }
+    W32(0x012CAB00, 0);
+    /* formats by mesh[0xD] = 2 / 3 for 007D4220 ([0x00CF5884 + 8k] / [0x00CF5880 + 8k]) */
+    W32(0x00CF5894, VATAB + 0x80); W32(0x00CF5890, 2); W32(0x00CF589C, VATAB + 0xC0); W32(0x00CF5898, 7);
+    for (uint32_t j = 0; j < 8; j++) { W8(VATAB + 0x80 + 4 * j, j * 5 % 16); W8(VATAB + 0x81 + 4 * j, 2); W8(VATAB + 0x82 + 4 * j, 1 + j % 4); W8(VATAB + 0x83 + 4 * j, 0x08 + 4 * j); }
+    for (uint32_t j = 0; j < 8; j++) { W8(VATAB + 0xC0 + 4 * j, 15 - j); W8(VATAB + 0xC1 + 4 * j, 1 + j % 3); W8(VATAB + 0xC2 + 4 * j, 3); W8(VATAB + 0xC3 + 4 * j, 0x10 + 2 * j); }
+    for (uint32_t j = 0; j < 8; j++) for (uint32_t w = 0; w < 4; w++) W32(MM_TAB + 0x10 * j + 4 * w, fbits(0.5f + 0.25f * j - 0.125f * w));
+}
+
+/* object k for the main pass: mb_obj plus +4 bits (0x8000 swap, 0x2000 lit path, 0x1800 unit 13, 0x200 table index),
+   +8 the c[20] scale table, +0xC unit 4, +0x20 / +0x24 units 7 / 15 bases, +0x2C c[21].y scale, +0x30 / +0x3C */
+static uint32_t mm_obj(uint32_t k, uint32_t inst, uint32_t f4, int32_t skin, uint32_t t7, uint32_t t15, float f30 = -1.0f, float f3c = -1.0f)
+{
+    const uint32_t w = mb_obj(k, inst, false, skin);
+    W16(w + 4, f4);
+    W32(w + 8, MM_TAB + 0x10 * (k % 3));
+    W32(w + 0xC, texd(70 + k % 3));
+    W32(w + 0x20, t7); W32(w + 0x24, t15);
+    W32(w + 0x2C, fbits(1.25f + 0.5f * k));
+    W32(w + 0x30, fbits(f30)); W32(w + 0x3C, fbits(f3c));
+    return w;
+}
+
+struct MmRec { uint32_t f, mesh, lod, obj, c; };
+
+static void mm_recs(const std::vector<MmRec>& v)
+{
+    for (size_t i = 0; i < v.size(); i++) {
+        const uint32_t r = RECS + (uint32_t)i * 0x10;
+        W16(r, 3); W16(r + 2, v[i].f << 12 | 0x9A);
+        W32(r + 4, v[i].mesh | v[i].lod);
+        W32(r + 8, v[i].obj);
+        W32(r + 0xC, v[i].c);
+    }
+}
+
 void func_007D1BF8(ppu_context* ctx);
+void func_007D37A4(ppu_context* ctx);
+void func_007D4220(ppu_context* ctx);
 
 template <class Fresh> static void moby_frames(Fresh fresh, bool& ok)
 {
@@ -275,5 +363,155 @@ template <class Fresh> static void moby_frames(Fresh fresh, bool& ok)
         const uint32_t WA = mb_obj(0, IA, false, -1), WB = mb_obj(1, IB, true, -1);
         mb_recs({{9, MA, 0, WA}, {1, MB, 0, WA}, {8, MA, 0, WB}, {1, MB, 0, WB}}, 0);
         ok &= mb_run(k++, 0x08, 4, OPD_PRE, func_007D1BF8);
+    }
+    enum : uint32_t { OPD_MAIN = 0x00EF7CF8 };
+    k = 612;
+    /* 612: flags 0 / 2 / 4 / 6 (formats 0x00CF5884 / 0x00CF588C), material changes and repeats (c21 / c22 / units 0-3 /
+       183C), p4 & 6 with and without the unit-7 base (units 7 / 15, the 0x242 FP column), the unit-13 toggle (0x1800),
+       c[20] re-sent only past 1e-4 (+0x23 bit 0x10: no scale), location bit changes, packets by (+0xC >> 2) | mesh[0xD] */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24), MB = mb_mesh(1, 1, 0, false, 1, 2, 0x60),
+                       MC = mb_mesh(2, 4, 0, false, 0, 3, 0x30), MD = mb_mesh(3, 2, 0, false, 1, 1, 0x100);
+        const uint32_t IA = mb_inst(0, true, false), IB = mb_inst(1, false, true), IC = mb_inst(2, true, true);
+        const uint32_t WA = mm_obj(0, IA, 0x0123, -1, 0, 0), WB = mm_obj(1, IB, 0x0923, -1, texd(80), 0),
+                       WC = mm_obj(2, IC, 0x0323, -1, texd(81), texd(82)), WD = mm_obj(3, IA, 0x1123, -1, texd(83), texd(84));
+        mm_recs({{0, MA, 0, WA, 0x00000000}, {0, MA, 0, WA, 0x00000004}, {2, MB, 0, WB, 0x00000046}, {2, MB, 1, WB, 0x000000F2},
+                 {4, MC, 0, WC, 0x00000082}, {4, MC, 0, WC, 0x00000003}, {6, MD, 0, WD, 0x00000014}, {0, MA, 2, WC, 0x00000006},
+                 {2, MD, 0, WA, 0x000000E0}, {0, MB, 0, WD, 0x00000002}, {4, MA, 1, WB, 0x0000001C}});
+        ok &= mb_run(k++, 0x2A, 11, OPD_MAIN, func_007D37A4);
+    }
+    /* 613: gate closed (0A6C kept, 0A70 = 1, unit 6 0x012B2220), ring FPs, f30 / f3c != -1 (always re-sent), the
+       0x200 table index (mesh +0x28), viewport swap objects, bit 0x10 materials, a cull change chain */
+    {
+        Opt o; o.gate = false; fresh(o); mb_common(2); mm_setup(true);
+        const uint32_t MA = mb_mesh(0, 7, 0, false, 0, 0, 0x24), MB = mb_mesh(1, 3, 0, false, 1, 4, 0x41), MC = mb_mesh(2, 6, 0, false, 0, 2, 0x50);
+        W8(MA + 0x28, 3); W8(MB + 0x28, 5); W8(MC + 0x28, 1);
+        const uint32_t IA = mb_inst(0, true, false), IB = mb_inst(1, true, false);
+        const uint32_t WA = mm_obj(0, IA, 0x8323, -1, texd(85), 0, 2.0f), WB = mm_obj(1, IB, 0x0200, -1, 0, 0),
+                       WC = mm_obj(2, IA, 0x9A00, -1, texd(86), texd(87), -1.0f, 0.5f);
+        mm_recs({{0, MA, 0, WA, 0x00000002}, {0, MA, 0, WA, 0x00000002}, {2, MB, 0, WB, 0x00000004}, {2, MC, 0, WC, 0x00000006},
+                 {0, MB, 1, WC, 0x00000000}, {4, MA, 0, WB, 0x00000010}, {6, MC, 2, WA, 0x00000016}});
+        ok &= mb_run(k++, 0x2A, 7, OPD_MAIN, func_007D37A4);
+    }
+    /* 614: flags & 8 at the third record (007D2998, lighting): unsupported */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0);
+        mm_recs({{0, MA, 0, WA, 0}, {2, MA, 0, WA, 4}, {8, MA, 0, WA, 0}});
+        ok &= mb_run(k++, 0x2A, 3, OPD_MAIN, func_007D37A4);
+    }
+    /* 615: an object with W+4 bit 0x2000 (007CFAB8's lit path): unsupported */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0), WB = mm_obj(1, mb_inst(1, true, false), 0x2123, -1, 0, 0);
+        mm_recs({{0, MA, 0, WA, 0}, {0, MA, 0, WB, 0}});
+        ok &= mb_run(k++, 0x2A, 2, OPD_MAIN, func_007D37A4);
+    }
+    /* 616: no records: prologue + epilogue */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        mm_recs({});
+        ok &= mb_run(k++, 0x2A, 0, OPD_MAIN, func_007D37A4);
+    }
+    /* 617: FIFO room under 0x8000 at the start: stop before the first record, epilogue only */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        W32(0x012D70A4, FIFO + 0x6000);
+        const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, texd(80), 0);
+        mm_recs({{0, MA, 0, WA, 6}});
+        ok &= mb_run(k++, 0x2A, 1, OPD_MAIN, func_007D37A4);
+    }
+    /* 618: c[20] at the threshold: bit 0x10 materials whose +0x24 is 1.0 + 2^-14 (|d| 6.1e-5: kept), 1.0 + 2^-13
+       (1.2e-4: re-sent), then back, then +0x24 = 1 + 2^-13 + 2^-15 (within 1e-4 of the last sent, 1.5e-4 from 1.0: kept); units 7 / 15 bound at entry then released by the epilogue ([0x012CAB00] flags
+       set from an earlier run) */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        const uint32_t m4 = R32(0x012B6500) + 4 * 0x80, m7 = R32(0x012B6500) + 7 * 0x80;
+        W32(m4 + 0x24, fbits(1.0f + 1.0f / 16384)); W32(m4 + 0x28, fbits(1.0f)); W32(m4 + 0x2C, fbits(1.0f - 1.0f / 32768));
+        W32(m7 + 0x24, fbits(1.0f + 1.0f / 8192)); W32(m7 + 0x28, fbits(1.0f)); W32(m7 + 0x2C, fbits(1.0f)); const uint32_t m5 = R32(0x012B6500) + 5 * 0x80; W8(m5 + 0x23, 0x10); W32(m5 + 0x24, fbits(1.0f + 1.0f / 8192 + 1.0f / 32768)); W32(m5 + 0x28, fbits(1.0f)); W32(m5 + 0x2C, fbits(1.0f));
+        W32(0x012CAB00, 3); W32(GCTX + 0x1C + 4 * 15, texd(63));
+        const uint32_t MA = mb_mesh(0, 4, 0, false, 0, 1, 0x24), MB = mb_mesh(1, 7, 0, false, 1, 2, 0x30), MC = mb_mesh(2, 5, 0, false, 0, 3, 0x40);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0);
+        mm_recs({{0, MA, 0, WA, 0}, {0, MB, 0, WA, 0}, {0, MA, 0, WA, 0}, {0, MB, 0, WA, 0}, {0, MC, 0, WA, 0}, {0, MA, 0, WA, 0}});
+        ok &= mb_run(k++, 0x2A, 6, OPD_MAIN, func_007D37A4);
+    }
+    /* ---- the blended pass 007D4220 (bucket 0x3C, OPD 0x00EF7D00), frames 630+ */
+    enum : uint32_t { OPD_BL = 0x00EF7D00 };
+    k = 630;
+    const uint32_t VW = CFG2 + 0x180 + 0x38;   /* c[10].w: the nudged view word */
+    /* 630: c[10].w = 4096 (w - 1e-4 rounds back: the doubling loop), formats by mesh[0xD] 0-3, alpha (+0xC >> 8) 0 /
+       0x80 / 0xFF / 0x100, c[20] past 1e-4 in xyz or alpha, units 7 / 15 on the 0x262 column, unit 13, locations,
+       packets ((+0xC >> 2) & 6) + mesh[0xD] */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        W32(VW, fbits(4096.0f));
+        const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24), MB = mb_mesh(1, 1, 0, false, 1, 2, 0x60),
+                       MC = mb_mesh(2, 4, 0, false, 2, 3, 0x30), MD = mb_mesh(3, 2, 0, false, 3, 1, 0x100);
+        const uint32_t IA = mb_inst(0, true, false), IB = mb_inst(1, false, true), IC = mb_inst(2, true, true);
+        const uint32_t WA = mm_obj(0, IA, 0x0123, -1, 0, 0), WB = mm_obj(1, IB, 0x0923, -1, texd(80), 0),
+                       WC = mm_obj(2, IC, 0x0323, -1, texd(81), texd(82)), WD = mm_obj(3, IA, 0x1123, -1, texd(83), texd(84));
+        mm_recs({{0, MA, 0, WA, 0x00000000}, {0, MA, 0, WA, 0x00008004}, {0, MB, 0, WB, 0x0000FF46}, {0, MB, 1, WB, 0x0000FFF2},
+                 {0, MC, 0, WC, 0x00010082}, {0, MC, 0, WC, 0x00010003}, {0, MD, 0, WD, 0x00000014}, {0, MA, 2, WC, 0x00000106},
+                 {0, MD, 0, WA, 0x000001E0}, {0, MB, 0, WD, 0x00FFFF02}, {0, MA, 1, WB, 0x0000001C}});
+        ok &= mb_run(k++, 0x3C, 11, OPD_BL, func_007D4220);
+    }
+    /* 631: gate closed, ring FPs, c[10].w = 2^30 (a long loop), f30 / f3c != -1, the 0x200 table index, viewport
+       swap objects, alpha-only changes (xyz within 1e-4) */
+    {
+        Opt o; o.gate = false; fresh(o); mb_common(2); mm_setup(true);
+        W32(VW, fbits(1073741824.0f));
+        const uint32_t MA = mb_mesh(0, 7, 0, false, 0, 0, 0x24), MB = mb_mesh(1, 3, 0, false, 1, 4, 0x41), MC = mb_mesh(2, 6, 0, false, 2, 2, 0x50);
+        W8(MA + 0x28, 3); W8(MB + 0x28, 5); W8(MC + 0x28, 1);
+        const uint32_t IA = mb_inst(0, true, false), IB = mb_inst(1, true, false);
+        const uint32_t WA = mm_obj(0, IA, 0x8323, -1, texd(85), 0, 2.0f), WB = mm_obj(1, IB, 0x0200, -1, 0, 0),
+                       WC = mm_obj(2, IA, 0x9A00, -1, texd(86), texd(87), -1.0f, 0.5f);
+        mm_recs({{0, MA, 0, WA, 0x00000002}, {0, MA, 0, WA, 0x00000102}, {0, MA, 0, WA, 0x00000202}, {0, MB, 0, WB, 0x00000004},
+                 {0, MC, 0, WC, 0x00004006}, {0, MB, 1, WC, 0x00000000}, {0, MA, 0, WB, 0x00000010}, {0, MC, 2, WA, 0x00000016}});
+        ok &= mb_run(k++, 0x3C, 8, OPD_BL, func_007D4220);
+    }
+    /* 632: no records (prologue + epilogue: c[10] nudged then restored), c[10].w = -3e30 */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        W32(VW, fbits(-3.0e30f));
+        mm_recs({});
+        ok &= mb_run(k++, 0x3C, 0, OPD_BL, func_007D4220);
+    }
+    /* 633: W+4 bit 0x2000 at the second record: unsupported */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        const uint32_t MA = mb_mesh(0, 0, 0, false, 0, 1, 0x24);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0), WB = mm_obj(1, mb_inst(1, true, false), 0x2123, -1, 0, 0);
+        mm_recs({{0, MA, 0, WA, 0}, {0, MA, 0, WB, 0}});
+        ok &= mb_run(k++, 0x3C, 2, OPD_BL, func_007D4220);
+    }
+    /* 634: c[20] thresholds as 618 (bit 0x10 materials 1 + 2^-14 / 1 + 2^-13 / 1 + 2^-13 + 2^-15) with a fixed alpha,
+       units 7 / 15 bound at entry and released by the epilogue */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        const uint32_t m4 = R32(0x012B6500) + 4 * 0x80, m7 = R32(0x012B6500) + 7 * 0x80, m5 = R32(0x012B6500) + 5 * 0x80;
+        W32(m4 + 0x24, fbits(1.0f + 1.0f / 16384)); W32(m4 + 0x28, fbits(1.0f)); W32(m4 + 0x2C, fbits(1.0f - 1.0f / 32768));
+        W32(m7 + 0x24, fbits(1.0f + 1.0f / 8192)); W32(m7 + 0x28, fbits(1.0f)); W32(m7 + 0x2C, fbits(1.0f));
+        W8(m5 + 0x23, 0x10); W32(m5 + 0x24, fbits(1.0f + 1.0f / 8192 + 1.0f / 32768)); W32(m5 + 0x28, fbits(1.0f)); W32(m5 + 0x2C, fbits(1.0f));
+        W32(0x012CAB00, 3); W32(GCTX + 0x1C + 4 * 15, texd(63));
+        const uint32_t MA = mb_mesh(0, 4, 0, false, 0, 1, 0x24), MB = mb_mesh(1, 7, 0, false, 1, 2, 0x30), MC = mb_mesh(2, 5, 0, false, 0, 3, 0x40);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0);
+        mm_recs({{0, MA, 0, WA, 0x100}, {0, MB, 0, WA, 0x100}, {0, MA, 0, WA, 0x100}, {0, MC, 0, WA, 0x100}, {0, MA, 0, WA, 0x100}});
+        ok &= mb_run(k++, 0x3C, 5, OPD_BL, func_007D4220);
+    }
+    /* 635: a change in z only (bit 0x10 materials 2 = (1, 1, 1) and 3 = (1, 1, 1 + 2^-13)): the d[2] leg of the max
+       alone crosses K1, so c[20] is re-sent at records 1 and 2 */
+    {
+        Opt o; fresh(o); mb_common(); mm_setup(false);
+        const uint32_t m2 = R32(0x012B6500) + 2 * 0x80, m3 = R32(0x012B6500) + 3 * 0x80;
+        W8(m2 + 0x23, 0x10); W32(m2 + 0x24, fbits(1.0f)); W32(m2 + 0x28, fbits(1.0f)); W32(m2 + 0x2C, fbits(1.0f));
+        W8(m3 + 0x23, 0x10); W32(m3 + 0x24, fbits(1.0f)); W32(m3 + 0x28, fbits(1.0f)); W32(m3 + 0x2C, fbits(1.0f + 1.0f / 8192));
+        const uint32_t MA = mb_mesh(0, 2, 0, false, 0, 1, 0x24), MB = mb_mesh(1, 3, 0, false, 1, 2, 0x30);
+        const uint32_t WA = mm_obj(0, mb_inst(0, true, false), 0x0123, -1, 0, 0);
+        mm_recs({{0, MA, 0, WA, 0x100}, {0, MB, 0, WA, 0x100}, {0, MA, 0, WA, 0x100}});
+        ok &= mb_run(k++, 0x3C, 3, OPD_BL, func_007D4220);
     }
 }

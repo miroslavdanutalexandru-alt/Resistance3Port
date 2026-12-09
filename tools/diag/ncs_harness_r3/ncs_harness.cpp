@@ -70,7 +70,21 @@ static char g_dir[512];
 uint32_t r3fd_cur_seq(uint32_t* frame) { *frame = g_frame; return 1; }
 const char* r3fd_dir(void) { return g_dir; }
 static uint32_t g_nrec = 0;
-void r3nv_push_run(uint32_t, const struct r3nv_ndraw*, uint32_t n) { g_nrec += n; }
+}
+/* -Pixels (NCS_HARNESS_PIXELS=1, =2 negative control): pixel_replay.cpp */
+void px_run_begin();
+void px_push(const r3nv_ndraw* d, uint32_t n);
+bool px_frame(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late, const char* outdir, bool corrupt);
+bool px_summary(const char* outdir, bool corrupt);
+static int g_px = 0, g_pxbad = 0;
+/* every run function: px_begin() before r3nv_run, px_end() with the late FIFO copy */
+static void px_begin() { if (g_px) px_run_begin(); }
+static void px_end(uint32_t k, uint32_t put0, uint32_t put1, const std::string& late)
+{
+    if (g_px && !px_frame(k, put0, put1, late, g_dir, g_px == 2)) g_pxbad++;
+}
+extern "C" {
+void r3nv_push_run(uint32_t, const struct r3nv_ndraw* d, uint32_t n) { g_nrec += n; if (g_px) px_push(d, n); }
 void r3nv_run(ppu_context* ctx, uint32_t begin, uint32_t bucket, uint32_t opd);
 }
 void func_007867A0(ppu_context* ctx);
@@ -293,6 +307,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
     ppu_context ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.gpr[1] = STACK; ctx.gpr[2] = R32(opd + 4); ctx.gpr[3] = RECS; ctx.gpr[4] = n; ctx.gpr[13] = 0x2E000000;
+    px_begin();
     r3nv_run(&ctx, 1, bucket, opd);
     const uint32_t put0 = R32(GCTX + 8);
     ppu_context g = ctx;
@@ -315,6 +330,7 @@ static bool run(uint32_t k, uint32_t bucket, uint32_t n, uint32_t opd = OPD, voi
         w.push_back(hdr(0x1808, 1)); w.push_back(0);
         for (uint32_t i = 0; i < nw; i++) { const uint32_t be = _byteswap_ulong(w[i]); memcpy(&late[ea - put0 + 4 * i], &be, 4); }
     }
+    px_end(k, put0, put1, late);
     g_bin.clear();
     const uint32_t hd[5] = {0x44463252u, 1, k, 0, 0};
     g_bin.append((const char*)hd, 20);
@@ -339,6 +355,7 @@ int main(int argc, char** argv)
 {
     if (argc < 3) { fprintf(stderr, "usage: ncs_harness <out dir> <EBOOT.elf>\n"); return 2; }
     snprintf(g_dir, sizeof g_dir, "%s", argv[1]);
+    if (const char* p = getenv("NCS_HARNESS_PIXELS")) g_px = atoi(p);
     {
         FILE* f = fopen(argv[2], "rb");
         if (!f) { fprintf(stderr, "cannot open %s\n", argv[2]); return 2; }
@@ -545,5 +562,6 @@ int main(int argc, char** argv)
     }
     moby_frames(fresh, ok);
     printf("records handed to the RSX side: %u; harness faults: %d\n", g_nrec, g_bad);
+    if (g_px && (!px_summary(g_dir, g_px == 2) || g_pxbad)) ok = false;
     return ok && !g_bad ? 0 : 1;
 }
