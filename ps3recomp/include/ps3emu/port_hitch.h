@@ -198,6 +198,21 @@ static __inline void port_hitch_guest_wait(uint32_t lr, int64_t qpc)
     if (g_port_hitch.lr_qpc[lo] <= qpc) { g_port_hitch.lr[lo] = lr; g_port_hitch.lr_qpc[lo] = qpc; }
 }
 
+/* Wait-site names for the [hitch] "top" field ("class:name", as R2's [spike] cause), set by the game's
+ * main.cpp. g_port_hitch_site_key may replace the call-site key from the guest registers (R3: the SPU job
+ * handle at the shared job-wait loop), 0 = keep the call site. Diagnostic only (PORT_HITCH_LOG). */
+typedef const char* (*port_hitch_site_fn)(uint32_t lr);
+typedef uint32_t (*port_hitch_key_fn)(const void* ctx, uint32_t lr);
+__declspec(selectany) port_hitch_site_fn g_port_hitch_site_name = 0;
+__declspec(selectany) port_hitch_key_fn g_port_hitch_site_key = 0;
+
+static __inline void port_hitch_guest_wait_ctx(const void* ctx, uint32_t lr, int64_t qpc)
+{
+    if (g_port_hitch.off || !port_hitch_on_main()) return;
+    if (g_port_hitch_site_key) { const uint32_t k = g_port_hitch_site_key(ctx, lr); if (k) lr = k; }
+    port_hitch_guest_wait(lr, qpc);
+}
+
 /* ------------------------------------------------------------------------- */
 /* rsx::thread CPU time by category, only with PORT_HITCH_LOG=1 (PORT_RSX_CPU_PROF: unset = 1 frame in 8;
  * 1 = every frame; N = 1 in N; 0 = off).
@@ -870,13 +885,16 @@ extern "C" void port_hitch_frame(double target_fps, int discard)
         else if (lines_s++ < lines_cap || (big_ms > 0.0 && ft >= big_ms)) {   /* the worst frames are never dropped */
             char cpu[32] = "";
             if (cpu_ms >= 0.0) snprintf(cpu, sizeof cpu, " (cpu %.1f)", cpu_ms);
+            const port_hitch_site_fn sf = g_port_hitch_site_name;
+            const char* top_sn = (sf && top_lr) ? sf(top_lr) : 0;
             port_log_async(1, "[hitch] %.1f ms%s (prev %.1f) | game %.1f%s limiter %.1f extras %.1f sync %.1f guestwait %.1f"
-                            " (spin %.1f sleep %.1f lwm %.1f lwc %.1f, top 0x%08X %.1f) pad %.2f on-rsx %.1f"
+                            " (spin %.1f sleep %.1f lwm %.1f lwc %.1f, top 0x%08X %.1f%s%s) pad %.2f on-rsx %.1f"
                             " | rsx-iv %.1f present %.1f (acquire %.1f gpu-wait %.1f dlss %.1f) fifo-idle %.1f label %.1f/%ld zcull %.1f/%ld"
                             " hard-sync %.1f/%ld submits %ld rsx-limit %.1f pipe %.1f/%ld tex %.1f/%ld (max %.1f)"
                             " | guest threads on rsx: ring %.1f/%ld av-flush %.1f/%ld | audio-wait %.1f | present-iv %.1f/%ld\n",
                     ft, over2x ? " >2x" : "", prev_ft, game, cpu, ms[PH_LIMIT], ms[PH_TICK], ms[PH_SYNC], ws_ms,
-                    ws_spin, ws_sleep, ws_lwm, ws_lwc, top_lr, top_ms, ms[PH_PAD], ms[PH_MAINRSX],
+                    ws_spin, ws_sleep, ws_lwm, ws_lwc, top_lr, top_ms, top_sn ? " " : "", top_sn ? top_sn : "",
+                    ms[PH_PAD], ms[PH_MAINRSX],
                     mxms[PH_RSX], ms[PH_PRESENT], ms[PH_ACQUIRE], ms[PH_GPUWAIT], ms[PH_DLSS], ms[PH_FIFOIDLE],
                     ms[PH_LABEL], cnt[PH_LABEL], ms[PH_ZCULL], cnt[PH_ZCULL], ms[PH_HARDSYNC], cnt[PH_HARDSYNC], cnt[PH_SUBMIT],
                     ms[PH_RSXLIMIT], ms[PH_PIPE], cnt[PH_PIPE],
