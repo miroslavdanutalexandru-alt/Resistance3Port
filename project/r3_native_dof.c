@@ -1000,9 +1000,8 @@ static uint32_t fast_be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uin
  * armed from the cache any probe's sync-line sample must fit the cached rule
  * and its label the cached value: a mismatch or a failed probe drops the cache
  * (file deleted) and learns again on the PS3 path. Robust mode only.
- * The header carries a build stamp (the exe's size and write time, plus this
- * file's compile time): a cache written by another build is ignored, since
- * job 419's entry offset and the kernel 618 block can move between builds. */
+ * The header carries a build stamp (this file's compile time): a cache written
+ * by another build of the DOF code is ignored. */
 static int s_cache = 1, s_cache_state;   /* state: 0 none, 1 loaded (unused), 2 used or given up */
 static int s_cache_tries, s_arm_from_cache;
 static char s_cache_path[MAX_PATH];
@@ -1060,10 +1059,15 @@ static void fast_cache_init(void)
     const DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH);
     char* slash = n && n < MAX_PATH ? strrchr(exe, '\\') : NULL;
     {
-        /* build stamp: FNV-1a over the exe's size + last-write time and this file's __DATE__ __TIME__ */
+        /* build stamp: FNV-1a over this file's __DATE__ __TIME__ (it changes only when the DOF code is rebuilt). The
+         * exe's size/write time were part of it, which threw the cache away on every port rebuild (first ADS then ran
+         * the PS3-path probe again: 16-33 frames at 54-70 ms). A cache that no longer fits is still caught: arming needs
+         * kernel 618's block to show the cached geometry, and a probe that disagrees drops the file.
+         * R3_DOF_FAST_CACHE_EXE_STAMP=1: the old exe-keyed stamp. */
         uint64_t h = 1469598103934665603ull;
         WIN32_FILE_ATTRIBUTE_DATA fa;
-        if (n && n < MAX_PATH && GetFileAttributesExA(exe, GetFileExInfoStandard, &fa)) {
+        if (port_native_parse_bool(getenv("R3_DOF_FAST_CACHE_EXE_STAMP"), 0) &&
+            n && n < MAX_PATH && GetFileAttributesExA(exe, GetFileExInfoStandard, &fa)) {
             const uint32_t v[4] = { fa.nFileSizeLow, fa.nFileSizeHigh, fa.ftLastWriteTime.dwLowDateTime, fa.ftLastWriteTime.dwHighDateTime };
             for (size_t i = 0; i < sizeof v; i++) h = (h ^ ((const uint8_t*)v)[i]) * 1099511628211ull;
         }
