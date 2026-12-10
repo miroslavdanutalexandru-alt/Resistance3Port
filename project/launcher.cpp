@@ -2542,7 +2542,7 @@ static void play();
 #include "launcher_cats.inc"                // which options each page lists
 
 // ---- Home page: key art banner, title, version, Play, status, what's new, this PC ----------------------------
-#define PORT_RELEASE_VERSION "0.4.0-beta"
+#define PORT_RELEASE_VERSION "0.4.1-beta"
 // the version shown in the launcher: this build's release, or the VERSION file when an update made it newer
 static const std::string& port_version()
 {
@@ -2554,11 +2554,10 @@ static const std::string& port_version()
     return v;
 }
 static const char* const g_whats_new[] = {
-    "New launcher: a Home page, simpler settings and automatic updates.",
-    "About 20% faster in heavy fights, and fewer shader stutters.",
-    "Sharper picture: the 3D scene uses the full resolution you pick.",
-    "Freezes and crashes fixed in Haven, St. Louis and Mississippi.",
-    "Visual fixes, plus optional extras: motion blur, colour grading, 3D audio.",
+    "New Compendium: weapons, enemies and intel from your own game files (About page).",
+    "Optional Fast Intro mod to shorten the opening (see docs).",
+    "Setup shows a time estimate for your PC at the start.",
+    "Fewer antivirus false alarms: developer tools left out of the download.",
 };
 static std::string game_files_missing();
 static const std::string& home_missing()     // game_files_missing(), re-checked at most every 2 s (layout runs often)
