@@ -16,6 +16,8 @@
 - **Freezes and crashes fixed** — Haven / St. Louis freezes, Mississippi chapter end, fights at high frame rates.
 - **Visual fixes** — rainbow neck, green surfaces, square grass, dark bodies, flickering lens flares, black frames when aiming.
 - **PC remaster extras (all optional, off by default)** — motion blur, HD texture packs, colour grading, headphone 3D audio, Sixaxis motion, DualSense adaptive triggers.
+- **New launcher look** — a Home page with a big Play button; test and debug options are gone.
+- **Automatic updates** — on by default from now on (switch to Notify or Off in the launcher).
 - **New launcher tools** — verify game files; export the shaders your game found to help everyone (nothing is uploaded).
 
 **Full list:** [docs/CHANGELOG.md](https://github.com/miroslavdanutalexandru-alt/Resistance3Port/blob/main/docs/CHANGELOG.md) · **Shaders explained:** [docs/SHADERS.md](https://github.com/miroslavdanutalexandru-alt/Resistance3Port/blob/main/docs/SHADERS.md) · **Problems?** [docs/REPORTING.md](https://github.com/miroslavdanutalexandru-alt/Resistance3Port/blob/main/docs/REPORTING.md)

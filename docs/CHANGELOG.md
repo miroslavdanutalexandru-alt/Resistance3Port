@@ -18,6 +18,8 @@ PS3, many freezes and visual bugs fixed, and a set of optional "PC remaster" ext
 - **Visual fixes:** Capelli's rainbow neck, green surfaces with anti-aliasing off, grass drawn as squares, dark bodies, flickering lens flares and black frames when aiming.
 - **New optional PC remaster extras (all off by default):** motion blur, HD texture packs, colour grading, headphone 3D audio, Sixaxis motion and DualSense adaptive triggers.
 - **New launcher tools:** verify your game files, and export the shaders your game found to help everyone.
+- **New launcher look and automatic updates:** a Home page with a big Play button, no test or debug options, and updates install automatically by default (Notify or Off in the launcher).
+- **Debug traces off:** leftover diagnostic tracing (physics DMA trace) no longer runs during normal play.
 
 ### Performance
 
