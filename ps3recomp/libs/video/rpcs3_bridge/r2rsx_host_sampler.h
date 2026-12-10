@@ -260,7 +260,7 @@ namespace rsx_host_sample
 		return bn ? bn + 1 : mn;
 	}
 
-	inline HANDLE find_rsx_thread(DWORD* tid_out)
+	inline HANDLE find_rsx_thread(DWORD* tid_out, const wchar_t* name)
 	{
 		const DWORD pid = GetCurrentProcessId();
 		HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -274,7 +274,7 @@ namespace rsx_host_sample
 			HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
 			if (!h) continue;
 			PWSTR d = nullptr;
-			if (SUCCEEDED(GetThreadDescription(h, &d)) && d && wcsstr(d, L"rsx::thread"))
+			if (SUCCEEDED(GetThreadDescription(h, &d)) && d && wcsstr(d, name))
 			{
 				found = h;
 				*tid_out = te.th32ThreadID;
@@ -342,16 +342,20 @@ namespace rsx_host_sample
 		sym.on = env_int("RSX_HOST_SAMPLE_SYMS", 1) != 0;
 		secs = (std::max)(secs, 1); ms = (std::max)(ms, 1); top = (std::max)(top, 1);
 
+		// RSX_HOST_SAMPLE_THREAD: substring of the thread description to sample (default rsx::thread; e.g. "objmv lane")
+		wchar_t tname[128] = L"rsx::thread";
+		if (const char* e = std::getenv("RSX_HOST_SAMPLE_THREAD"); e && *e)
+			MultiByteToWideChar(CP_UTF8, 0, e, -1, tname, static_cast<int>(std::size(tname) - 1));
 		DWORD tid = 0;
 		HANDLE target = nullptr;
-		for (int tries = 0; !(target = find_rsx_thread(&tid)); tries++)
+		for (int tries = 0; !(target = find_rsx_thread(&tid, tname)); tries++)
 		{
-			if (tries == 600) { std::fprintf(stdout, "[rsx-sample] rsx::thread not found after 10 min, sampler off\n"); std::fflush(stdout); return; }
+			if (tries == 600) { std::fprintf(stdout, "[rsx-sample] thread '%ls' not found after 10 min, sampler off\n", tname); std::fflush(stdout); return; }
 			Sleep(1000);
 		}
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-		std::fprintf(stdout, "[rsx-sample] sampling rsx::thread (tid %lu) every %d ms, top %d every %d s, symbols %s "
-			"(RSX_HOST_SAMPLE / _MS / _SECS / _TOP / _REPEAT / _SYMS)\n", static_cast<unsigned long>(tid), ms, top, secs, sym.on ? "on" : "off");
+		std::fprintf(stdout, "[rsx-sample] sampling '%ls' (tid %lu) every %d ms, top %d every %d s, symbols %s "
+			"(RSX_HOST_SAMPLE / _MS / _SECS / _TOP / _REPEAT / _SYMS / _THREAD)\n", tname, static_cast<unsigned long>(tid), ms, top, secs, sym.on ? "on" : "off");
 		std::fflush(stdout);
 		timeBeginPeriod(1);
 		// high-resolution timer: Sleep(1) wakes every ~2 ms
