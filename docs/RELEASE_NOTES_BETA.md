@@ -10,7 +10,7 @@
 > - **The first start compiles shaders for longer**, once. After that it takes seconds.
 > - **Frame Generation is still experimental.** FSR 3.1 is the safe choice.
 > - **The new PC remaster options are all off by default:** the game looks and sounds like the PS3 until you turn them on.
-> - Items marked *Not yet tested* in the detailed notes are new; please report how they work for you.
+> - Items marked in the detailed notes are new; please report how they work for you.
 > - The `.zip` (`Resistance3Port-0.4.0-beta-Windows-x64.zip`) has the same content as the installer (run `Setup.exe` inside it); `Resistance3Port-0.4.0-beta-source.zip` is the source only. Checksums are in `SHA256SUMS.txt`.
 > - If you enjoy it and feel like buying me a coffee: [buymeacoffee.com/damiro98](https://buymeacoffee.com/damiro98) ☕
 

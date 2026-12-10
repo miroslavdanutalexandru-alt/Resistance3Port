@@ -2,11 +2,13 @@
 
 A PC version of the PS3 game *Resistance 3*, made by translating the game's own program into a native Windows program (static recompilation, no emulator). Graphics use RPCS3's Vulkan renderer. You get NVIDIA DLSS / AMD FSR upscaling, 60 fps and more, keyboard and mouse controls and higher resolutions.
 
-> ⚠️ **Not Perfect.** I have only tested it **on my PC** (Ryzen 5 5600X, GeForce RTX 5070, 32 GB RAM, Windows 11, 1080p screen) and haven't beaten the game. Testers have played further, but things can still go wrong: some crashes or freezes may happen.
+> ⚠️ **Beta.** Every chapter has been played on my PC, but the campaign hasn't been completed in one run yet. Some crashes or freezes may still happen: please [report them](docs/REPORTING.md).
+
+**Performance on my PC** (Ryzen 5 5600X, GeForce RTX 5070, 32 GB RAM, Windows 11, 1080p): about **31-47 fps** on average (most runs 35-45); the slowest 1% of frames are around 5-20 fps in heavy fights. Measured with the port's frame-time report (`PORT_FRAMETIME=1`, gameplay only) in short sessions across different levels; your numbers depend on your PC, the level and the settings.
 
 > **No game files are distributed**, in this repository or in the installer. You need your own copy of the game. Setup builds the game on your PC from that copy, and the result never leaves your PC. ([What the repository contains](docs/TECHNICAL.md#what-the-repository-contains))
 
-**Latest version: 0.4.0-beta** — what's new: [docs/CHANGELOG.md](docs/CHANGELOG.md).
+**Latest version: 0.4.1-beta** — what's new: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## What you need
 
@@ -76,6 +78,26 @@ Every key can be changed in the launcher (Controls page). **Controllers** (Xbox,
 
 Every feature in detail: [docs/FEATURES.md](docs/FEATURES.md). Every launcher option and switch: [docs/SETTINGS.md](docs/SETTINGS.md). How the port works: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
+## How it works
+
+- Setup decrypts the game's program from your copy and translates its PowerPC (PPU) and SPU code into C/C++ (static recompilation), re-applies this port's own fixes to that code, and compiles it into a normal Windows program with clang. Nothing is emulated at run time.
+- [ps3recomp](https://github.com/sp00nznet/ps3recomp) (by sp00nznet, modified here) replaces the PS3 system: memory, threads, file system, audio, input and SPU scheduling.
+- Graphics: the game's RSX command stream goes to RPCS3's RSX core and **Vulkan** renderer, built in as a library with this port's patch (DLSS / FSR upscaling, display modes, fixes for running outside the emulator). Setup downloads RPCS3's source and applies the patch.
+
+### Insomniac engine quirks
+
+- **Built around SPU jobs.** The main game thread hands collision, particles, animation and other work to the PS3's SPU co-processors and waits for the answers. On a PC those jobs run as translated code on ordinary CPU threads, so in heavy fights the frame rate is set by the main thread and those jobs, which is why a fast CPU helps most.
+- **Made for 30 fps.** The game clock has minimum frame times, and some movement code assumes a 30 fps step: above about 75 fps the hero could not start walking. The port patches these so 60 fps and higher work.
+- **Waits on the GPU.** The game asks the graphics chip how many pixels of an object were visible (occlusion / ZCULL queries) and uses the answers to hide things. On a PC, waiting for those answers stalled the renderer, and with upscalers the counts wobble, which made characters blink out (fixed).
+- **Shaders are made on the fly.** Every PS3 shader has to be translated and compiled for your graphics card the first time it is seen, which causes stutters. A shared list of the shaders seen in full playthroughs, plus [shaderscan](https://github.com/miroslavdanutalexandru-alt/shaderscan), compiles them before you play.
+- **16:9 only.** The game renders a 16:9 picture; for ultrawide the port widens the camera's view (Hor+), so shadows and culling follow.
+
+### Why not a native renderer?
+
+A renderer written just for this game would still have to translate the same PS3 graphics commands and shaders, so most of the work stays. And the renderer is not what limits the frame rate: after the render-thread fixes (in Resistance 2's first helicopter level it went from about 30 to about 54 fps; it now needs about 9 µs per draw), the game's own main thread and SPU jobs are the limit. A new renderer would also throw away the accuracy RPCS3 has built up over many years. So the work goes into the CPU side instead. The experimental native renderers are a developer option only; the RPCS3-based one is the default because it is the most complete.
+
+The full technical notes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
+
 ## Known issues
 
 - **DLSS is experimental:** some textures can shimmer and dark patches can appear. If they bother you, use AMD FSR 3.1.
@@ -89,16 +111,20 @@ Full list: [docs/FAQ.md](docs/FAQ.md#known-issues-full-list).
 
 ## Future plans
 
-Planned or being looked at, no dates ([details](docs/ROADMAP.md)):
+No dates; priorities depend on what testers report ([details](docs/ROADMAP.md)).
 
 - More stability and fewer stutters, using testers' reports; a bigger shared shader list.
+- Online co-op through community servers (needs a stand-in for the shut-down servers).
+
+**PC remaster ideas** (optional, like the remaster options already in; some need a lot of research and may not turn out possible):
+
 - Photo mode with a free camera.
 - Number keys 1-9 to pick weapons.
 - Recolouring the game's own crosshair, and a background box for subtitles.
 - Contact shadows, volumetric fog and god rays (not possible yet: the sun's direction can't be read reliably).
 - Removing the cutscene black bars (not possible yet: they are part of the movies).
 - Full-rate animation for distant characters.
-- Bigger ideas, studied but not started: ray-traced shadows and reflections, online co-op, split-screen on two monitors, longer-lasting bullet decals.
+- Bigger ideas, studied but not started: ray-traced shadows and reflections, split-screen on two monitors, longer-lasting bullet decals.
 
 ## Reporting problems
 
