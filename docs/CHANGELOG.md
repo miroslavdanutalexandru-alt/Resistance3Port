@@ -3,6 +3,15 @@
 Short, plain-language list of what changed in each release. The full technical notes (with every switch name and
 measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
+## 0.4.1-beta
+
+A small hotfix and extras update.
+
+- **Compendium**: Setup now builds a local page of the game's weapons, enemies and intel (text, pictures and stats) from *your own* game files. Open it with the new **Compendium** button in the launcher. Nothing from the game is shipped or downloaded.
+- **Fast Intro mod (optional, thanks to its contributor)**: a reversible way to shorten the opening; see docs/FAST_INTRO.md.
+- **Clearer Setup**: the first-install time estimate now depends on your CPU, and Setup prints it at the start.
+- **Fewer antivirus false alarms**: developer-only scripts are no longer in the player zip, and the launcher and installer now carry proper version information.
+
 ## 0.4.0-beta
 
 The biggest update so far: about 550 changes since 0.3.2-beta. Faster in busy scenes, sharper, more accurate to the
