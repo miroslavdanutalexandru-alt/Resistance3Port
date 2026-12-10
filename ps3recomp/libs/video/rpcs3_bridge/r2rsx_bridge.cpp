@@ -61,6 +61,8 @@ extern "C" int (*g_vm_access_violation_hook)(uint32_t guest_addr, int is_write);
 extern "C" double r2_fps_target(void);
 extern "C" int ps3_host_core_scarce(void); // sys_ppu_thread.c, PORT_CORE_SCARCE
 extern "C" double r2_display_refresh_hz(void);
+// R3PORT: Emu/RSX/Core/RSXCoreRenderer.cpp (cond render counters)
+extern std::atomic<unsigned long long> r2_cond_render_skipped, r2_cond_render_hwpred, r3_cond_ready_resolves, r3_cond_ready_polls;
 
 typedef void (*ps3_guest_caller_fn)(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t);
@@ -1106,6 +1108,15 @@ namespace
 				dx(r2prof::fifo_packets) / fr, dx(r2prof::fifo_methods) / std::max(dx(r2prof::fifo_packets), 1.0),
 				dx(r2prof::hk_runs) / fr, dx(r2prof::hk_irq) / fr, dx(r2prof::hk_light) / fr, dx(r2prof::hk_ctx_ns) / ms, dx(r2prof::hk_local_ns) / ms,
 				dx(r2prof::hk_zcull_ns) / ms, dx(r2prof::hk_labels_ns) / ms, dx(r2prof::hk_dma_ns) / ms);
+			// R3PORT: conditional rendering (SET_RENDER_ENABLE) draw split; RSX_COND_READY_CPU resolves
+			{
+				static unsigned long long s_cr_prev[4] = {};
+				const unsigned long long cr_cur[4] = { r2_cond_render_hwpred.load(std::memory_order_relaxed), r2_cond_render_skipped.load(std::memory_order_relaxed),
+					r3_cond_ready_resolves.load(std::memory_order_relaxed), r3_cond_ready_polls.load(std::memory_order_relaxed) };
+				bp("[r2rsx-prof]   cond render /f: draws under GPU predication %.1f, draws skipped on CPU %.1f | RSX_COND_READY_CPU resolves %.1f (polls %.1f)\n",
+					(cr_cur[0] - s_cr_prev[0]) / fr, (cr_cur[1] - s_cr_prev[1]) / fr, (cr_cur[2] - s_cr_prev[2]) / fr, (cr_cur[3] - s_cr_prev[3]) / fr);
+				std::memcpy(s_cr_prev, cr_cur, sizeof(s_cr_prev));
+			}
 			// Round-9: usage census (R2_RSX_CENSUS=1): what to specialise for
 			if (r2prof::census_on)
 			{
