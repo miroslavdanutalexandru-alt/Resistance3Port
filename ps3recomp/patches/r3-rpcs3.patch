@@ -63557,10 +63557,10 @@ index dfa8ff6..5127aca 100644
 +#include "VKRecordThread.h" // R3PORT: RSX_RECORD_THREAD, vkCmd* capture for the record thread
 diff --git a/rpcs3/Emu/RSX/VK/port_gpupass.h b/rpcs3/Emu/RSX/VK/port_gpupass.h
 new file mode 100644
-index 0000000..473c746
+index 0000000..e322082
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gpupass.h
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,489 @@
 +#pragma once
 +
 +// PORT (vkopt 2026-12-05): two log-only GPU diagnostics, the same file in R2 and R3. Neither changes what is drawn.
@@ -63595,7 +63595,9 @@ index 0000000..473c746
 +#include <cstdlib>
 +#include <cstring>
 +#include <deque>
++#include <string>
 +#include <unordered_map>
++#include <unordered_set>
 +#include <vector>
 +
 +namespace vk
@@ -63694,6 +63696,31 @@ index 0000000..473c746
 +		}
 +
 +		bool timing() const { return m_pool != VK_NULL_HANDLE; }
++
++		// RSX_GPU_ZONES: a persistent copy of a computed zone label (rsx thread only)
++		static const char* intern(const char* s)
++		{
++			static std::unordered_set<std::string> set;
++			return set.emplace(s).first->c_str();
++		}
++
++		static const char* layout_name(VkImageLayout l)
++		{
++			switch (l)
++			{
++			case VK_IMAGE_LAYOUT_UNDEFINED: return "undef";
++			case VK_IMAGE_LAYOUT_GENERAL: return "general";
++			case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: return "color-att";
++			case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: return "depth-att";
++			case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL: return "depth-ro";
++			case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: return "shader-read";
++			case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: return "xfer-src";
++			case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: return "xfer-dst";
++			case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR: return "present";
++			case VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT: return "feedback-loop";
++			default: return "other";
++			}
++		}
 +
 +		static bool zones_enabled()
 +		{
@@ -66157,7 +66184,7 @@ index a301db6..d61866e 100644
  
  	public:
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp b/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp
-index 5b96c13..8dc4cf1 100644
+index 5b96c13..8f2738d 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp
 +++ b/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp
 @@ -2,6 +2,7 @@
@@ -66176,6 +66203,37 @@ index 5b96c13..8dc4cf1 100644
  
  		//Prepare an image to match the new layout..
  		VkImageMemoryBarrier barrier = {};
+@@ -216,9 +218,22 @@ namespace vk
+ 		vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+ 	}
+ 
++	// PORT: RSX_GPU_ZONES: layout changes of vk::image labelled by size, format and transition (the transition's GPU
++	// cost shows up as the gap after the zone: the end stamp does not wait for it)
++	static const char* port_layout_label(const vk::command_buffer& cmd, const vk::image* image, VkImageLayout new_layout)
++	{
++		if (!vk::g_port_gpu_pass.zones_enabled()) return "change_image_layout";
++		if (vk::is_renderpass_open(cmd)) vk::end_renderpass(cmd); // as the barrier below does anyway
++		char buf[128];
++		std::snprintf(buf, sizeof buf, "layout %ux%u fmt %d %s->%s", image->width(), image->height(), static_cast<int>(image->format()),
++			vk::port_gpu_pass::layout_name(image->current_layout), vk::port_gpu_pass::layout_name(new_layout));
++		return vk::port_gpu_pass::intern(buf);
++	}
++
+ 	void change_image_layout(const vk::command_buffer& cmd, vk::image* image, VkImageLayout new_layout, const VkImageSubresourceRange& range)
+ 	{
+ 		if (image->current_layout == new_layout) return;
++		vk::port_gpu_zone port_gz(cmd, port_layout_label(cmd, image, new_layout), true); // PORT: RSX_GPU_ZONES
+ 
+ 		change_image_layout(cmd, image->value, image->current_layout, new_layout, range);
+ 		image->current_layout = new_layout;
+@@ -227,6 +242,7 @@ namespace vk
+ 	void change_image_layout(const vk::command_buffer& cmd, vk::image* image, VkImageLayout new_layout)
+ 	{
+ 		if (image->current_layout == new_layout) return;
++		vk::port_gpu_zone port_gz(cmd, port_layout_label(cmd, image, new_layout), true); // PORT: RSX_GPU_ZONES
+ 
+ 		change_image_layout(cmd, image->value, image->current_layout, new_layout, { image->aspect(), 0, image->mipmaps(), 0, image->layers() });
+ 		image->current_layout = new_layout;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/instance.cpp b/rpcs3/Emu/RSX/VK/vkutils/instance.cpp
 index e59c249..dacc6e1 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/instance.cpp
