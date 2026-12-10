@@ -30349,10 +30349,10 @@ index 0000000..2a4aabb
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..fe8fb86
+index 0000000..e52b236
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3464 @@
+@@ -0,0 +1,3473 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -33163,6 +33163,20 @@ index 0000000..fe8fb86
 +
 +	u32 tp_scale_of(u32 w2, u32 h2, u32 w, u32 h) { return hdui::scale_of(w2, h2, w, h); }
 +
++	// One bulk read (the istreambuf_iterator copy grew the vector a byte at a time: 0.6 s on rsx::thread for an HD UI .dds)
++	std::vector<u8> tp_read_file(const std::filesystem::path& p)
++	{
++		std::vector<u8> v;
++		std::ifstream f(p, std::ios::binary | std::ios::ate);
++		if (!f) return v;
++		const std::streamoff n = f.tellg();
++		if (n <= 0) return v;
++		v.resize(static_cast<usz>(n));
++		f.seekg(0);
++		if (!f.read(reinterpret_cast<char*>(v.data()), n)) v.clear();
++		return v;
++	}
++
 +	// Load a replacement into guest-format levels. The format must match (DDS DXT1/3/5 for DXT textures; PNG or
 +	// uncompressed 32-bit DDS for A8R8G8B8). Size: the game texture's (levels the file lacks keep the game's data)
 +	// or 2x..8x it (HD; the file must have every level the game texture has, PNG levels are generated).
@@ -33170,8 +33184,7 @@ index 0000000..fe8fb86
 +	{
 +		e.levels.clear();
 +		e.scale = 1;
-+		std::ifstream f(e.path, std::ios::binary);
-+		std::vector<u8> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++		std::vector<u8> file = tp_read_file(e.path);
 +		const auto ext = e.path.extension().string();
 +		if (!_stricmp(ext.c_str(), ".dds"))
 +		{
@@ -33331,11 +33344,7 @@ index 0000000..fe8fb86
 +	bool th_load(tp_entry& e, u16 w, u16 h, u32 fmt, u32 mips, std::string& why)
 +	{
 +		e.bc7 = false;
-+		std::vector<u8> file;
-+		{
-+			std::ifstream f(e.path, std::ios::binary);
-+			file.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-+		}
++		std::vector<u8> file = tp_read_file(e.path);
 +		if (file.size() >= 148 && !std::memcmp(file.data(), "DDS ", 4))
 +		{
 +			u32 fourcc = 0;
