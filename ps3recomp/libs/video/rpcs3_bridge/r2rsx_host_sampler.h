@@ -303,6 +303,35 @@ namespace rsx_host_sample
 		}
 	}
 
+	// Unwind one frame under SEH: a bad frame (leaf in code without unwind data, mid-prologue) must end the walk, not the game
+	inline bool safe_unwind(DWORD64 base, PRUNTIME_FUNCTION f, CONTEXT* c)
+	{
+		__try
+		{
+			PVOID hd; DWORD64 ef;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c->Rip, f, c, &hd, &ef, nullptr);
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	inline bool safe_read_ret(DWORD64 rsp, DWORD64* out)
+	{
+		__try { *out = *reinterpret_cast<const DWORD64*>(rsp); return true; }
+		__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	// The target's NT_TIB (stack base/limit), via its TEB
+	inline const NT_TIB* thread_tib(HANDLE h)
+	{
+		struct tbi_t { LONG ExitStatus; PVOID TebBaseAddress; PVOID UniqueProcess, UniqueThread; ULONG_PTR AffinityMask; LONG Priority, BasePriority; };
+		using fn_t = LONG(NTAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+		const auto fn = reinterpret_cast<fn_t>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread")));
+		tbi_t tbi{};
+		if (!fn || fn(h, 0 /*ThreadBasicInformation*/, &tbi, sizeof(tbi), nullptr) < 0) return nullptr;
+		return static_cast<const NT_TIB*>(tbi.TebBaseAddress);
+	}
+
 	inline void sampler_main()
 	{
 		SetThreadDescription(GetCurrentThread(), L"rsx host sampler");
@@ -329,6 +358,7 @@ namespace rsx_host_sample
 		HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
 		const DWORD64 exe_base = reinterpret_cast<DWORD64>(GetModuleHandleA(nullptr));
+		const NT_TIB* tib = thread_tib(target);
 		for (int win = 1; !repeat || win <= repeat; win++)
 		{
 			refresh_mods();
@@ -356,8 +386,12 @@ namespace rsx_host_sample
 				{
 					got = true;
 					leaf_pc = c.Rip;
+					// Stop the walk once Rsp leaves the target's stack (a garbage frame read 0x908A000000 and crashed)
+					const DWORD64 stk_lo = tib ? reinterpret_cast<DWORD64>(tib->StackLimit) : 0;
+					const DWORD64 stk_hi = tib ? reinterpret_cast<DWORD64>(tib->StackBase) : 0;
 					for (int d = 0; d < max_depth && c.Rip; d++)
 					{
+						if (!tib || c.Rsp < stk_lo || c.Rsp + 8 > stk_hi) break;
 						int mi = -1;
 						const RUNTIME_FUNCTION* f = lookup(c.Rip, &mi);
 						if (d == 0) leaf_mod = mi;
@@ -370,9 +404,8 @@ namespace rsx_host_sample
 							if (!boundary && d > 0 && mi == exe_mod && leaf_mod != exe_mod) boundary = start;
 						}
 						if (mi < 0 || (!f && d)) break;
-						if (!f) { c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp); c.Rsp += 8; continue; }
-						PVOID hd; DWORD64 ef;
-						RtlVirtualUnwind(UNW_FLAG_NHANDLER, s.mods[mi].base, c.Rip, const_cast<PRUNTIME_FUNCTION>(f), &c, &hd, &ef, nullptr);
+						if (!f) { if (!safe_read_ret(c.Rsp, &c.Rip)) break; c.Rsp += 8; continue; }
+						if (!safe_unwind(s.mods[mi].base, const_cast<PRUNTIME_FUNCTION>(f), &c)) break;
 					}
 				}
 				ResumeThread(target);

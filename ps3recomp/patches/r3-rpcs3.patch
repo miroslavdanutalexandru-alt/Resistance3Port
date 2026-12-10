@@ -13352,7 +13352,7 @@ index 7f134af..3755027 100644
  		std::string_view renderer_info() const { return m_renderer_info; }
  
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.cpp b/rpcs3/Emu/RSX/RSXZCULL.cpp
-index 8f61814..5022b7d 100644
+index 8f61814..8c8fffc 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.cpp
 +++ b/rpcs3/Emu/RSX/RSXZCULL.cpp
 @@ -3,6 +3,67 @@
@@ -13423,7 +13423,30 @@ index 8f61814..5022b7d 100644
  
  namespace rsx
  {
-@@ -86,6 +147,8 @@ namespace rsx
+@@ -13,9 +74,22 @@ namespace rsx
+ 		ZCULL_control::ZCULL_control()
+ 			: m_provider(&s_null_provider)
+ 		{
++			// R3PORT: RSX_ZCULL_SLOTS (default 8192 = all, 2048 = upstream). Haven: ~620 reports/f with the GPU results
++			// arriving frames later used up the 2048 upstream slots, and every new query then waited on the GPU fence for
++			// the oldest one (allocate_new_query -> update -> r2_wait_fence: 23% of rsx::thread wall time).
++			static const u32 r3_slots = []
++			{
++				const char* e = std::getenv("RSX_ZCULL_SLOTS");
++				const long v = e && *e ? std::strtol(e, nullptr, 10) : 0;
++				return v >= 256 && v <= static_cast<long>(occlusion_query_count) ? static_cast<u32>(v) : static_cast<u32>(occlusion_query_count);
++			}();
+ 			for (u32 i = 0; i < occlusion_query_count; ++i)
+ 			{
+ 				m_occlusion_query_data[i].slot_index = i;
++			}
++
++			for (u32 i = 0; i < r3_slots; ++i)
++			{
+ 				m_free_occlusion_pool.push(&m_occlusion_query_data[i]);
+ 			}
+ 
+@@ -86,6 +160,8 @@ namespace rsx
  				return;
  			}
  
@@ -13432,7 +13455,7 @@ index 8f61814..5022b7d 100644
  			m_provider->get_occlusion_query_result(query);
  		}
  
-@@ -117,6 +180,7 @@ namespace rsx
+@@ -117,6 +193,7 @@ namespace rsx
  
  		void ZCULL_control::set_active(class ::rsx::thread* ptimer, bool state, bool flush_queue)
  		{
@@ -13440,7 +13463,7 @@ index 8f61814..5022b7d 100644
  			if (state != host_queries_active)
  			{
  				host_queries_active = state;
-@@ -219,6 +283,7 @@ namespace rsx
+@@ -219,6 +296,7 @@ namespace rsx
  
  		void ZCULL_control::read_report(::rsx::thread* ptimer, vm::addr_t sink, u32 type)
  		{
@@ -13448,7 +13471,7 @@ index 8f61814..5022b7d 100644
  			if (m_current_task && type == CELL_GCM_ZPASS_PIXEL_CNT)
  			{
  				m_current_task->owned = true;
-@@ -255,12 +320,15 @@ namespace rsx
+@@ -255,12 +333,15 @@ namespace rsx
  			auto forwarder = &m_pending_writes.back();
  			m_statistics_map[m_statistics_tag_id].flags |= 1;
  
@@ -13464,7 +13487,7 @@ index 8f61814..5022b7d 100644
  					It->type = type;
  					It->sync_tag = rsx::get_shared_tag();
  
-@@ -282,8 +350,18 @@ namespace rsx
+@@ -282,8 +363,18 @@ namespace rsx
  
  			on_report_enqueued(sink);
  
@@ -13483,7 +13506,7 @@ index 8f61814..5022b7d 100644
  			if (m_statistics_map[m_statistics_tag_id].result != 0)
  			{
  				// Flush guaranteed results; only one positive is needed
-@@ -304,12 +382,15 @@ namespace rsx
+@@ -304,12 +395,15 @@ namespace rsx
  					m_current_task->ctx_id = ptimer->get_context()->id();
  					m_current_task->data_type = 0;
  					m_current_task->num_draws = 0;
@@ -13499,13 +13522,13 @@ index 8f61814..5022b7d 100644
  
  					// Flags determine what kind of payload is carried by queries in the 'report'
  					if (zpass_count_enabled) m_current_task->data_type |= CELL_GCM_ZPASS_PIXEL_CNT;
-@@ -344,8 +425,44 @@ namespace rsx
+@@ -344,8 +438,44 @@ namespace rsx
  			m_free_occlusion_pool.push(query);
  		}
  
 -		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type)
 +		void ZCULL_control::r2_pop_retired(usz processed)
- 		{
++		{
 +			for (usz i = 0; i < processed; ++i)
 +			{
 +				r2_sink_unref(m_pending_writes[i].sink); // PORT: RSX_ZCULL_FIND_FAST
@@ -13540,12 +13563,12 @@ index 8f61814..5022b7d 100644
 +		}
 +
 +		void ZCULL_control::clear(class ::rsx::thread* ptimer, u32 type, bool discard_active)
-+		{
+ 		{
 +			port_rcpu_scope r2_rc(RC_ZCULL); // R3PORT: PORT_RSX_CPU_PROF
  			if (!(type & CELL_GCM_ZPASS_PIXEL_CNT))
  			{
  				// Other types do not generate queries at the moment
-@@ -353,7 +470,8 @@ namespace rsx
+@@ -353,7 +483,8 @@ namespace rsx
  			}
  
  			// Discard any running queries. The results will never be read anyway.
@@ -13555,7 +13578,7 @@ index 8f61814..5022b7d 100644
  			{
  				discard_host_query(m_current_task);
  				free_query(m_current_task);
-@@ -407,10 +525,61 @@ namespace rsx
+@@ -407,10 +538,61 @@ namespace rsx
  			current_stats.result = 0;
  		}
  
@@ -13569,7 +13592,7 @@ index 8f61814..5022b7d 100644
 +				if (!It->query || It->query->sync_tag < m_r3_flip_tag) stale = true;
 +			}
 +
-+			if (stale || unclaimed > occlusion_query_count / 4)
++			if (stale || unclaimed > 2048 / 4) // R3PORT: fixed at the upstream pool size (RSX_ZCULL_SLOTS)
 +			{
 +				// Not consumed during a whole frame: the information is lost anyway (upstream flip drain)
 +				m_r3_flip_dropped += unclaimed;
@@ -13617,7 +13640,7 @@ index 8f61814..5022b7d 100644
  				m_current_task->num_draws++;
  				m_current_task->sync_tag = m_timer++;
  			}
-@@ -427,6 +596,7 @@ namespace rsx
+@@ -427,6 +609,7 @@ namespace rsx
  
  			auto scale_result = [](u32 value)
  			{
@@ -13625,7 +13648,7 @@ index 8f61814..5022b7d 100644
  				const auto scale = get_current_renderer()->resolution_scaling_config.scale_percent;
  				const auto result = (value * 10000ull) / (scale * scale);
  				return std::max(1u, static_cast<u32>(result));
-@@ -454,9 +624,22 @@ namespace rsx
+@@ -454,9 +637,22 @@ namespace rsx
  				break;
  			}
  
@@ -13648,7 +13671,7 @@ index 8f61814..5022b7d 100644
  		}
  
  		void ZCULL_control::write(queued_report_write* writer, u64 timestamp, u32 value)
-@@ -466,11 +649,16 @@ namespace rsx
+@@ -466,11 +662,16 @@ namespace rsx
  
  			write(writer->sink, timestamp, writer->type, value);
  			on_report_completed(writer->sink);
@@ -13665,7 +13688,7 @@ index 8f61814..5022b7d 100644
  		}
  
  		void ZCULL_control::retire(::rsx::thread* ptimer, queued_report_write* writer, u32 result)
-@@ -518,6 +706,7 @@ namespace rsx
+@@ -518,6 +719,7 @@ namespace rsx
  
  		void ZCULL_control::sync(::rsx::thread* ptimer)
  		{
@@ -13673,7 +13696,7 @@ index 8f61814..5022b7d 100644
  			if (m_pending_writes.empty())
  			{
  				// Nothing to do
-@@ -530,6 +719,9 @@ namespace rsx
+@@ -530,6 +732,9 @@ namespace rsx
  				return;
  			}
  
@@ -13683,7 +13706,7 @@ index 8f61814..5022b7d 100644
  			if (g_cfg.video.relaxed_zcull_sync)
  			{
  				update(ptimer, 0, true);
-@@ -572,8 +764,9 @@ namespace rsx
+@@ -572,8 +777,9 @@ namespace rsx
  
  					if (implemented && !have_result && query->num_draws)
  					{
@@ -13694,7 +13717,7 @@ index 8f61814..5022b7d 100644
  					}
  					else
  					{
-@@ -591,23 +784,15 @@ namespace rsx
+@@ -591,23 +797,15 @@ namespace rsx
  			if (!has_unclaimed)
  			{
  				ensure(processed == m_pending_writes.size());
@@ -13721,7 +13744,7 @@ index 8f61814..5022b7d 100644
  			}
  
  			// Delete all statistics caches but leave the current one
-@@ -626,10 +811,12 @@ namespace rsx
+@@ -626,10 +824,12 @@ namespace rsx
  
  			//Decrement jobs counter
  			ptimer->async_tasks_pending -= processed;
@@ -13734,7 +13757,7 @@ index 8f61814..5022b7d 100644
  			if (m_pending_writes.empty())
  			{
  				return;
-@@ -716,8 +903,9 @@ namespace rsx
+@@ -716,8 +916,9 @@ namespace rsx
  					}
  					else if (force_read || check_host_query(query))
  					{
@@ -13745,7 +13768,7 @@ index 8f61814..5022b7d 100644
  					}
  					else
  					{
-@@ -738,28 +926,257 @@ namespace rsx
+@@ -738,28 +939,257 @@ namespace rsx
  
  			if (processed)
  			{
@@ -14013,7 +14036,7 @@ index 8f61814..5022b7d 100644
  			if (m_pending_writes.empty())
  				return result_none;
  
-@@ -853,11 +1270,32 @@ namespace rsx
+@@ -853,11 +1283,32 @@ namespace rsx
  			return result_none;
  		}
  
@@ -14046,7 +14069,7 @@ index 8f61814..5022b7d 100644
  			for (auto It = m_pending_writes.crbegin(); It != m_pending_writes.crend(); ++It)
  			{
  				if (stat_id != umax) [[unlikely]]
-@@ -958,6 +1396,36 @@ namespace rsx
+@@ -958,6 +1409,36 @@ namespace rsx
  		void ZCULL_control::on_report_completed(vm::addr_t address)
  		{
  			const auto location = rsx::classify_location(address);
@@ -14083,7 +14106,7 @@ index 8f61814..5022b7d 100644
  			if (!m_pages_accessed[location])
  			{
  				const auto page_address = utils::page_start(static_cast<u32>(address));
-@@ -983,7 +1451,11 @@ namespace rsx
+@@ -983,7 +1464,11 @@ namespace rsx
  		{
  			// Externally synchronized
  			rsx_log.warning("Reports area at location %s was accessed. ZCULL optimizations will be disabled.", location_tostring(location));
@@ -14096,7 +14119,7 @@ index 8f61814..5022b7d 100644
  
  			// Unlock pages
  			for (auto& p : m_locked_pages[location])
-@@ -1005,6 +1477,12 @@ namespace rsx
+@@ -1005,6 +1490,12 @@ namespace rsx
  			}
  
  			m_locked_pages[location].clear();
@@ -14109,7 +14132,7 @@ index 8f61814..5022b7d 100644
  		}
  
  		bool ZCULL_control::on_access_violation(u32 address)
-@@ -1018,6 +1496,53 @@ namespace rsx
+@@ -1018,6 +1509,53 @@ namespace rsx
  				return false;
  			}
  
@@ -14163,7 +14186,7 @@ index 8f61814..5022b7d 100644
  			bool need_disable_optimizations = false;
  			{
  				reader_lock lock(m_pages_mutex);
-@@ -1063,6 +1588,24 @@ namespace rsx
+@@ -1063,6 +1601,24 @@ namespace rsx
  			return false;
  		}
  
@@ -14188,7 +14211,7 @@ index 8f61814..5022b7d 100644
  
  		// Conditional rendering helpers
  		void conditional_render_eval::reset()
-@@ -1070,6 +1613,7 @@ namespace rsx
+@@ -1070,6 +1626,7 @@ namespace rsx
  			eval_address = 0;
  			eval_sync_tag = 0;
  			eval_sources.clear();
@@ -14197,7 +14220,7 @@ index 8f61814..5022b7d 100644
  			eval_failed = false;
  		}
 diff --git a/rpcs3/Emu/RSX/RSXZCULL.h b/rpcs3/Emu/RSX/RSXZCULL.h
-index d262cec..aa09a9d 100644
+index d262cec..f126b8f 100644
 --- a/rpcs3/Emu/RSX/RSXZCULL.h
 +++ b/rpcs3/Emu/RSX/RSXZCULL.h
 @@ -9,8 +9,10 @@
@@ -14293,7 +14316,13 @@ index d262cec..aa09a9d 100644
  		};
  
  		struct query_search_result
-@@ -97,6 +160,36 @@ namespace rsx
+@@ -92,11 +155,41 @@ namespace rsx
+ 		{
+ 			max_zcull_delay_us    = 300,   // Delay before a report update operation is forced to retire
+ 			min_zcull_tick_us     = 100,   // Default tick duration. To avoid hardware spam, we schedule peeks in multiples of this.
+-			occlusion_query_count = 2048,  // Number of occlusion query slots available. Real hardware actually has far fewer units before choking
++			occlusion_query_count = 8192,  // R3PORT: was 2048 (upstream). Slots in use are capped by RSX_ZCULL_SLOTS (default 8192, 2048 = old)
+ 			max_safe_queue_depth  = 1792,  // Number of in-flight queries before we start forcefully flushing data from the GPU device.
  			max_stat_registers    = 8192   // Size of the statistics cache
  		};
  
