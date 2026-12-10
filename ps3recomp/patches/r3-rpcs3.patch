@@ -14635,10 +14635,15 @@ index c33ad4c..eb51d58 100644
  		}
  	}
 diff --git a/rpcs3/Emu/RSX/VK/VKCompute.cpp b/rpcs3/Emu/RSX/VK/VKCompute.cpp
-index b7dd795..f184392 100644
+index b7dd795..5bd4d94 100644
 --- a/rpcs3/Emu/RSX/VK/VKCompute.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKCompute.cpp
-@@ -6,8 +6,81 @@
+@@ -3,11 +3,86 @@
+ #include "VKRenderPass.h"
+ #include "vkutils/buffer_object.h"
+ #include "VKPipelineCompiler.h"
++#include "port_gpupass.h" // PORT: RSX_GPU_ZONES
++#include <typeinfo>
  
  #define VK_MAX_COMPUTE_TASKS 8192   // Max number of jobs per frame
  
@@ -14720,7 +14725,7 @@ index b7dd795..f184392 100644
  	std::vector<glsl::program_input> compute_task::get_inputs()
  	{
  		std::vector<glsl::program_input> result;
-@@ -110,32 +183,150 @@ namespace vk
+@@ -110,32 +185,150 @@ namespace vk
  		}
  	}
  
@@ -14887,6 +14892,14 @@ index b7dd795..f184392 100644
  	void compute_task::run(const vk::command_buffer& cmd, u32 invocations_x, u32 invocations_y, u32 invocations_z)
  	{
  		// CmdDispatch is outside renderpass scope only
+@@ -144,6 +337,7 @@ namespace vk
+ 			vk::end_renderpass(cmd);
+ 		}
+ 
++		vk::port_gpu_zone port_gz(cmd, typeid(*this).name()); // PORT: RSX_GPU_ZONES (per compute class)
+ 		load_program(cmd);
+ 		vkCmdDispatch(cmd, invocations_x, invocations_y, invocations_z);
+ 	}
 diff --git a/rpcs3/Emu/RSX/VK/VKCompute.h b/rpcs3/Emu/RSX/VK/VKCompute.h
 index 44cc1c6..d0e2636 100644
 --- a/rpcs3/Emu/RSX/VK/VKCompute.h
@@ -30229,10 +30242,10 @@ index 0000000..2a4aabb
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..0bfa6ab
+index 0000000..fe8fb86
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3463 @@
+@@ -0,0 +1,3464 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -30843,6 +30856,7 @@ index 0000000..0bfa6ab
 +	// CACAO of the dw x dh region of 'ds' (top-left) into the GENERAL R8 image 'out' (w x h, top-left). Leaves 'out' in GENERAL.
 +	void gx_cacao_run(vk::command_buffer& cmd, vk::render_target* ds, u32 dw, u32 dh, u32 w, u32 h, vk::image* out)
 +	{
++		vk::port_gpu_zone port_gz(cmd, "CACAO (R3_AO_MODE=cacao)"); // PORT: RSX_GPU_ZONES
 +		auto& st = g_gx;
 +		const u32 lw = r2cacao::layer_w(w), lh = r2cacao::layer_w(h);
 +		if (!st.cz || st.c_w != lw || st.c_h != lh)
@@ -38279,10 +38293,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..b021600
+index 0000000..5c1b277
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13633 @@
+@@ -0,0 +1,13635 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -46468,6 +46482,7 @@ index 0000000..b021600
 +	vk::viewable_image* r2_present_downscale(const vk::command_buffer& cmd, vk::viewable_image* src, u32& w, u32& h, u32 dw, u32 dh)
 +	{
 +		static const bool on = [] { const char* e = std::getenv("RSX_PRESENT_DOWNSCALE"); return !e || std::atoi(e) != 0; }();
++		vk::port_gpu_zone port_gz(cmd, "present downscale"); // PORT: RSX_GPU_ZONES
 +		static std::vector<std::unique_ptr<vk::viewable_image>> chain;
 +		static u32 logged = 0;
 +		r2_black_probe(cmd, src, w, h, 2, g_r2.stat_runs);
@@ -49023,6 +49038,7 @@ index 0000000..b021600
 +	om_lane_join("r2aa_run"); // RSX_RECORD_DEFER
 +	r2rec::direct_scope rec_scope; // R3PORT: RSX_RECORD_THREAD: DLSS / FFX / XeSS / Streamline record into our command buffer
 +	vk::port_gpu_span::scope<vk::command_buffer_chunk> gpu_span(m_r3_gpu_timer.span, &m_current_command_buffer); // RSX_GPU_TS: upscale GPU time
++	vk::port_gpu_zone port_gz(*m_current_command_buffer, "r2aa_run (DLSS/AA)"); // PORT: RSX_GPU_ZONES
 +	g_r2.fast_gen++; // RSX_AA_FAST_EXIT
 +	om_defer_finish(false); // RSX_AA_OBJMV_DEFER (normally idle here)
 +	auto& st = g_r2;
@@ -58364,10 +58380,10 @@ index 0000000..326a9f4
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKTexture.cpp b/rpcs3/Emu/RSX/VK/VKTexture.cpp
-index ac91c2e..5b71f9c 100644
+index ac91c2e..bf21324 100644
 --- a/rpcs3/Emu/RSX/VK/VKTexture.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKTexture.cpp
-@@ -1,1631 +1,1946 @@
+@@ -1,1631 +1,1950 @@
 -#include "stdafx.h"
 -#include "VKAsyncScheduler.h"
 -#include "VKCompute.h"
@@ -60378,6 +60394,7 @@ index ac91c2e..5b71f9c 100644
 +	{
 +		// Always validate
 +		ensure(dst->current_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL || dst->current_layout == VK_IMAGE_LAYOUT_GENERAL);
++		vk::port_gpu_zone port_gz(cmd, "copy_buffer_to_image (texture upload)"); // PORT: RSX_GPU_ZONES
 +
 +		if (vk::is_renderpass_open(cmd))
 +		{
@@ -60507,6 +60524,7 @@ index ac91c2e..5b71f9c 100644
 +		VkImageAspectFlags src_transfer_mask, VkImageAspectFlags dst_transfer_mask)
 +	{
 +		ensure(!src_rect.is_flipped() && !dst_rect.is_flipped()); //<- Flip conversion must be handled by the caller.
++		vk::port_gpu_zone port_gz(cmd, "copy_image_typeless"); // PORT: RSX_GPU_ZONES
 +
 +		if (src->format() == dst->format())
 +		{
@@ -60642,6 +60660,7 @@ index ac91c2e..5b71f9c 100644
 +		const rsx::image_copy_subresource_layers& mip_layers,
 +		VkImageAspectFlags src_transfer_mask, VkImageAspectFlags dst_transfer_mask)
 +	{
++		vk::port_gpu_zone port_gz(cmd, "copy_image"); // PORT: RSX_GPU_ZONES
 +		if (g_r2_trace_now)
 +			std::printf("[r2aa] T copy %dx%d+%d+%d of %ux%u -> %dx%d+%d+%d of %ux%u\n", int(src_rect.width), int(src_rect.height), int(src_rect.x), int(src_rect.y),
 +				src->width(), src->height(), int(dst_rect.width), int(dst_rect.height), int(dst_rect.x), int(dst_rect.y), dst->width(), dst->height());
@@ -60773,6 +60792,7 @@ index ac91c2e..5b71f9c 100644
 +		bool compatible_formats,
 +		VkFilter filter)
 +	{
++		vk::port_gpu_zone port_gz(cmd, "copy_scaled_image (blit)"); // PORT: RSX_GPU_ZONES
 +		if (g_r2_trace_now)
 +			std::printf("[r2aa] T blit %dx%d+%d+%d of %ux%u -> %dx%d+%d+%d of %ux%u\n", int(src_rect.width), int(src_rect.height), int(src_rect.x), int(src_rect.y),
 +				src->width(), src->height(), int(dst_rect.width), int(dst_rect.height), int(dst_rect.x), int(dst_rect.y), dst->width(), dst->height());
@@ -61946,10 +61966,14 @@ index ac91c2e..5b71f9c 100644
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
-index 0ecf55d..0da3dcd 100644
+index 0ecf55d..3b4906d 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKTextureCache.cpp
-@@ -6,6 +6,25 @@
+@@ -3,9 +3,29 @@
+ #include "VKTextureCache.h"
+ #include "VKCompute.h"
+ #include "VKAsyncScheduler.h"
++#include "port_gpupass.h" // PORT: RSX_GPU_ZONES
  #include "vkutils/data_heap.h"
  
  #include "util/asm.hpp"
@@ -61975,7 +61999,7 @@ index 0ecf55d..0da3dcd 100644
  
  namespace vk
  {
-@@ -407,6 +426,14 @@ namespace vk
+@@ -407,6 +427,14 @@ namespace vk
  		}
  		baseclass::clear();
  
@@ -61990,7 +62014,7 @@ index 0ecf55d..0da3dcd 100644
  		m_cached_images.clear();
  		m_cached_memory_size = 0;
  	}
-@@ -699,9 +726,11 @@ namespace vk
+@@ -699,9 +727,11 @@ namespace vk
  		VkImageType image_type, VkFlags image_flags, VkFlags usage_flags)
  	{
  		auto image = find_cached_image(format, width, height, depth, mips, image_type, image_flags, usage_flags, VK_SHARING_MODE_EXCLUSIVE);
@@ -62002,7 +62026,7 @@ index 0ecf55d..0da3dcd 100644
  			image = std::make_unique<vk::viewable_image>(*vk::get_current_renderer(), m_memory_types.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
  				image_type,
  				format,
-@@ -737,7 +766,11 @@ namespace vk
+@@ -737,7 +767,11 @@ namespace vk
  		const u16 layers = (view_type == VK_IMAGE_VIEW_TYPE_CUBE) ? 6 : 1;
  
  		// Provision
@@ -62015,7 +62039,7 @@ index 0ecf55d..0da3dcd 100644
  
  		// OOM?
  		if (!image)
-@@ -996,6 +1029,8 @@ namespace vk
+@@ -996,6 +1030,8 @@ namespace vk
  
  	void texture_cache::initialize_subresource_from_memory(vk::command_buffer& cmd, vk::image* dst, const deferred_subresource& desc, rsx::texture_dimension_extended type) const
  	{
@@ -62024,7 +62048,7 @@ index 0ecf55d..0da3dcd 100644
  		const auto subresources_layout = rsx::get_subresources_layout(desc, type);
  		const u16 layer_count = (type == rsx::texture_dimension_extended::texture_dimension_cubemap) ? 6 : 1;
  		vk::upload_image(cmd, dst, subresources_layout, desc.gcm_format, desc.swizzled, layer_count,
-@@ -1046,11 +1081,22 @@ namespace vk
+@@ -1046,11 +1082,22 @@ namespace vk
  			fmt::throw_exception("Unreachable");
  		}
  
@@ -62048,7 +62072,7 @@ index 0ecf55d..0da3dcd 100644
  
  		vk::viewable_image* image = nullptr;
  		if (region.exists())
-@@ -1067,7 +1113,8 @@ namespace vk
+@@ -1067,7 +1114,8 @@ namespace vk
  				reusable = (image && image->sharing_mode() == VK_SHARING_MODE_CONCURRENT);
  			}
  
@@ -62058,7 +62082,7 @@ index 0ecf55d..0da3dcd 100644
  			{
  				// Incompatible view/type
  				region.destroy();
-@@ -1111,7 +1158,7 @@ namespace vk
+@@ -1111,7 +1159,7 @@ namespace vk
  		if (!image)
  		{
  			const bool is_cubemap = type == rsx::texture_dimension_extended::texture_dimension_cubemap;
@@ -62067,7 +62091,7 @@ index 0ecf55d..0da3dcd 100644
  			VkImageCreateFlags create_flags = is_cubemap ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
  			VkSharingMode sharing_mode = (flags & texture_create_flags::shareable) ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
  			rsx::simple_array<VkFormat> mutable_format_list;
-@@ -1138,7 +1185,7 @@ namespace vk
+@@ -1138,7 +1186,7 @@ namespace vk
  				}
  			}
  
@@ -62076,7 +62100,7 @@ index 0ecf55d..0da3dcd 100644
  			{
  				image = found.release();
  			}
-@@ -1159,7 +1206,7 @@ namespace vk
+@@ -1159,7 +1207,7 @@ namespace vk
  				image = new vk::viewable_image(*m_device,
  					m_memory_types.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
  					image_type, create_format,
@@ -62085,7 +62109,7 @@ index 0ecf55d..0da3dcd 100644
  					VK_IMAGE_TILING_OPTIMAL, usage_flags, create_flags,
  					VMM_ALLOCATION_POOL_TEXTURE_CACHE, rsx::classify_format(gcm_format));
  			}
-@@ -1175,6 +1222,7 @@ namespace vk
+@@ -1175,6 +1223,7 @@ namespace vk
  		region.set_context(context);
  		region.set_swizzled(swizzled);
  		region.set_dirty(false);
@@ -62093,7 +62117,7 @@ index 0ecf55d..0da3dcd 100644
  
  		image->native_component_map = apply_component_mapping_flags(gcm_format, swizzle_flags, rsx::default_remap_vector);
  
-@@ -1197,7 +1245,7 @@ namespace vk
+@@ -1197,7 +1246,7 @@ namespace vk
  			fmt::throw_exception("Unexpected upload context 0x%x", u32(context));
  		}
  
@@ -62102,7 +62126,7 @@ index 0ecf55d..0da3dcd 100644
  		return &region;
  	}
  
-@@ -1209,7 +1257,12 @@ namespace vk
+@@ -1209,7 +1258,12 @@ namespace vk
  		bool memory_load)
  	{
  		auto& region = *find_cached_texture(rsx_range, { .gcm_format = RSX_GCM_FORMAT_IGNORED }, true, false, false);
@@ -62116,7 +62140,7 @@ index 0ecf55d..0da3dcd 100644
  
  		// Prepare section
  		region.reset(rsx_range);
-@@ -1224,13 +1277,16 @@ namespace vk
+@@ -1224,13 +1278,16 @@ namespace vk
  		}
  
  		no_access_range = region.get_min_max(no_access_range, rsx::section_bounds::locked_range);
@@ -62134,7 +62158,7 @@ index 0ecf55d..0da3dcd 100644
  		if (context != rsx::texture_upload_context::shader_read)
  		{
  			if (vk::is_renderpass_open(cmd))
-@@ -1257,8 +1313,32 @@ namespace vk
+@@ -1257,8 +1314,32 @@ namespace vk
  			}
  		}
  
@@ -62167,7 +62191,7 @@ index 0ecf55d..0da3dcd 100644
  
  		auto image = section->get_raw_texture();
  		image->set_debug_name(fmt::format("Raw Texture @0x%x", rsx_range.start));
-@@ -1276,14 +1356,32 @@ namespace vk
+@@ -1276,14 +1357,32 @@ namespace vk
  		if (context == rsx::texture_upload_context::shader_read && upload_async)
  		{
  			upload_command_flags |= upload_contents_async;
@@ -62202,7 +62226,7 @@ index 0ecf55d..0da3dcd 100644
  		{
  			if (mipmaps > 1)
  			{
-@@ -1293,6 +1391,17 @@ namespace vk
+@@ -1293,6 +1392,17 @@ namespace vk
  			else
  			{
  				const auto bpp = rsx::get_format_block_size_in_bytes(gcm_format);
@@ -62220,7 +62244,7 @@ index 0ecf55d..0da3dcd 100644
  				const auto [scratch_buf, linear_data_scratch_offset] = vk::detile_memory_block(cmd, tiled_region, rsx_range, width, height, bpp);
  
  				auto subres = subresource_layout.front();
-@@ -1302,14 +1411,28 @@ namespace vk
+@@ -1302,14 +1412,28 @@ namespace vk
  				upload_command_flags |= source_is_gpu_resident;
  				heap_align = width * bpp;
  
@@ -62251,7 +62275,7 @@ index 0ecf55d..0da3dcd 100644
  
  		vk::leave_uninterruptible();
  
-@@ -1494,6 +1617,7 @@ namespace vk
+@@ -1494,6 +1618,7 @@ namespace vk
  	void texture_cache::initialize(vk::render_device& device, VkQueue submit_queue, vk::data_heap& upload_heap)
  	{
  		m_device = &device;
@@ -62259,7 +62283,7 @@ index 0ecf55d..0da3dcd 100644
  		m_memory_types = device.get_memory_mapping();
  		m_formats_support = device.get_formats_support();
  		m_submit_queue = submit_queue;
-@@ -1503,6 +1627,8 @@ namespace vk
+@@ -1503,6 +1628,8 @@ namespace vk
  	void texture_cache::destroy()
  	{
  		clear();
@@ -62268,7 +62292,7 @@ index 0ecf55d..0da3dcd 100644
  	}
  
  	bool texture_cache::is_depth_texture(u32 rsx_address, u32 rsx_size)
-@@ -1559,15 +1685,57 @@ namespace vk
+@@ -1559,15 +1686,57 @@ namespace vk
  			return any_released;
  		}
  
@@ -62326,7 +62350,7 @@ index 0ecf55d..0da3dcd 100644
  		any_released |= !m_cached_images.empty();
  		for (auto& img : m_cached_images)
  		{
-@@ -1575,6 +1743,7 @@ namespace vk
+@@ -1575,6 +1744,7 @@ namespace vk
  		}
  		m_cached_images.clear();
  		m_cached_memory_size = 0;
@@ -62334,7 +62358,7 @@ index 0ecf55d..0da3dcd 100644
  
  		any_released |= !m_temporary_subresource_cache.empty();
  		for (auto& e : m_temporary_subresource_cache)
-@@ -1596,18 +1765,64 @@ namespace vk
+@@ -1596,18 +1766,64 @@ namespace vk
  			purge_unreleased_sections();
  		}
  
@@ -62406,6 +62430,14 @@ index 0ecf55d..0da3dcd 100644
  		}
  
  		baseclass::on_frame_end();
+@@ -1683,6 +1899,7 @@ namespace vk
+ 	bool texture_cache::blit(const rsx::blit_src_info& src, const rsx::blit_dst_info& dst, bool interpolate, vk::surface_cache& m_rtts, vk::command_buffer& cmd)
+ 	{
+ 		blitter helper;
++		vk::port_gpu_zone port_gz(cmd, "texture_cache::blit (RSX blit engine)"); // PORT: RSX_GPU_ZONES
+ 		auto reply = upload_scaled_image(src, dst, interpolate, cmd, m_rtts, helper);
+ 
+ 		if (reply.succeeded)
 diff --git a/rpcs3/Emu/RSX/VK/VKTextureCache.h b/rpcs3/Emu/RSX/VK/VKTextureCache.h
 index 597de75..dcb3959 100644
 --- a/rpcs3/Emu/RSX/VK/VKTextureCache.h
@@ -63492,10 +63524,10 @@ index dfa8ff6..5127aca 100644
 +#include "VKRecordThread.h" // R3PORT: RSX_RECORD_THREAD, vkCmd* capture for the record thread
 diff --git a/rpcs3/Emu/RSX/VK/port_gpupass.h b/rpcs3/Emu/RSX/VK/port_gpupass.h
 new file mode 100644
-index 0000000..46fa7a8
+index 0000000..4e0f035
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gpupass.h
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,363 @@
 +#pragma once
 +
 +// PORT (vkopt 2026-12-05): two log-only GPU diagnostics, the same file in R2 and R3. Neither changes what is drawn.
@@ -63512,6 +63544,12 @@ index 0000000..46fa7a8
 +//                      of each device-local heap: [vram] heap0 used/budget MB. Use above the budget makes Windows page
 +//                      allocations to system memory (WDDM demotion), which slows the GPU by a large, variable factor.
 +//
++//   RSX_GPU_ZONES=1    (default off; needs RSX_GPU_PASS_TS=1) GPU time of named work outside the render passes: image copies,
++//                      blits, texture uploads, compute jobs (by class), CACAO, the DLSS/AA run, present. A zone is
++//                      bracketed by BOTTOM_OF_PIPE stamps (reset inline; an open render pass is ended first, as the
++//                      wrapped operation would do anyway). Nested zones count for the outermost one only. Every 5 s:
++//                        [gpu-zone] 5 s: zones ms/f (of it inside render passes), untimed | top zones
++//
 +// The timed command buffer is the one the GPU timer brackets (port_gputime.h begin()/submitted()); passes recorded in
 +// other command buffers are not timed. Slots are reused only after their result was read.
 +
@@ -63522,12 +63560,17 @@ index 0000000..46fa7a8
 +#include <chrono>
 +#include <cstdio>
 +#include <cstdlib>
++#include <cstring>
 +#include <deque>
 +#include <unordered_map>
 +#include <vector>
 +
 +namespace vk
 +{
++	class command_buffer;
++	bool is_renderpass_open(const vk::command_buffer& cmd); // VKRenderPass.cpp
++	void end_renderpass(const vk::command_buffer& cmd);
++
 +	// Fills buf with a short description of a render pass key (VKRenderPass.cpp)
 +	void port_describe_renderpass_key(u64 key, char* buf, usz size);
 +
@@ -63545,7 +63588,7 @@ index 0000000..46fa7a8
 +		u32 m_next = 0;
 +		int m_open = -1;
 +		bool m_busy[slots] = {};
-+		struct entry { u32 slot; u64 eid; u64 key; u32 w, h; VkCommandBuffer cb; };
++		struct entry { u32 slot; u64 eid; u64 key; u32 w, h; VkCommandBuffer cb; const char* zone = nullptr; bool in_zone = false; };
 +		std::deque<entry> m_pending; // eid 0 = its command buffer is not submitted yet
 +
 +		struct agg_key
@@ -63563,6 +63606,13 @@ index 0000000..46fa7a8
 +		std::chrono::steady_clock::time_point m_win_t0{};
 +		u64 m_frames = 0, m_passes = 0, m_untimed = 0;
 +		double m_total_ns = 0.0, m_max_ns = 0.0;
++
++		// RSX_GPU_ZONES
++		int m_zdepth = 0, m_zslot = -1;
++		VkCommandBuffer m_zcb = VK_NULL_HANDLE;
++		std::unordered_map<const char*, agg> m_zagg;
++		double m_zone_ns = 0.0, m_zone_pass_ns = 0.0;
++		u64 m_zuntimed = 0;
 +
 +		static bool env_flag(const char* name, bool def)
 +		{
@@ -63587,6 +63637,45 @@ index 0000000..46fa7a8
 +		}
 +
 +		bool timing() const { return m_pool != VK_NULL_HANDLE; }
++
++		static bool zones_enabled()
++		{
++			static const bool on = enabled() && env_flag("RSX_GPU_ZONES", false);
++			return on;
++		}
++
++		// RSX_GPU_ZONES: open a named zone on cmd (the operation that follows runs outside a render pass). Returns
++		// whether it must be closed. label must outlive the program (string literal / typeid name).
++		template <typename CB>
++		bool zone_open(const CB& cmd, const char* label)
++		{
++			if (!m_pool || !zones_enabled()) return false;
++			const VkCommandBuffer cb = static_cast<VkCommandBuffer>(cmd);
++			if (cb != m_cb) return false;
++			if (m_zdepth++ > 0) return true;
++			m_zslot = -1;
++			m_zcb = cb;
++			if (m_busy[m_next]) { m_zuntimed++; return true; }
++			if (vk::is_renderpass_open(cmd)) vk::end_renderpass(cmd);
++			const u32 s = m_next;
++			m_next = (m_next + 1) % slots;
++			m_busy[s] = true;
++			m_zslot = static_cast<int>(s);
++			vkCmdResetQueryPool(cb, m_pool, s * 2, 2);
++			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, s * 2);
++			entry e{ s, 0, 0, 0, 0, cb };
++			e.zone = label;
++			m_pending.push_back(e);
++			return true;
++		}
++
++		void zone_close()
++		{
++			if (m_zdepth <= 0 || --m_zdepth > 0) return;
++			// a submit inside the zone moved recording to another buffer: the end stamp is left unwritten (untimed)
++			if (m_zslot >= 0 && m_zcb == m_cb) vkCmdWriteTimestamp(m_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, static_cast<u32>(m_zslot) * 2 + 1);
++			m_zslot = -1;
++		}
 +
 +		void init(const vk::render_device& dev)
 +		{
@@ -63633,6 +63722,8 @@ index 0000000..46fa7a8
 +			}
 +			m_cb = cb;
 +			m_open = -1;
++			m_zdepth = 0;
++			m_zslot = -1;
 +		}
 +
 +		// Right before vkCmdBeginRenderPass (outside any render pass)
@@ -63647,7 +63738,9 @@ index 0000000..46fa7a8
 +			m_open = static_cast<int>(s);
 +			vkCmdResetQueryPool(cb, m_pool, s * 2, 2);
 +			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_pool, s * 2);
-+			m_pending.push_back({ s, 0, key, w, h, cb });
++			entry e{ s, 0, key, w, h, cb };
++			e.in_zone = m_zdepth > 0 && m_zslot >= 0;
++			m_pending.push_back(e);
 +		}
 +
 +		// Right after vkCmdEndRenderPass
@@ -63681,10 +63774,20 @@ index 0000000..46fa7a8
 +				m_pending.pop_front();
 +				free_entry(e);
 +				// The buffer has retired, so NOT_READY means the end stamp was never written (pass left open)
-+				if (r != VK_SUCCESS) { m_untimed++; continue; }
++				if (r != VK_SUCCESS) { (e.zone ? m_zuntimed : m_untimed)++; continue; }
 +				const u64 d = ((ts[1] & m_mask) - (ts[0] & m_mask)) & m_mask;
 +				const double ns = static_cast<double>(d) * m_ns_per_tick;
 +				if (!(ns >= 0.0 && ns < 1e9)) continue;
++				if (e.zone)
++				{
++					auto& z = m_zagg[e.zone];
++					z.ns += ns;
++					z.n++;
++					z.max_ns = std::max(z.max_ns, ns);
++					m_zone_ns += ns;
++					continue;
++				}
++				if (e.in_zone) m_zone_pass_ns += ns;
 +				auto& a = m_agg[agg_key{ e.key, e.w, e.h }];
 +				a.ns += ns;
 +				a.n++;
@@ -63746,6 +63849,29 @@ index 0000000..46fa7a8
 +					static_cast<unsigned long long>(m_frames), m_passes / f, m_total_ns / 1e6 / f, m_max_ns / 1e6,
 +					static_cast<unsigned long long>(m_untimed), top);
 +			}
++			if (m_pool && m_frames && zones_enabled())
++			{
++				const double f = static_cast<double>(m_frames);
++				std::vector<std::pair<const char*, agg>> v(m_zagg.begin(), m_zagg.end());
++				std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
++				char top[2000];
++				int n = 0;
++				top[0] = 0;
++				for (usz i = 0; i < v.size() && i < 14 && n >= 0 && n < static_cast<int>(sizeof top) - 200; ++i)
++				{
++					const char* name = v[i].first;
++					if (!std::strncmp(name, "class ", 6)) name += 6;
++					if (!std::strncmp(name, "struct ", 7)) name += 7;
++					const auto& a = v[i].second;
++					n += std::snprintf(top + n, sizeof top - n, "%s%.70s %.2f ms/f (%.1f/f, %.3f ms avg, max %.2f)", i ? "; " : "",
++						name, a.ns / 1e6 / f, a.n / f, a.n ? a.ns / 1e6 / a.n : 0.0, a.max_ns / 1e6);
++				}
++				port_log_async(1, "[gpu-zone] 5 s: zones %.2f ms/f (render passes inside zones %.2f ms/f), untimed %llu | top: %s\n",
++					m_zone_ns / 1e6 / f, m_zone_pass_ns / 1e6 / f, static_cast<unsigned long long>(m_zuntimed), top);
++			}
++			m_zagg.clear();
++			m_zone_ns = m_zone_pass_ns = 0.0;
++			m_zuntimed = 0;
 +			m_agg.clear();
 +			m_frames = m_passes = m_untimed = 0;
 +			m_total_ns = m_max_ns = 0.0;
@@ -63753,6 +63879,17 @@ index 0000000..46fa7a8
 +	};
 +
 +	inline port_gpu_pass g_port_gpu_pass;
++
++	// RSX_GPU_ZONES: RAII zone; one per scope
++	struct port_gpu_zone
++	{
++		bool on;
++		template <typename CB>
++		port_gpu_zone(const CB& cmd, const char* label) : on(g_port_gpu_pass.zone_open(cmd, label)) {}
++		~port_gpu_zone() { if (on) g_port_gpu_pass.zone_close(); }
++		port_gpu_zone(const port_gpu_zone&) = delete;
++		port_gpu_zone& operator=(const port_gpu_zone&) = delete;
++	};
 +}
 diff --git a/rpcs3/Emu/RSX/VK/port_gpuspan.h b/rpcs3/Emu/RSX/VK/port_gpuspan.h
 new file mode 100644
