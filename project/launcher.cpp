@@ -1763,6 +1763,12 @@ static void register_input_options()
     add_option(SEC_INPUT, "sixaxis", "Sixaxis motion (tilt / shake prompts)",
                "Uses your controller's motion sensors for the game's tilt and shake prompts.",
                "PAD_SIXAXIS", { {"Off", ""}, {"On", "1"} }, 0);
+    // r3_weaponkeys.cpp: keys 1-9 ask the game's own switch (func_0015C240); cellPad.c drops 1-9 from controls.txt
+    add_option(SEC_INPUT, "wkeys", "Number keys pick weapons",
+               "Keyboard: 1 picks the first weapon you carry, 2 the second and so on, in the order Switch weapon "
+               "goes through them. Whatever controls.txt puts on 1-9 (by default 1 / 2 = grenade type) is not used "
+               "while this is on.",
+               "PORT_WEAPON_KEYS", { {"Off", ""}, {"On", "1"} }, 0);
     add_option(SEC_INPUT, "lightbar", "Light bar",
                "Lights the PlayStation controller's light bar in the player's colour.",
                "PAD_LIGHTBAR", { {"Player colour", ""}, {"Off", "0"} }, 0);
@@ -2049,6 +2055,16 @@ static const Act g_acts[] = {
     { "Look down",           "RS_DOWN",    "Look with keys", "Optional: turn the camera with keys as well as the mouse.", false },
     { "Look left",           "RS_LEFT",    "Look with keys", "Optional: turn the camera with keys as well as the mouse.", false },
     { "Look right",          "RS_RIGHT",   "Look with keys", "Optional: turn the camera with keys as well as the mouse.", false },
+    // r3_weaponkeys.cpp: the Nth weapon carried, in Switch weapon order (no default keys)
+    { "Weapon 1",            "WEAPON1",    "Weapon keys", "Optional: picks the 1st weapon you carry (Number keys pick weapons does 1-9).", false },
+    { "Weapon 2",            "WEAPON2",    "Weapon keys", "Optional: picks the 2nd weapon you carry.", false },
+    { "Weapon 3",            "WEAPON3",    "Weapon keys", "Optional: picks the 3rd weapon you carry.", false },
+    { "Weapon 4",            "WEAPON4",    "Weapon keys", "Optional: picks the 4th weapon you carry.", false },
+    { "Weapon 5",            "WEAPON5",    "Weapon keys", "Optional: picks the 5th weapon you carry.", false },
+    { "Weapon 6",            "WEAPON6",    "Weapon keys", "Optional: picks the 6th weapon you carry.", false },
+    { "Weapon 7",            "WEAPON7",    "Weapon keys", "Optional: picks the 7th weapon you carry.", false },
+    { "Weapon 8",            "WEAPON8",    "Weapon keys", "Optional: picks the 8th weapon you carry.", false },
+    { "Weapon 9",            "WEAPON9",    "Weapon keys", "Optional: picks the 9th weapon you carry.", false },
 };
 static const int NACT = sizeof g_acts / sizeof g_acts[0];
 static const int NSLOT = 3;            // the file may hold 3; the page shows 2 (a 3rd is kept)

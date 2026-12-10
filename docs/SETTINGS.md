@@ -73,6 +73,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Controls › Controller | Pause when the controller disconnects | **On**, Off | `R3_PAD_DISCONNECT_PAUSE` (`0` = off) |
 | Controls › Controller, Controller buttons | Swap sticks (southpaw), Button A … Right stick click | **Off** / **same button** | `PAD_SOUTHPAW`, `PAD_MAP_<button>=<button>` |
 | Controls › PC remaster | DualSense adaptive triggers (remaster) | **Off**, On | `PAD_ADAPTIVE_TRIGGERS` (`1`): PS5 controller only, R2 resistance wall and light L2 during play; cleared in menus, pause, on disconnect and at exit |
+| Controls › PC remaster | Number keys pick weapons (remaster) | **Off**, On | `PORT_WEAPON_KEYS` (`1`): keyboard 1-9 pick the 1st..9th weapon you carry, in Switch weapon order, through the game's own weapon switch; what `controls.txt` puts on 1-9 is not used then (logged). Also F9. Any key can be bound to `WEAPON1`..`WEAPON9` (Controls › Weapon keys) with the option off. `PORT_WEAPON_KEYS_TEST=1` (diagnostic, no row): asks for weapon 1 / 2 / 3 every 4 s and logs `[wkeys]` lines |
 | Audio › In the background | When the game is in the background | **Pause and mute**, Mute only, Keep running | `R2_BACKGROUND` |
 | Audio › In the background | Controller in the background | **Auto**, On, Off | `PAD_BACKGROUND_INPUT` (`1` / `0`) |
 | Audio › Sound | Master volume, Mono audio | **100 %** … Muted / **Off**, On | `PORT_VOLUME` (`0`–`90`), `PORT_AUDIO_MONO` (`1`) |

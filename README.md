@@ -119,7 +119,6 @@ No dates; priorities depend on what testers report ([details](docs/ROADMAP.md)).
 **PC remaster ideas** (optional, like the remaster options already in; some need a lot of research and may not turn out possible):
 
 - Photo mode with a free camera.
-- Number keys 1-9 to pick weapons.
 - Recolouring the game's own crosshair, and a background box for subtitles.
 - Contact shadows, volumetric fog and god rays (not possible yet: the sun's direction can't be read reliably).
 - Removing the cutscene black bars (not possible yet: they are part of the movies).

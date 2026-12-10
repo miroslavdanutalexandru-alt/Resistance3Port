@@ -501,6 +501,7 @@ add_executable(${PROJECT_NAME}
     mods_psarc.cpp
     r3_pcextra.cpp
     r3_cheats.cpp     # PORT_CHEAT_GODMODE / _AMMO / _GRENADES (launcher and F9 rows, Ctrl+F1 / F2)
+    r3_weaponkeys.cpp # PORT_WEAPON_KEYS: keys 1-9 / WEAPON1..9 pick carried weapons (remaster, off by default)
     r3_menurows.cpp   # PC SETTINGS tab in the game's Options menu (R3_MENU_ROWS=0 off, 2 = rows in CONTROLS)
     r3_fifodiff.cpp   # R3_FIFO_DIFF: per-callback FIFO capture (diagnostic, off by default)
     r3_native.cpp     # R3_NATIVE (experimental, off by default): native-renderer run markers + word-oracle model

@@ -383,7 +383,7 @@ volatile int  g_kbm_capture = 1;          /* read by the window's WM_SETCURSOR *
 void*         g_kbm_hwnd = NULL;          /* set by the window owner */
 
 enum { KA_NONE = 0, KA_BTN, KA_LS_UP, KA_LS_DOWN, KA_LS_LEFT, KA_LS_RIGHT,
-       KA_RS_UP, KA_RS_DOWN, KA_RS_LEFT, KA_RS_RIGHT, KA_INTERACT };
+       KA_RS_UP, KA_RS_DOWN, KA_RS_LEFT, KA_RS_RIGHT, KA_INTERACT, KA_WEAPON };
 typedef struct { int vk; int act; u16 btn; } KbmBind;
 static KbmBind s_kbm[96]; static int s_kbm_n = 0;
 static double s_kbm_sens = 1.0, s_kbm_dz = 0.28, s_kbm_smooth = 0.03;
@@ -428,6 +428,9 @@ static int kbm_action(const char* a, u16* btn)
         {"DPAD_UP",KA_BTN,CELL_PAD_CTRL_UP},{"DPAD_DOWN",KA_BTN,CELL_PAD_CTRL_DOWN},
         {"DPAD_LEFT",KA_BTN,CELL_PAD_CTRL_LEFT},{"DPAD_RIGHT",KA_BTN,CELL_PAD_CTRL_RIGHT},
         {"INTERACT",KA_INTERACT,0},
+        /* project/r3_weaponkeys.cpp: pick the Nth carried weapon (btn = N) */
+        {"WEAPON1",KA_WEAPON,1},{"WEAPON2",KA_WEAPON,2},{"WEAPON3",KA_WEAPON,3},{"WEAPON4",KA_WEAPON,4},{"WEAPON5",KA_WEAPON,5},
+        {"WEAPON6",KA_WEAPON,6},{"WEAPON7",KA_WEAPON,7},{"WEAPON8",KA_WEAPON,8},{"WEAPON9",KA_WEAPON,9},
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
         if (!_stricmp(a, t[i].n)) { *btn = t[i].btn; return t[i].act; }
@@ -445,6 +448,7 @@ static const char* s_kbm_default =
     "#          CROSS CIRCLE SQUARE TRIANGLE L1 R1 L2 R2 L3 R3 START SELECT\n"
     "#          DPAD_UP DPAD_DOWN DPAD_LEFT DPAD_RIGHT\n"
     "#          INTERACT (presses Square; on-screen prompts to use something show this key)\n"
+    "#          WEAPON1-WEAPON9 (the 1st..9th weapon you carry, in Switch weapon order)\n"
     "# A key may be listed more than once to press several things. The comment after a\n"
     "# binding is the launcher row it belongs to (and picks the key shown in prompts).\n"
     "\n"
@@ -690,6 +694,8 @@ static void kbm_load(void)
         f = fopen("controls.txt", "r");
     }
     char line[256];
+    const char* wk = getenv("PORT_WEAPON_KEYS");
+    const int wkeys = wk && *wk && *wk != '0';
     s_kbm_n = 0;
     while (f && fgets(line, sizeof line, f)) {
         char* h = strchr(line, '#'); if (h) *h = 0;
@@ -709,6 +715,9 @@ static void kbm_load(void)
         if (!_stricmp(k, "menu_mouse_step"))  { s_menu_step = atol(v); continue; }
         int vk = kbm_key(k); u16 btn = 0; int act = kbm_action(v, &btn);
         if (!vk || !act) { printf("[controls] ignored line: %s = %s\n", k, v); continue; }
+        /* PORT_WEAPON_KEYS (project/r3_weaponkeys.cpp): keys 1-9 pick the carried weapons instead */
+        if (vk >= '1' && vk <= '9' && wkeys) {
+            printf("[controls] key %s = %s not used: Number keys pick weapons (PORT_WEAPON_KEYS) is on\n", k, v); continue; }
         if (act == KA_INTERACT) g_port_kbm_interact_bound = 1;
         if (s_kbm_n < (int)(sizeof s_kbm / sizeof s_kbm[0])) { s_kbm[s_kbm_n].vk = vk; s_kbm[s_kbm_n].act = act; s_kbm[s_kbm_n].btn = btn; s_kbm_n++; }
     }
@@ -822,6 +831,18 @@ static u16 kbm_translate(u16 btns)
 static int s_kbm_loaded = 0;
 /* PC port extras: re-read controls.txt (the in-game key binding page) */
 void cellpad_reload_controls(void) { s_kbm_loaded = 0; }
+/* project/r3_weaponkeys.cpp: the WEAPON1..9 keys held now (bit N-1; not mouse-wheel notches) */
+unsigned cellpad_weapon_keys_down(void)
+{
+    unsigned m = 0;
+    for (int i = 0; i < s_kbm_n; i++) {
+        const int vk = s_kbm[i].vk;
+        if (s_kbm[i].act != KA_WEAPON || vk == KBM_WHEEL_UP || vk == KBM_WHEEL_DOWN) continue;
+        if ((vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2) && !g_kbm_capture) continue;
+        if (GetAsyncKeyState(vk) & 0x8000) m |= 1u << (s_kbm[i].btn - 1);
+    }
+    return m;
+}
 /* PC port extras: sees (and may rewrite) each XInput pad state before it is mapped (remap, southpaw) */
 void (*volatile g_port_xi_hook)(int port, void* gamepad) = 0;
 /* PAD_KEY_LATCH (default on, 0 = off): movement keys down at any host sample,

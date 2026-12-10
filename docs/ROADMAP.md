@@ -16,13 +16,15 @@ These were looked at for the PC remaster options. They need more reverse enginee
 not to be possible yet:
 
 - **Photo mode with a free camera.** F7 photo mode (pause, hide the HUD) already exists; a free camera needs the game's camera data to be found first.
-- **Number keys 1-9 for weapons.** The weapon wheel works; direct keys need the game's inventory to be found first.
 - **Recolouring the game's own crosshair, and a subtitle background box.** The extra crosshair has colours; the game's own HUD pieces can't be told apart reliably yet.
 - **Contact shadows, volumetric fog and god rays.** Not possible yet: the direction of the sun / main light can't be read reliably from the game.
 - **Removing the black bars (letterbox) in cutscenes.** In Resistance 3 the bars are part of the movies and the camera, so not possible yet.
 - **Full-rate animation for distant characters.** No such slowdown was found in the game's code.
 - **Better depth precision (reversed-Z) and skin shading.** Not safe or not possible with what is known about the game's rendering today.
 - **Chapter and difficulty in the Discord status.** The difficulty setting has not been found yet.
+
+Done since: **Number keys 1-9 for weapons** (*Controls › PC remaster › Number keys pick weapons*, `PORT_WEAPON_KEYS=1`,
+off by default; see [CONTROLS.md](CONTROLS.md)).
 
 ## Bigger ideas (design studies only)
 

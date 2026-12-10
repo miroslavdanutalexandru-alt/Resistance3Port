@@ -1875,6 +1875,7 @@ static int r3ml_hero_on_kbm(uint32_t hero)
     return pad < 0 || pad == cellpad_kbm_guest_port();
 }
 extern "C" void r3_cheats_hero(uint32_t hero, int local);   /* r3_cheats.cpp */
+extern "C" void r3_weapon_keys_hero(ppu_context* ctx, uint32_t hero, int kbm_hero);   /* r3_weaponkeys.cpp: PORT_WEAPON_KEYS */
 extern "C" volatile unsigned long long g_padx_trig_play_ms;   /* pad_sdl3.c: PAD_ADAPTIVE_TRIGGERS */
 extern "C" int padx_trig_enabled(void);
 extern "C" void r3_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t sp)
@@ -1885,7 +1886,10 @@ extern "C" void r3_mouselook_pre(ppu_context* ctx, uint32_t hero, uint32_t sp)
     if (hero) { g_r2_look_ms = GetTickCount64();   /* gameplay is running (PORT_MENU_FPS) */
                 r3_note_layout();
                 aim_assist_apply(hero, sp);
-                r3_cheats_hero(hero, r3_hero_input(hero) != 0); }
+                r3_cheats_hero(hero, r3_hero_input(hero) != 0);
+                /* r3_weaponkeys.cpp: the hero the keyboard drives (split screen: its pad) */
+                r3_weapon_keys_hero(ctx, hero, r3_hero_input(hero) != 0 &&
+                    (port_local_players() <= 1 || aim_assist_hero_pad(hero) == cellpad_kbm_guest_port())); }
     if (!g_ml_mode || !hero) return;
     r3ml_load();
     const int dbg = r3ml_dbg();
