@@ -38409,10 +38409,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..5c1b277
+index 0000000..6c0f5cc
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13635 @@
+@@ -0,0 +1,13653 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -39140,6 +39140,10 @@ index 0000000..5c1b277
 +		// RSX_AA_DYNRES_PEAK=0: keep the size reuse above but create at the scene's own size, not at the largest size
 +		// of this kind of scene seen so far (the peak sizing below; needs RSX_AA_DYNRES)
 +		bool dynres_peak = true;
++		// RSX_AA_MODE_HOLD=<frames> (default 15, 0 = off): a scene that switches from upscaling to a full-resolution
++		// (DLAA) pass at the same input size keeps the upscaling context and skips AA for up to this many frames before
++		// re-creating it. New York / mine levels had one-frame switches that rebuilt the DLSS feature twice (2x ~18 ms).
++		u32 mode_hold = 15;
 +		// RSX_AA_CUT: camera motion (fraction of the screen, distant points) that counts as a cut and resets the history
 +		float cut = 0.2f;
 +		// RSX_AA_CUT_OFFSCREEN=<n> (default 5; 0 = the old rule: any motion above RSX_AA_CUT): the cut measure first
@@ -39451,6 +39455,7 @@ index 0000000..5c1b277
 +			}
 +			if (const char* e = std::getenv("RSX_AA_DYNRES")) r.dynres = std::atoi(e) != 0;
 +			if (const char* e = std::getenv("RSX_AA_DYNRES_PEAK")) r.dynres_peak = std::atoi(e) != 0;
++			if (const char* e = std::getenv("RSX_AA_MODE_HOLD")) r.mode_hold = static_cast<u32>(std::max(std::atoi(e), 0));
 +			if (const char* e = std::getenv("RSX_AA_CUT")) r.cut = std::fmax(static_cast<float>(std::atof(e)), 0.01f);
 +			if (const char* e = std::getenv("RSX_AA_PRECREATE")) r.precreate = std::atoi(e) != 0;
 +			if (const char* e = std::getenv("RSX_AA_PRECREATE_IDLE")) r.precreate_idle = std::atoi(e) != 0;
@@ -42085,6 +42090,8 @@ index 0000000..5c1b277
 +		bool lock_up = false;          // the lock was taken while upscaling (reduced-scale window)
 +		u32 peak_w[2] = {}, peak_h[2] = {}; // largest scene seen per [upscaling]: context capacity (RSX_AA_DYNRES)
 +		u32 switch_votes = 0;          // consecutive frames another scene pair won (scene hysteresis)
++		u32 mode_hold_n = 0;           // consecutive full-resolution frames held on the upscaling context (RSX_AA_MODE_HOLD)
++		u32 mode_hold_total = 0;
 +
 +		// Split frames (r2aa_settings::split)
 +		bool run_scene = false;        // the current run of draws goes into the scene pair
@@ -49386,6 +49393,17 @@ index 0000000..5c1b277
 +		rw <= st.res_w && rh <= st.res_h && ow <= st.res_ow && oh <= st.res_oh && rw * 4 >= st.res_w * 3 && rh * 4 >= st.res_h * 3 &&
 +		std::llabs(static_cast<s64>(ow) * st.res_w - static_cast<s64>(rw) * st.res_ow) <= static_cast<s64>(st.res_w) &&
 +		std::llabs(static_cast<s64>(oh) * st.res_h - static_cast<s64>(rh) * st.res_oh) <= static_cast<s64>(st.res_h);
++	if (!exact && !fits && same_layout && !upscaling && st.res_ow > st.res_w && r2cfg().mode_hold &&
++		st.mode_hold_n < r2cfg().mode_hold && rw * 4 >= st.res_w * 3 && rw <= st.res_w && rh <= st.res_h)
++	{
++		// RSX_AA_MODE_HOLD: a brief full-resolution scene between upscaled ones; keep the DLSS context, no AA this frame
++		if (st.mode_hold_n++ == 0 && st.mode_hold_total++ < 20)
++			r2log("scene %ux%u not upscaled: holding the %ux%u -> %ux%u upscaler up to %u frames (RSX_AA_MODE_HOLD)",
++				rw, rh, st.res_w, st.res_h, st.res_ow, st.res_oh, r2cfg().mode_hold);
++		skip_once("brief full-resolution scene: upscaler kept (RSX_AA_MODE_HOLD)");
++		return;
++	}
++	if (upscaling) st.mode_hold_n = 0;
 +	const u32 pk = upscaling ? 1 : 0;
 +	if (st.peak_w[pk] < rw || st.peak_h[pk] < rh || rw * 4 < st.peak_w[pk] * 3 || rh * 4 < st.peak_h[pk] * 3)
 +	{
