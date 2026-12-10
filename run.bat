@@ -22,6 +22,9 @@ rem hand right here, like set "PS3_VFS_ROOT=E:\Games\gamefiles") wins over both.
 rem the launcher setting.
 rem Launcher.exe writes settings.bat (display mode, frame limit, vsync, filtering, keys)
 if exist "%~dp0settings.bat" call "%~dp0settings.bat"
+rem user.bat (optional, yours; the launcher and updates never change it): set any switch from docs\SETTINGS.md here
+rem to override the launcher, for example to turn a fix off for a test. Delete it to go back to the defaults.
+if exist "%~dp0user.bat" call "%~dp0user.bat"
 if not defined PS3_VFS_ROOT if defined PORT_GAMEFILES set "PS3_VFS_ROOT=%PORT_GAMEFILES%"
 if not defined PS3_VFS_ROOT set "PS3_VFS_ROOT=%~dp0gamefiles"
 if not exist "%PS3_VFS_ROOT%\PS3_GAME\USRDIR\" (echo Your game files were not found - run Setup.bat, or check the game files folder in the launcher, Saves and tools page. & pause & exit /b 1)

@@ -1,5 +1,7 @@
 # Technical notes (Resistance 3 PC port)
 
+> **From 0.4.0-beta** the launcher no longer shows the *Advanced › Testing* and diagnostic options: the fixes there are on by default and the logs are off. Where this page names a launcher row under *Advanced › Testing*, set its switch in a `user.bat` file next to `run.bat` instead (one `set "NAME=value"` per line; the launcher and updates never change it). Delete `user.bat` to go back to the defaults.
+
 How the port works, and the technical details behind its shader cache, RPCS3 patches, performance work, CPU and GPU switches. For a plain explanation of the shader list and shaderscan see [SHADERS.md](SHADERS.md); for the launcher options see [SETTINGS.md](SETTINGS.md).
 
 ## What the repository contains

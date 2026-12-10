@@ -113,7 +113,7 @@ Everything here is **off by default**, so the game looks and sounds like the PS3
 
 ### Launcher & setup
 
-- New *Advanced › Testing* pages for new fixes and diagnostic logs.
+- Testing and diagnostic options are no longer shown: every new fix is on, every log is off. Testers can still set any switch in a `user.bat` next to `run.bat` (see [SETTINGS.md](SETTINGS.md)).
 - *Saves & tools › Verify game files* (read-only check of your game copy).
 - *Saves & tools › Export discovered shader pipelines*.
 - Setup no longer stops with "README.port.md not uptodate".

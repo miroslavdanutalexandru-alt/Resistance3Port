@@ -1,5 +1,7 @@
 # Launcher options and switches (Resistance 3 PC port)
 
+> **From 0.4.0-beta** the launcher no longer shows the *Advanced › Testing* and diagnostic options: the fixes there are on by default and the logs are off. Where this page names a launcher row under *Advanced › Testing*, set its switch in a `user.bat` file next to `run.bat` instead (one `set "NAME=value"` per line; the launcher and updates never change it). Delete `user.bat` to go back to the defaults.
+
 The full reference: every launcher option with the setting (environment variable) behind it, the graphics options, the renderer switches and the audio switches. You don't need any of this to play: the launcher sets everything. Controls are in [CONTROLS.md](CONTROLS.md), the PC features in [FEATURES.md](FEATURES.md), shaders, performance and CPU switches in [TECHNICAL.md](TECHNICAL.md).
 
 ## Launcher settings
