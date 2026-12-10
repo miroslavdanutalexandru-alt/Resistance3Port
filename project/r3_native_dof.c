@@ -679,7 +679,8 @@ static void gpu_clear(void)
  * GPU path is tried again on the next level or 3600 frames later (at most 4 times). A failed self-check
  * (wrong image) still turns it off for the session. */
 extern int r3_level_gen(void);
-static int s_gkeep = 30, s_grec_n, s_goff_gen;
+static int s_gkeep = 30, s_grec_n, s_goff_gen, s_gkeep_unrep = 1;
+static long s_gunrep;   /* unreported requests tolerated (R3_DOF_GPU_KEEP_UNREPORTED) */
 static volatile long s_gfail_run, s_goff_soft;
 static volatile uint32_t s_gfailed;
 static long long s_goff_frame;
@@ -808,7 +809,17 @@ static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_
     if (s_gprev && s_gserved != s_gprev) {
         /* R3_DOF_GPU_KEEP: tolerated only if the RSX reported this serial as covered by a reused image (status 4);
          * a request it never reported may have shown the raw light buffer */
-        if (s_gtrusted) { if (!(s_gkeep && s_gfailed == s_gprev && s_gfail_run < s_gkeep)) off = after = 1; }
+        /* R3_DOF_GPU_KEEP_UNREPORTED (default 1): a request the RSX never reported (neither served nor status 4: a
+         * PS3-path frame in between plus a label-77 R3_SEMFIX_MS timeout let the next post come first, 2026-12-10
+         * gpuzones_1 "did not serve 0 requests in a row" -> 25 ms readback on every later aim frame) counts toward
+         * the same R3_DOF_GPU_KEEP run instead of turning the GPU path off at once */
+        if (s_gtrusted) {
+            if (s_gkeep && s_gkeep_unrep && s_gfailed != s_gprev) {
+                s_gfailed = s_gprev;
+                s_gunrep++;
+                if (InterlockedIncrement(&s_gfail_run) >= s_gkeep) off = after = 1;
+            } else if (!(s_gkeep && s_gfailed == s_gprev && s_gfail_run < s_gkeep)) off = after = 1;
+        }
         else {
             off = ++s_gmiss >= s_gpu_maxmiss;
             if (s_gcheck_serial == s_gprev) s_gcheck_serial = 0;   /* check request missed: the next frame checks */
@@ -2336,9 +2347,9 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
         if (t1.QuadPart > s_gnext) {
             s_gnext = t1.QuadPart + 10 * s_qf;
             const long sv = s_gframes;
-            fprintf(stderr, "[dof-gpu] %ld aim-blur frames posted to the GPU, %ld computed by the RSX (avg RSX record %.3f ms), host work avg %.3f ms/frame; armed frames %ld + %ld with a neighbouring frame's block, %ld on the PS3 path (no block %ld, older %ld, newer/other %ld)%c",
+            fprintf(stderr, "[dof-gpu] %ld aim-blur frames posted to the GPU, %ld computed by the RSX (avg RSX record %.3f ms), host work avg %.3f ms/frame; armed frames %ld + %ld with a neighbouring frame's block, %ld on the PS3 path (no block %ld, older %ld, newer/other %ld); unreported requests tolerated %ld (R3_DOF_GPU_KEEP_UNREPORTED)%c",
                     gn, sv, sv ? (double)s_grec_us / 1000.0 / sv : 0.0, (double)gtk * 1000.0 / s_qf / gn,
-                    s_ag_fast, s_ag_ahead, s_ag_noblk + s_ag_old + s_ag_new, s_ag_noblk, s_ag_old, s_ag_new, 10);
+                    s_ag_fast, s_ag_ahead, s_ag_noblk + s_ag_old + s_ag_new, s_ag_noblk, s_ag_old, s_ag_new, s_gunrep, 10);
             fflush(stderr);
         }
         return;
@@ -2968,6 +2979,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
                 { const char* e = getenv("R3_DOF_GPU_MINPSNR"); if (e && *e) s_gpu_minpsnr = (float)atof(e); }
                 s_gpu_maxmiss = env_int("R3_DOF_GPU_MAXMISS", 3); if (s_gpu_maxmiss < 1) s_gpu_maxmiss = 1;
                 s_gkeep = env_int("R3_DOF_GPU_KEEP", 30); if (s_gkeep < 0) s_gkeep = 0;
+                s_gkeep_unrep = env_int("R3_DOF_GPU_KEEP_UNREPORTED", 1) != 0;
                 s_gcheck_maxfail = env_int("R3_DOF_GPU_CHECK_MAXFAIL", 3); if (s_gcheck_maxfail < 1) s_gcheck_maxfail = 1;
                 s_gcheck_retry = env_int("R3_DOF_GPU_CHECK_RETRY", 300); if (s_gcheck_retry < 0) s_gcheck_retry = 0;
     s_gcheck_stale = env_int("R3_DOF_GPU_CHECK_STALE", 15); if (s_gcheck_stale < 0) s_gcheck_stale = 0;

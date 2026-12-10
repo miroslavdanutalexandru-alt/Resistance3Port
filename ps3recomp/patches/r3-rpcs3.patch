@@ -58380,10 +58380,10 @@ index 0000000..326a9f4
 +	}
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKTexture.cpp b/rpcs3/Emu/RSX/VK/VKTexture.cpp
-index ac91c2e..bf21324 100644
+index ac91c2e..a07ddec 100644
 --- a/rpcs3/Emu/RSX/VK/VKTexture.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKTexture.cpp
-@@ -1,1631 +1,1950 @@
+@@ -1,1631 +1,1951 @@
 -#include "stdafx.h"
 -#include "VKAsyncScheduler.h"
 -#include "VKCompute.h"
@@ -60225,6 +60225,7 @@ index ac91c2e..bf21324 100644
 +	{
 +		// Always validate
 +		ensure(src->current_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL || src->current_layout == VK_IMAGE_LAYOUT_GENERAL);
++		vk::port_gpu_zone port_gz(cmd, "copy_image_to_buffer (readback)"); // PORT: RSX_GPU_ZONES
 +
 +		if (vk::is_renderpass_open(cmd))
 +		{
@@ -63524,10 +63525,10 @@ index dfa8ff6..5127aca 100644
 +#include "VKRecordThread.h" // R3PORT: RSX_RECORD_THREAD, vkCmd* capture for the record thread
 diff --git a/rpcs3/Emu/RSX/VK/port_gpupass.h b/rpcs3/Emu/RSX/VK/port_gpupass.h
 new file mode 100644
-index 0000000..4e0f035
+index 0000000..1cf8d12
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gpupass.h
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,460 @@
 +#pragma once
 +
 +// PORT (vkopt 2026-12-05): two log-only GPU diagnostics, the same file in R2 and R3. Neither changes what is drawn.
@@ -63588,7 +63589,7 @@ index 0000000..4e0f035
 +		u32 m_next = 0;
 +		int m_open = -1;
 +		bool m_busy[slots] = {};
-+		struct entry { u32 slot; u64 eid; u64 key; u32 w, h; VkCommandBuffer cb; const char* zone = nullptr; bool in_zone = false; };
++		struct entry { u32 slot; u64 eid; u64 key; u32 w, h; VkCommandBuffer cb; const char* zone = nullptr; bool in_zone = false; bool marker = false; };
 +		std::deque<entry> m_pending; // eid 0 = its command buffer is not submitted yet
 +
 +		struct agg_key
@@ -63613,6 +63614,30 @@ index 0000000..4e0f035
 +		std::unordered_map<const char*, agg> m_zagg;
 +		double m_zone_ns = 0.0, m_zone_pass_ns = 0.0;
 +		u64 m_zuntimed = 0;
++
++		// RSX_GPU_ZONES gap accounting: GPU time between consecutive timed items (passes, zones, cb start/end markers) of
++		// one submitted buffer, i.e. the work nothing else names (barriers/layout transitions, clears, unzoned copies)
++		struct gap_end
++		{
++			const char* zone; u64 key; u32 w, h;
++			bool operator==(const gap_end& o) const { return zone == o.zone && key == o.key && w == o.w && h == o.h; }
++		};
++		struct gap_key
++		{
++			gap_end a, b;
++			bool operator==(const gap_key& o) const { return a == o.a && b == o.b; }
++		};
++		struct gap_hash
++		{
++			static u64 h1(const gap_end& e) { return reinterpret_cast<u64>(e.zone) * 31 ^ e.key * 0x9E3779B97F4A7C15ull ^ (static_cast<u64>(e.w) << 32 | e.h); }
++			usz operator()(const gap_key& k) const { return static_cast<usz>(h1(k.a) * 0xC2B2AE3D27D4EB4Full ^ h1(k.b)); }
++		};
++		std::unordered_map<gap_key, agg, gap_hash> m_gagg;
++		double m_gap_ns = 0.0;
++		bool m_gprev_ok = false;
++		u64 m_gprev_eid = 0, m_gprev_end = 0;
++		VkCommandBuffer m_gprev_cb = VK_NULL_HANDLE;
++		gap_end m_gprev{};
 +
 +		static bool env_flag(const char* name, bool def)
 +		{
@@ -63677,6 +63702,23 @@ index 0000000..4e0f035
 +			m_zslot = -1;
 +		}
 +
++		// RSX_GPU_ZONES: zero-length marker at the start / end of the timed buffer (outside any render pass), the edges
++		// of the gap accounting
++		void cb_mark(VkCommandBuffer cb, const char* label)
++		{
++			if (!m_pool || !zones_enabled() || cb != m_cb || m_busy[m_next]) return;
++			const u32 s = m_next;
++			m_next = (m_next + 1) % slots;
++			m_busy[s] = true;
++			vkCmdResetQueryPool(cb, m_pool, s * 2, 2);
++			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, s * 2);
++			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, s * 2 + 1);
++			entry e{ s, 0, 0, 0, 0, cb };
++			e.zone = label;
++			e.marker = true;
++			m_pending.push_back(e);
++		}
++
 +		void init(const vk::render_device& dev)
 +		{
 +			if (m_inited) return;
@@ -63737,7 +63779,8 @@ index 0000000..4e0f035
 +			m_busy[s] = true;
 +			m_open = static_cast<int>(s);
 +			vkCmdResetQueryPool(cb, m_pool, s * 2, 2);
-+			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_pool, s * 2);
++			// with zones the start is BOTTOM_OF_PIPE too (after the preceding work), so passes, zones and gaps do not overlap
++			vkCmdWriteTimestamp(cb, zones_enabled() ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_pool, s * 2);
 +			entry e{ s, 0, key, w, h, cb };
 +			e.in_zone = m_zdepth > 0 && m_zslot >= 0;
 +			m_pending.push_back(e);
@@ -63774,7 +63817,30 @@ index 0000000..4e0f035
 +				m_pending.pop_front();
 +				free_entry(e);
 +				// The buffer has retired, so NOT_READY means the end stamp was never written (pass left open)
-+				if (r != VK_SUCCESS) { (e.zone ? m_zuntimed : m_untimed)++; continue; }
++				if (r != VK_SUCCESS) { if (!e.marker) (e.zone ? m_zuntimed : m_untimed)++; if (!e.in_zone) m_gprev_ok = false; continue; }
++				if (zones_enabled() && !e.in_zone)
++				{
++					const gap_end cur{ e.zone, e.key, e.w, e.h };
++					if (m_gprev_ok && m_gprev_cb == e.cb && m_gprev_eid == e.eid && !(e.marker && m_gprev.zone == e.zone))
++					{
++						const u64 g = ((ts[0] & m_mask) - (m_gprev_end & m_mask)) & m_mask;
++						const double gns = static_cast<double>(g) * m_ns_per_tick;
++						if (gns > 0.0 && gns < 1e9)
++						{
++							auto& a = m_gagg[gap_key{ m_gprev, cur }];
++							a.ns += gns;
++							a.n++;
++							a.max_ns = std::max(a.max_ns, gns);
++							m_gap_ns += gns;
++						}
++					}
++					m_gprev_ok = true;
++					m_gprev_cb = e.cb;
++					m_gprev_eid = e.eid;
++					m_gprev_end = ts[1];
++					m_gprev = cur;
++				}
++				if (e.marker) continue;
 +				const u64 d = ((ts[1] & m_mask) - (ts[0] & m_mask)) & m_mask;
 +				const double ns = static_cast<double>(d) * m_ns_per_tick;
 +				if (!(ns >= 0.0 && ns < 1e9)) continue;
@@ -63868,7 +63934,39 @@ index 0000000..4e0f035
 +				}
 +				port_log_async(1, "[gpu-zone] 5 s: zones %.2f ms/f (render passes inside zones %.2f ms/f), untimed %llu | top: %s\n",
 +					m_zone_ns / 1e6 / f, m_zone_pass_ns / 1e6 / f, static_cast<unsigned long long>(m_zuntimed), top);
++
++				std::vector<std::pair<gap_key, agg>> g(m_gagg.begin(), m_gagg.end());
++				std::sort(g.begin(), g.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
++				const auto name_of = [](const gap_end& e, char* buf, usz size)
++				{
++					if (e.zone)
++					{
++						const char* nm = e.zone;
++						if (!std::strncmp(nm, "class ", 6)) nm += 6;
++						if (!std::strncmp(nm, "struct ", 7)) nm += 7;
++						std::snprintf(buf, size, "%.48s", nm);
++						return;
++					}
++					char desc[96];
++					port_describe_renderpass_key(e.key, desc, sizeof desc);
++					std::snprintf(buf, size, "pass %s %ux%u", desc, e.w, e.h);
++				};
++				char gtop[2400];
++				n = 0;
++				gtop[0] = 0;
++				for (usz i = 0; i < g.size() && i < 12 && n >= 0 && n < static_cast<int>(sizeof gtop) - 260; ++i)
++				{
++					char a[112], b[112];
++					name_of(g[i].first.a, a, sizeof a);
++					name_of(g[i].first.b, b, sizeof b);
++					const auto& s = g[i].second;
++					n += std::snprintf(gtop + n, sizeof gtop - n, "%s%s -> %s %.2f ms/f (%.1f/f, max %.2f)", i ? "; " : "", a, b,
++						s.ns / 1e6 / f, s.n / f, s.max_ns / 1e6);
++				}
++				port_log_async(1, "[gpu-gap] 5 s: between timed items %.2f ms/f | top (after -> before): %s\n", m_gap_ns / 1e6 / f, gtop);
 +			}
++			m_gagg.clear();
++			m_gap_ns = 0.0;
 +			m_zagg.clear();
 +			m_zone_ns = m_zone_pass_ns = 0.0;
 +			m_zuntimed = 0;
@@ -64026,10 +64124,10 @@ index 0000000..c02f222
 +}
 diff --git a/rpcs3/Emu/RSX/VK/port_gputime.h b/rpcs3/Emu/RSX/VK/port_gputime.h
 new file mode 100644
-index 0000000..9d4b795
+index 0000000..4b54198
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gputime.h
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,209 @@
 +#pragma once
 +
 +// R3PORT (perf r7): RSX_GPU_TS=1 (default off; RSX_GPU_TIME=1 is accepted too). Opt-in GPU timestamp profiler, the R3
@@ -64159,6 +64257,7 @@ index 0000000..9d4b795
 +		{
 +			m_cur = -1;
 +			vk::g_port_gpu_pass.cb_begin(cb); // PORT: RSX_GPU_PASS_TS
++			vk::g_port_gpu_pass.cb_mark(cb, "cb start"); // PORT: RSX_GPU_ZONES gap edges
 +			if (!m_pool) return;
 +			span.arm(cb);
 +			if (m_busy[m_next]) { m_untimed++; return; } // ring full: this buffer goes untimed
@@ -64171,6 +64270,7 @@ index 0000000..9d4b795
 +		// Before the primary command buffer's end(), outside any render pass
 +		void end(VkCommandBuffer cb)
 +		{
++			vk::g_port_gpu_pass.cb_mark(cb, "cb end"); // PORT: RSX_GPU_ZONES gap edges
 +			if (m_cur < 0) return;
 +			vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool, m_cur * 2 + 1);
 +		}
