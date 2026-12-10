@@ -38409,10 +38409,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..6c0f5cc
+index 0000000..f27dc32
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13653 @@
+@@ -0,0 +1,13654 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -49393,7 +49393,8 @@ index 0000000..6c0f5cc
 +		rw <= st.res_w && rh <= st.res_h && ow <= st.res_ow && oh <= st.res_oh && rw * 4 >= st.res_w * 3 && rh * 4 >= st.res_h * 3 &&
 +		std::llabs(static_cast<s64>(ow) * st.res_w - static_cast<s64>(rw) * st.res_ow) <= static_cast<s64>(st.res_w) &&
 +		std::llabs(static_cast<s64>(oh) * st.res_h - static_cast<s64>(rh) * st.res_oh) <= static_cast<s64>(st.res_h);
-+	if (!exact && !fits && same_layout && !upscaling && st.res_ow > st.res_w && r2cfg().mode_hold &&
++	// (the scene can stay flagged as upscaling at a 1:1 ratio: compare sizes, not the flag)
++	if (!exact && !fits && same_layout && ow == rw && oh == rh && st.res_ow > st.res_w && r2cfg().mode_hold &&
 +		st.mode_hold_n < r2cfg().mode_hold && rw * 4 >= st.res_w * 3 && rw <= st.res_w && rh <= st.res_h)
 +	{
 +		// RSX_AA_MODE_HOLD: a brief full-resolution scene between upscaled ones; keep the DLSS context, no AA this frame
@@ -49403,7 +49404,7 @@ index 0000000..6c0f5cc
 +		skip_once("brief full-resolution scene: upscaler kept (RSX_AA_MODE_HOLD)");
 +		return;
 +	}
-+	if (upscaling) st.mode_hold_n = 0;
++	if (ow > rw) st.mode_hold_n = 0;
 +	const u32 pk = upscaling ? 1 : 0;
 +	if (st.peak_w[pk] < rw || st.peak_h[pk] < rh || rw * 4 < st.peak_w[pk] * 3 || rh * 4 < st.peak_h[pk] * 3)
 +	{
