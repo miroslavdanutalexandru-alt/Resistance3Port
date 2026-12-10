@@ -713,6 +713,7 @@ function Get-R3GenWork {
 Initialize-SpProgress $Port -Unattended:$Unattended
 $genWork = Get-R3GenWork
 Set-SpGenPlan $genWork.Stages -Full:($genWork.Ppu -and $genWork.Spu)
+Write-SpFirstEstimate
 if ($GetSdks) {
     # The optional SDKs after the install: download what is missing, then build again. build.bat configures RPCS3's
     # renderer every time, which is when it looks for the SDKs, so only the files that use them are compiled again.
