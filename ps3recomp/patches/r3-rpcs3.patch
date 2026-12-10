@@ -57356,10 +57356,18 @@ index 1513d74..93a5566 100644
  
  	bool is_renderpass_open(const vk::command_buffer& cmd)
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp b/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
-index aca6799..96cf5f7 100644
+index aca6799..418e405 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
-@@ -9,6 +9,10 @@
+@@ -2,6 +2,7 @@
+ #include "VKFramebuffer.h"
+ #include "VKRenderTargets.h"
+ #include "VKResourceManager.h"
++#include "port_gpupass.h"
+ #include "Emu/RSX/rsx_methods.h"
+ #include "Emu/RSX/RSXThread.h"
+ 
+@@ -9,6 +10,10 @@
  
  #include "Emu/RSX/NV47/HW/context_accessors.define.h"
  
@@ -57370,7 +57378,7 @@ index aca6799..96cf5f7 100644
  namespace vk
  {
  	namespace surface_cache_utils
-@@ -68,11 +72,21 @@ namespace vk
+@@ -68,11 +73,21 @@ namespace vk
  		}
  
  		// Resolve target does exist. Scan through the entire collapse chain
@@ -57392,7 +57400,7 @@ index aca6799..96cf5f7 100644
  			proxy.release();
  
  			if (!collapsible)
-@@ -245,6 +259,156 @@ namespace vk
+@@ -245,6 +260,156 @@ namespace vk
  		);
  	}
  
@@ -57549,7 +57557,7 @@ index aca6799..96cf5f7 100644
  	bool surface_cache::is_overallocated()
  	{
  		const auto surface_cache_vram_load = vmm_get_application_pool_usage(VMM_ALLOCATION_POOL_SURFACE_CACHE);
-@@ -252,15 +416,15 @@ namespace vk
+@@ -252,15 +417,15 @@ namespace vk
  		return (surface_cache_vram_load > surface_cache_allocation_quota);
  	}
  
@@ -57568,7 +57576,15 @@ index aca6799..96cf5f7 100644
  		{
  			rsx_log.warning("Surface cache memory usage is very low. Will not spill contents to RAM");
  			return false;
-@@ -890,6 +1054,12 @@ namespace vk
+@@ -875,6 +1040,7 @@ namespace vk
+ 			return;
+ 		}
+ 
++		vk::port_gpu_zone port_gz(cmd, is_depth_surface() ? "rt texture_barrier (depth feedback loop)" : "rt texture_barrier (color feedback loop)"); // PORT: RSX_GPU_ZONES
+ 		if (msaa_flags & rsx::surface_state_flags::require_unresolve)
+ 		{
+ 			// Emit an early write barrier here to commit any resolve operations
+@@ -890,6 +1056,12 @@ namespace vk
  		}
  	}
  
@@ -57581,7 +57597,7 @@ index aca6799..96cf5f7 100644
  	void render_target::post_texture_barrier(vk::command_buffer& cmd)
  	{
  		// This is a fall-out barrier after a cyclic ref when the same surface is still bound.
-@@ -899,6 +1069,7 @@ namespace vk
+@@ -899,6 +1071,7 @@ namespace vk
  		{
  			// Barrier ellided if triggered by a chain of cyclic references with no actual writes
  			m_cyclic_ref_tracker.reset();
@@ -57589,7 +57605,23 @@ index aca6799..96cf5f7 100644
  			return;
  		}
  
-@@ -1042,10 +1213,29 @@ namespace vk
+@@ -920,6 +1093,7 @@ namespace vk
+ 			dst_access = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+ 		}
+ 
++		vk::port_gpu_zone port_gz(cmd, is_depth_surface() ? "rt post_texture_barrier (depth)" : "rt post_texture_barrier (color)"); // PORT: RSX_GPU_ZONES
+ 		vk::insert_image_memory_barrier(cmd, value, current_layout, current_layout,
+ 			src_stage, dst_stage, src_access, dst_access, { aspect(), 0, 1, 0, 1 });
+ 
+@@ -956,6 +1130,7 @@ namespace vk
+ 			spill_request_tag = 0;
+ 			return;
+ 		}
++		vk::port_gpu_zone port_gz(cmd, "rt memory_barrier (surface load/inherit)", true); // PORT: RSX_GPU_ZONES
+ 
+ 		const bool is_depth = is_depth_surface();
+ 		const bool read_buffers_config = is_depth ? !!g_cfg.video.read_depth_buffer : !!g_cfg.video.read_color_buffers;
+@@ -1042,10 +1217,29 @@ namespace vk
  		bool optimize_copy = true;
  		u64  newest_tag = 0;
  
@@ -57619,7 +57651,7 @@ index aca6799..96cf5f7 100644
  			src_texture->memory_barrier(cmd, rsx::surface_access::transfer_read);
  
  			if (!accept_all && !src_texture->test()) [[likely]]
-@@ -1068,9 +1258,58 @@ namespace vk
+@@ -1068,9 +1262,58 @@ namespace vk
  				typeless_info.src_scaling_hint = f32(src_bpp) / dst_bpp;
  			}
  
@@ -57678,7 +57710,7 @@ index aca6799..96cf5f7 100644
  
  			if (g_cfg.video.antialiasing_level != msaa_level::none)
  			{
-@@ -1114,18 +1353,40 @@ namespace vk
+@@ -1114,18 +1357,40 @@ namespace vk
  				src_texture->get_resolve_target_safe(cmd);
  			}
  
@@ -63525,10 +63557,10 @@ index dfa8ff6..5127aca 100644
 +#include "VKRecordThread.h" // R3PORT: RSX_RECORD_THREAD, vkCmd* capture for the record thread
 diff --git a/rpcs3/Emu/RSX/VK/port_gpupass.h b/rpcs3/Emu/RSX/VK/port_gpupass.h
 new file mode 100644
-index 0000000..1cf8d12
+index 0000000..473c746
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gpupass.h
-@@ -0,0 +1,460 @@
+@@ -0,0 +1,462 @@
 +#pragma once
 +
 +// PORT (vkopt 2026-12-05): two log-only GPU diagnostics, the same file in R2 and R3. Neither changes what is drawn.
@@ -63672,11 +63704,13 @@ index 0000000..1cf8d12
 +		// RSX_GPU_ZONES: open a named zone on cmd (the operation that follows runs outside a render pass). Returns
 +		// whether it must be closed. label must outlive the program (string literal / typeid name).
 +		template <typename CB>
-+		bool zone_open(const CB& cmd, const char* label)
++		bool zone_open(const CB& cmd, const char* label, bool soft = false)
 +		{
 +			if (!m_pool || !zones_enabled()) return false;
 +			const VkCommandBuffer cb = static_cast<VkCommandBuffer>(cmd);
 +			if (cb != m_cb) return false;
++			// soft: work that may be recorded inside a render pass (barriers with preserve_renderpass) is not zoned there
++			if (soft && m_zdepth == 0 && vk::is_renderpass_open(cmd)) return false;
 +			if (m_zdepth++ > 0) return true;
 +			m_zslot = -1;
 +			m_zcb = cb;
@@ -63983,7 +64017,7 @@ index 0000000..1cf8d12
 +	{
 +		bool on;
 +		template <typename CB>
-+		port_gpu_zone(const CB& cmd, const char* label) : on(g_port_gpu_pass.zone_open(cmd, label)) {}
++		port_gpu_zone(const CB& cmd, const char* label, bool soft = false) : on(g_port_gpu_pass.zone_open(cmd, label, soft)) {}
 +		~port_gpu_zone() { if (on) g_port_gpu_pass.zone_close(); }
 +		port_gpu_zone(const port_gpu_zone&) = delete;
 +		port_gpu_zone& operator=(const port_gpu_zone&) = delete;
@@ -65218,6 +65252,50 @@ index 0000000..3cee3bd
 +#ifdef __cplusplus
 +}    // extern "C"
 +#endif
+diff --git a/rpcs3/Emu/RSX/VK/vkutils/barriers.cpp b/rpcs3/Emu/RSX/VK/vkutils/barriers.cpp
+index 385b112..55a8dd5 100644
+--- a/rpcs3/Emu/RSX/VK/vkutils/barriers.cpp
++++ b/rpcs3/Emu/RSX/VK/vkutils/barriers.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "../../rsx_methods.h"
+ #include "../VKRenderPass.h"
++#include "../port_gpupass.h"
+ 
+ namespace vk
+ {
+@@ -20,6 +21,7 @@ namespace vk
+ 		{
+ 			vk::end_renderpass(cmd);
+ 		}
++		vk::port_gpu_zone port_gz(cmd, "barrier: image memory", true); // PORT: RSX_GPU_ZONES
+ 
+ 		VkImageMemoryBarrier barrier = {};
+ 		barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+@@ -47,6 +49,7 @@ namespace vk
+ 		{
+ 			vk::end_renderpass(cmd);
+ 		}
++		vk::port_gpu_zone port_gz(cmd, "barrier: buffer memory", true); // PORT: RSX_GPU_ZONES
+ 
+ 		VkBufferMemoryBarrier barrier = {};
+ 		barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+@@ -71,6 +74,7 @@ namespace vk
+ 		{
+ 			vk::end_renderpass(cmd);
+ 		}
++		vk::port_gpu_zone port_gz(cmd, "barrier: global memory", true); // PORT: RSX_GPU_ZONES
+ 
+ 		VkMemoryBarrier barrier = {};
+ 		barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+@@ -94,6 +98,7 @@ namespace vk
+ 		{
+ 			vk::end_renderpass(cmd);
+ 		}
++		vk::port_gpu_zone port_gz(cmd, "barrier: texture (feedback)", true); // PORT: RSX_GPU_ZONES
+ 
+ 		VkAccessFlags src_access, dst_access;
+ 		VkPipelineStageFlags src_stage, dst_stage;
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/buffer_object.cpp b/rpcs3/Emu/RSX/VK/vkutils/buffer_object.cpp
 index b3d4ff8..ddd443b 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/buffer_object.cpp
@@ -66078,6 +66156,26 @@ index a301db6..d61866e 100644
  		viewable_image* clone();
  
  	public:
+diff --git a/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp b/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp
+index 5b96c13..8dc4cf1 100644
+--- a/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp
++++ b/rpcs3/Emu/RSX/VK/vkutils/image_helpers.cpp
+@@ -2,6 +2,7 @@
+ #include "image_helpers.h"
+ #include "image.h"
+ #include "../VKRenderPass.h"
++#include "../port_gpupass.h"
+ #include "../../Utils/color_utils.hpp"
+ 
+ namespace vk
+@@ -42,6 +43,7 @@ namespace vk
+ 		{
+ 			vk::end_renderpass(cmd);
+ 		}
++		vk::port_gpu_zone port_gz(cmd, "change_image_layout", true); // PORT: RSX_GPU_ZONES
+ 
+ 		//Prepare an image to match the new layout..
+ 		VkImageMemoryBarrier barrier = {};
 diff --git a/rpcs3/Emu/RSX/VK/vkutils/instance.cpp b/rpcs3/Emu/RSX/VK/vkutils/instance.cpp
 index e59c249..dacc6e1 100644
 --- a/rpcs3/Emu/RSX/VK/vkutils/instance.cpp
