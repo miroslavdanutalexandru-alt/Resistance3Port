@@ -5944,7 +5944,7 @@ index 1945869..f60a9ee 100644
  			: RSX(m_ctx)->resolution_scaling_config.scale_factor();
  
 diff --git a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
-index af17bac..62ec976 100644
+index af17bac..ca744f0 100644
 --- a/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 +++ b/rpcs3/Emu/RSX/Core/RSXGraphEngine.cpp
 @@ -1,4 +1,5 @@
@@ -5953,7 +5953,7 @@ index af17bac..62ec976 100644
  #include "RSXGraphEngine.h"
  
  #include "Emu/RSX/Common/surface_store.h"
-@@ -9,17 +10,225 @@
+@@ -9,17 +10,237 @@
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/rsx_methods.h"
  #include "Emu/system_config.h"
@@ -6106,7 +6106,14 @@ index af17bac..62ec976 100644
 +		// Was 64 ways scanned linearly: R3's ~480 programs a frame thrashed it (ads_1.log: 148 hits vs 641 analyses a
 +		// frame). Hashed by address, RSX_FP_ANALYSIS_CACHE_MAX entries (default 4096; emptied when full). Same exact
 +		// word compare on every hit.
-+		std::unordered_map<const void*, fp_analysis_entry> g_fp_analysis;
++		// Up to 4 programs per address (perfdyn_1.log heavy Haven: 373 hits vs 523 analyses a frame with one per address:
++		// R3 uploads different programs to the same addresses), replaced round-robin.
++		struct fp_analysis_slot
++		{
++			fp_analysis_entry v[4];
++			u32 n = 0, next = 0;
++		};
++		std::unordered_map<const void*, fp_analysis_slot> g_fp_analysis;
 +
 +		usz fp_analysis_max()
 +		{
@@ -6123,13 +6130,17 @@ index af17bac..62ec976 100644
 +		{
 +			const auto it = g_fp_analysis.find(ptr);
 +			if (it == g_fp_analysis.end()) return false;
-+			const auto& e = it->second;
-+			if (!r3_fp_words_match(static_cast<const u8*>(ptr), e.words.data(), e.md.program_start_offset, e.words.size()))
++			const auto& s = it->second;
++			for (u32 i = 0; i < s.n; ++i)
 +			{
-+				return false;
++				const auto& e = s.v[i];
++				if (r3_fp_words_match(static_cast<const u8*>(ptr), e.words.data(), e.md.program_start_offset, e.words.size()))
++				{
++					md = e.md;
++					return true;
++				}
 +			}
-+			md = e.md;
-+			return true;
++			return false;
 +		}
 +
 +		void fp_analysis_store(const void* ptr, const program_hash_util::fragment_program_utils::fragment_program_metadata& md)
@@ -6138,7 +6149,8 @@ index af17bac..62ec976 100644
 +			{
 +				g_fp_analysis.clear();
 +			}
-+			auto& e = g_fp_analysis[ptr];
++			auto& s = g_fp_analysis[ptr];
++			auto& e = s.n < 4 ? s.v[s.n++] : s.v[s.next++ & 3];
 +			const usz total = static_cast<usz>(md.program_start_offset) + md.program_ucode_length;
 +			e.md = md;
 +			e.words.assign(static_cast<const u8*>(ptr), static_cast<const u8*>(ptr) + total);
@@ -6179,7 +6191,7 @@ index af17bac..62ec976 100644
  	static bool evaluate_programmable_blending_state(rsx::context* ctx, u32& fragment_ctrl)
  	{
  		const bool is_blend_config_dirty = ctx->graphics_state.test(rsx::blend_config_dirty);
-@@ -303,6 +512,12 @@ namespace rsx
+@@ -303,6 +524,12 @@ namespace rsx
  					{
  						depth_buffer_unused = false;
  					}
@@ -6192,7 +6204,7 @@ index af17bac..62ec976 100644
  				}
  			}
  
-@@ -316,6 +531,50 @@ namespace rsx
+@@ -316,6 +543,50 @@ namespace rsx
  			fmt::throw_exception("Unknown framebuffer context 0x%x", static_cast<u32>(context));
  		}
  
@@ -6243,7 +6255,7 @@ index af17bac..62ec976 100644
  		// Swizzled render does tight packing of bytes
  		bool packed_render = false;
  		u32 minimum_color_pitch = 64u;
-@@ -998,7 +1257,44 @@ namespace rsx
+@@ -998,7 +1269,44 @@ namespace rsx
  		const auto prev_textures_reference_mask = m_ctx->program.fp_metadata.referenced_textures_mask;
  
  		auto data_ptr = vm::base(rsx::get_address(m_ctx, program_offset, program_location));
@@ -6289,7 +6301,7 @@ index af17bac..62ec976 100644
  
  		m_ctx->program.fragment_program.data = (static_cast<u8*>(data_ptr) + m_ctx->program.fp_metadata.program_start_offset);
  		m_ctx->program.fragment_program.offset = program_offset + m_ctx->program.fp_metadata.program_start_offset;
-@@ -1006,6 +1302,7 @@ namespace rsx
+@@ -1006,6 +1314,7 @@ namespace rsx
  		m_ctx->program.fragment_program.total_length = m_ctx->program.fp_metadata.program_ucode_length + m_ctx->program.fp_metadata.program_start_offset;
  		m_ctx->program.fragment_program.texture_state.import(m_ctx->program.fp_texture_state, m_ctx->program.fp_metadata.referenced_textures_mask);
  		m_ctx->program.fragment_program.valid = true;
@@ -6297,7 +6309,7 @@ index af17bac..62ec976 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.fragment_textures_dirty & m_ctx->program.fp_metadata.referenced_textures_mask)
-@@ -1037,6 +1334,7 @@ namespace rsx
+@@ -1037,6 +1346,7 @@ namespace rsx
  		const u32 transform_program_start = REGS(m_ctx)->transform_program_start();
  		m_ctx->program.vertex_program.data.reserve(512 * 4);
  		m_ctx->program.vertex_program.jump_table.clear();
@@ -6305,7 +6317,7 @@ index af17bac..62ec976 100644
  
  		m_ctx->program.vp_metadata = program_hash_util::vertex_program_utils::analyse_vertex_program
  		(
-@@ -1046,6 +1344,8 @@ namespace rsx
+@@ -1046,6 +1356,8 @@ namespace rsx
  		);
  
  		m_ctx->program.vertex_program.texture_state.import(m_ctx->program.vp_texture_state, m_ctx->program.vp_metadata.referenced_textures_mask);
@@ -6314,7 +6326,7 @@ index af17bac..62ec976 100644
  
  		// Verify current texture state is valid
  		if (m_ctx->textures.vertex_textures_dirty & m_ctx->program.vp_metadata.referenced_textures_mask)
-@@ -1056,7 +1356,69 @@ namespace rsx
+@@ -1056,7 +1368,69 @@ namespace rsx
  
  	void graph_engine::analyse_current_rsx_pipeline()
  	{
@@ -6385,7 +6397,7 @@ index af17bac..62ec976 100644
  
  		if (u32 export_ctrl = get_fragment_program_export_config();
  			(m_ctx->program.fragment_program.ctrl & fs_export_config_mask) != export_ctrl)
-@@ -1069,8 +1431,100 @@ namespace rsx
+@@ -1069,8 +1443,100 @@ namespace rsx
  			m_ctx->graphics_state.set(rsx::pipeline_state::fragment_program_state_dirty);
  		}
  
@@ -6486,7 +6498,7 @@ index af17bac..62ec976 100644
  	}
  
  	void graph_engine::get_current_vertex_program(const std::array<std::unique_ptr<rsx::sampled_image_descriptor_base>, rsx::limits::vertex_textures_count>& sampler_descriptors)
-@@ -1148,6 +1602,10 @@ namespace rsx
+@@ -1148,6 +1614,10 @@ namespace rsx
  		m_ctx->program.fragment_program.ctrl &= fs_export_config_mask;
  		m_ctx->program.fragment_program.ctrl |= REGS(m_ctx)->shader_control() & (CELL_GCM_SHADER_CONTROL_32_BITS_EXPORTS | CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT | RSX_SHADER_CONTROL_USES_KIL);
  		m_ctx->program.fragment_program.texcoord_control_mask = REGS(m_ctx)->texcoord_control_mask();
@@ -6497,7 +6509,7 @@ index af17bac..62ec976 100644
  		m_ctx->program.fragment_program.two_sided_lighting = REGS(m_ctx)->two_side_light_en();
  		m_ctx->program.fragment_program.mrt_buffers_count = rsx::utility::get_mrt_buffers_count(REGS(m_ctx)->surface_color_target());
  
-@@ -1350,7 +1808,7 @@ namespace rsx
+@@ -1350,7 +1820,7 @@ namespace rsx
  
  				if (sampler_descriptors[i]->is_cyclic_reference &&
  					m_ctx->fb.layout.zeta_address != 0 &&
@@ -6506,7 +6518,7 @@ index af17bac..62ec976 100644
  					g_cfg.video.shader_precision != gpu_preset_level::low)
  				{
  					m_ctx->graphics_state |= rsx::zeta_address_is_cyclic;
-@@ -1447,7 +1905,9 @@ namespace rsx
+@@ -1447,7 +1917,9 @@ namespace rsx
  			return false;
  		}
  
@@ -9642,7 +9654,7 @@ index ae6a3bd..87b11b4 100644
  		cache->m_cached_fp_properties.mrt_buffers_count = ref.mrt_buffers_count;
  	}
 diff --git a/rpcs3/Emu/RSX/Program/ProgramStateCache.h b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
-index c3d0821..737e877 100644
+index c3d0821..225f395 100644
 --- a/rpcs3/Emu/RSX/Program/ProgramStateCache.h
 +++ b/rpcs3/Emu/RSX/Program/ProgramStateCache.h
 @@ -7,10 +7,18 @@
@@ -9716,7 +9728,7 @@ index c3d0821..737e877 100644
  
  	binary_to_vertex_program m_vertex_shader_cache;
  	binary_to_fragment_program m_fragment_shader_cache;
-@@ -219,6 +256,84 @@ protected:
+@@ -219,6 +256,97 @@ protected:
  	fragment_program_type __null_fragment_program;
  	pipeline_storage_type __null_pipeline_handle;
  
@@ -9762,9 +9774,22 @@ index c3d0821..737e877 100644
 +	// with a cache hint); shader-cache preloading passes none. R2_PROG_MRU=0 disables it.
 +	struct r2_fp_mru_t { const void* src = nullptr; u32 len = 0; const RSXFragmentProgram* key = nullptr; fragment_program_type* prog = nullptr; };
 +	struct r2_vp_mru_t { u32 start = umax; usz size = 0; const RSXVertexProgram* key = nullptr; vertex_program_type* prog = nullptr; };
-+	// RSX_PIPE_MEMO_BIG (default 1): 1024 FP / 256 VP slots (heavy frames re-send ~300 programs a frame); 0 = 256 / 64
-+	std::array<r2_fp_mru_t, 1024> m_r2_fp_mru{};
-+	std::array<r2_vp_mru_t, 256> m_r2_vp_mru{};
++	// RSX_PIPE_MEMO_BIG (default 1): 1024 FP / 256 VP sets (heavy frames re-send ~300 programs a frame); 0 = 256 / 64
++	// R3PORT: 2 ways per slot, MRU first (perfdyn_1.log heavy Haven: ~700 program lookups a frame still went to the map:
++	// R3 uploads different programs to the same addresses, so one entry per source address kept evicting itself)
++	std::array<r2_fp_mru_t, 2048> m_r2_fp_mru{};
++	std::array<r2_vp_mru_t, 512> m_r2_vp_mru{};
++
++	// The 2-way set of a slot: a hit in way 1 moves to way 0 (returns way 0), nullptr on a miss
++	template <typename T, typename Eq>
++	static T* r2_mru_find(T* set, Eq&& eq)
++	{
++		if (eq(set[0])) return &set[0];
++		if (eq(set[1])) { std::swap(set[0], set[1]); return &set[0]; }
++		return nullptr;
++	}
++	template <typename T>
++	static void r2_mru_put(T* set, const T& v) { set[1] = set[0]; set[0] = v; }
 +
 +	static bool r2_mru_big()
 +	{
@@ -9789,19 +9814,19 @@ index c3d0821..737e877 100644
 +	static usz r2_fp_slot(const void* src, u32 len)
 +	{
 +		const u64 a = reinterpret_cast<uintptr_t>(src) >> 4;
-+		return static_cast<usz>((a ^ (a >> 9) ^ (len * 0x9E37u)) & (r2_mru_big() ? 1023 : 255));
++		return static_cast<usz>((a ^ (a >> 9) ^ (len * 0x9E37u)) & (r2_mru_big() ? 1023 : 255)) * 2;
 +	}
 +
 +	static usz r2_vp_slot(const RSXVertexProgram& vp)
 +	{
 +		const usz h = vp.base_address ^ (vp.entry << 3) ^ (vp.data.size() * 7);
-+		return static_cast<usz>(r2_mru_big() ? ((h ^ (h >> 8)) & 255) : (h & 63));
++		return static_cast<usz>(r2_mru_big() ? ((h ^ (h >> 8)) & 255) : (h & 63)) * 2;
 +	}
 +
  	/// bool here to inform that the program was preexisting.
  	std::tuple<const vertex_program_type&, bool> search_vertex_program(
  		rsx::program_cache_hint_t* cache_hint,
-@@ -230,6 +345,20 @@ protected:
+@@ -230,6 +358,19 @@ protected:
  			return std::forward_as_tuple(*cache_hint->get_vertex_program<vertex_program_type>(), true);
  		}
  
@@ -9809,36 +9834,35 @@ index c3d0821..737e877 100644
 +		if (cache_hint && r2_mru_enabled())
 +		{
 +			mru = &m_r2_vp_mru[r2_vp_slot(rsx_vp)];
-+			if (mru->key && mru->start == rsx_vp.base_address && mru->size == rsx_vp.data.size() &&
-+				program_hash_util::vertex_program_compare()(*mru->key, rsx_vp) &&
-+				program_hash_util::vertex_program_compare()(rsx_vp, *mru->key))
++			if (const auto* m = r2_mru_find(mru, [&](const r2_vp_mru_t& x) { return x.key && x.start == rsx_vp.base_address && x.size == rsx_vp.data.size() &&
++				program_hash_util::vertex_program_compare()(*x.key, rsx_vp) && program_hash_util::vertex_program_compare()(rsx_vp, *x.key); }))
 +			{
 +				r2prof::addx(r2prof::prog_mru_hits);
-+				rsx::program_cache_hint_t::cache_vertex_program(cache_hint, rsx_vp, mru->prog);
-+				return std::forward_as_tuple(*mru->prog, true);
++				rsx::program_cache_hint_t::cache_vertex_program(cache_hint, rsx_vp, m->prog);
++				return std::forward_as_tuple(*m->prog, true);
 +			}
 +		}
 +
  		bool recompile = false;
  		vertex_program_type* new_shader;
  		{
-@@ -238,6 +367,7 @@ protected:
+@@ -238,6 +379,7 @@ protected:
  			const auto& I = m_vertex_shader_cache.find(rsx_vp);
  			if (I != m_vertex_shader_cache.end())
  			{
-+				if (mru) *mru = { rsx_vp.base_address, rsx_vp.data.size(), &I->first, &I->second }; // R3PORT
++				if (mru) r2_mru_put(mru, r2_vp_mru_t{ rsx_vp.base_address, rsx_vp.data.size(), &I->first, &I->second }); // R3PORT
  				rsx::program_cache_hint_t::cache_vertex_program(cache_hint, rsx_vp, &(I->second));
  				return std::forward_as_tuple(I->second, true);
  			}
-@@ -248,6 +378,7 @@ protected:
+@@ -248,6 +390,7 @@ protected:
  			auto [it, inserted] = m_vertex_shader_cache.try_emplace(rsx_vp);
  			new_shader = &(it->second);
  			recompile = inserted;
-+			if (mru) *mru = { rsx_vp.base_address, rsx_vp.data.size(), &it->first, new_shader }; // R3PORT
++			if (mru) r2_mru_put(mru, r2_vp_mru_t{ rsx_vp.base_address, rsx_vp.data.size(), &it->first, new_shader }); // R3PORT
  		}
  
  		if (recompile)
-@@ -268,6 +399,19 @@ protected:
+@@ -268,6 +411,19 @@ protected:
  			return std::forward_as_tuple(*cache_hint->get_fragment_program<fragment_program_type>(), true);
  		}
  
@@ -9846,36 +9870,36 @@ index c3d0821..737e877 100644
 +		if (cache_hint && r2_mru_enabled())
 +		{
 +			mru = &m_r2_fp_mru[r2_fp_slot(rsx_fp.get_data(), rsx_fp.ucode_length)];
-+			if (mru->key && mru->src == rsx_fp.get_data() && mru->len == rsx_fp.ucode_length &&
-+				program_hash_util::fragment_program_compare()(*mru->key, rsx_fp))
++			if (const auto* m = r2_mru_find(mru, [&](const r2_fp_mru_t& x) { return x.key && x.src == rsx_fp.get_data() && x.len == rsx_fp.ucode_length &&
++				program_hash_util::fragment_program_compare()(*x.key, rsx_fp); }))
 +			{
 +				r2prof::addx(r2prof::prog_mru_hits);
-+				rsx::program_cache_hint_t::cache_fragment_program(cache_hint, rsx_fp, mru->prog);
-+				return std::forward_as_tuple(*mru->prog, true);
++				rsx::program_cache_hint_t::cache_fragment_program(cache_hint, rsx_fp, m->prog);
++				return std::forward_as_tuple(*m->prog, true);
 +			}
 +		}
 +
  		bool recompile = false;
  		typename binary_to_fragment_program::iterator it;
  		fragment_program_type* new_shader;
-@@ -277,6 +421,7 @@ protected:
+@@ -277,6 +433,7 @@ protected:
  			const auto& I = m_fragment_shader_cache.find(rsx_fp);
  			if (I != m_fragment_shader_cache.end())
  			{
-+				if (mru) *mru = { rsx_fp.get_data(), rsx_fp.ucode_length, &I->first, &I->second }; // R3PORT
++				if (mru) r2_mru_put(mru, r2_fp_mru_t{ rsx_fp.get_data(), rsx_fp.ucode_length, &I->first, &I->second }); // R3PORT
  				rsx::program_cache_hint_t::cache_fragment_program(cache_hint, rsx_fp, &(I->second));
  				return std::forward_as_tuple(I->second, true);
  			}
-@@ -294,6 +439,8 @@ protected:
+@@ -294,6 +451,8 @@ protected:
  			backend_traits::recompile_fragment_program(rsx_fp, *new_shader, m_next_id++);
  		}
  
-+		if (mru) *mru = { rsx_fp.get_data(), rsx_fp.ucode_length, &it->first, new_shader }; // R3PORT
++		if (mru) r2_mru_put(mru, r2_fp_mru_t{ rsx_fp.get_data(), rsx_fp.ucode_length, &it->first, new_shader }); // R3PORT
 +
  		rsx::program_cache_hint_t::cache_fragment_program(cache_hint, rsx_fp, new_shader);
  		return std::forward_as_tuple(*new_shader, false);
  	}
-@@ -303,6 +450,32 @@ public:
+@@ -303,6 +462,30 @@ public:
  	~program_state_cache()
  	{}
  
@@ -9886,21 +9910,19 @@ index c3d0821..737e877 100644
 +		if (!hint || !r2_mru_enabled()) return false;
 +		if (!hint->has_vertex_program())
 +		{
-+			const auto& m = m_r2_vp_mru[r2_vp_slot(rsx_vp)];
-+			if (!m.key || m.start != rsx_vp.base_address || m.size != rsx_vp.data.size() ||
-+				!program_hash_util::vertex_program_compare()(*m.key, rsx_vp) || !program_hash_util::vertex_program_compare()(rsx_vp, *m.key))
-+				return false;
++			const auto* m = r2_mru_find(&m_r2_vp_mru[r2_vp_slot(rsx_vp)], [&](const r2_vp_mru_t& x) { return x.key && x.start == rsx_vp.base_address && x.size == rsx_vp.data.size() &&
++				program_hash_util::vertex_program_compare()(*x.key, rsx_vp) && program_hash_util::vertex_program_compare()(rsx_vp, *x.key); });
++			if (!m) return false;
 +			r2prof::addx(r2prof::prog_mru_hits);
-+			rsx::program_cache_hint_t::cache_vertex_program(hint, rsx_vp, m.prog);
++			rsx::program_cache_hint_t::cache_vertex_program(hint, rsx_vp, m->prog);
 +		}
 +		if (!hint->has_fragment_program())
 +		{
-+			const auto& m = m_r2_fp_mru[r2_fp_slot(rsx_fp.get_data(), rsx_fp.ucode_length)];
-+			if (!m.key || m.src != rsx_fp.get_data() || m.len != rsx_fp.ucode_length ||
-+				!program_hash_util::fragment_program_compare()(*m.key, rsx_fp))
-+				return false;
++			const auto* m = r2_mru_find(&m_r2_fp_mru[r2_fp_slot(rsx_fp.get_data(), rsx_fp.ucode_length)], [&](const r2_fp_mru_t& x) { return x.key && x.src == rsx_fp.get_data() &&
++				x.len == rsx_fp.ucode_length && program_hash_util::fragment_program_compare()(*x.key, rsx_fp); });
++			if (!m) return false;
 +			r2prof::addx(r2prof::prog_mru_hits);
-+			rsx::program_cache_hint_t::cache_fragment_program(hint, rsx_fp, m.prog);
++			rsx::program_cache_hint_t::cache_fragment_program(hint, rsx_fp, m->prog);
 +		}
 +		return hint->has_vertex_program() && hint->has_fragment_program();
 +	}
@@ -9908,7 +9930,7 @@ index c3d0821..737e877 100644
  	template<typename... Args>
  	pipeline_data_type get_graphics_pipeline(
  		rsx::program_cache_hint_t* cache_hint,
-@@ -321,23 +494,40 @@ public:
+@@ -321,23 +504,40 @@ public:
  		const bool already_existing_vertex_program = std::get<1>(vp_search);
  		const vertex_program_type& vertex_program = std::get<0>(vp_search);
  		const fragment_program_type& fragment_program = std::get<0>(fp_search);
@@ -9951,7 +9973,7 @@ index c3d0821..737e877 100644
  		{
  			std::lock_guard lock(m_pipeline_mutex);
  
-@@ -345,47 +535,113 @@ public:
+@@ -345,47 +545,113 @@ public:
  			if (const auto I = m_storage.find(key); I != m_storage.end())
  			{
  				m_cache_miss_flag = (I->second == __null_pipeline_handle);
@@ -10071,7 +10093,7 @@ index c3d0821..737e877 100644
  				pipe_result = std::move(pipeline);
  				return pipe_result.get();
  			};
-@@ -394,7 +650,7 @@ public:
+@@ -394,7 +660,7 @@ public:
  		auto result = backend_traits::build_pipeline(
  			vertex_program,                 // VS, must already be decompiled and recompiled above
  			fragment_program,               // FS, must already be decompiled and recompiled above
@@ -10080,7 +10102,7 @@ index c3d0821..737e877 100644
  			compile_async,                  // Allow asynchronous compilation
  			callback,                       // Insertion and notification callback
  			std::forward<Args>(args)...);   // Other arguments
-@@ -421,6 +677,9 @@ public:
+@@ -421,6 +687,9 @@ public:
  		notify_pipeline_compiled = {};
  		m_fragment_shader_cache.clear();
  		m_vertex_shader_cache.clear();
