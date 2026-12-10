@@ -70690,12 +70690,12 @@ index 0000000..b44d6de
 +}
 diff --git a/rpcs3/Emu/RSX/port_rt_serial.h b/rpcs3/Emu/RSX/port_rt_serial.h
 new file mode 100644
-index 0000000..9bba84e
+index 0000000..0e3c600
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_rt_serial.h
 @@ -0,0 +1,39 @@
 +#pragma once
-+// PORT RSX_FB_COPY_REUSE (default 0): with strict FBO sampling (RSX_STRICT) every texture read of a bound render target
++// PORT RSX_FB_COPY_REUSE (default 1; R3 fbreuse_1: ~85% of 4K feedback copies skipped, GPU gap 8-17 -> 3-5 ms/f): with strict FBO sampling (RSX_STRICT) every texture read of a bound render target
 +// samples a copy of it (texture_cache.h create_temporary_subresource). At 400% scale that is a 43 MB copy per read,
 +// 20-100 per frame in R3. A copy is reused when nothing can have written the source since it was taken:
 +//  - every vk::image gets a fresh serial when created and a new one whenever it may be written: draws/clears that write
@@ -70718,7 +70718,7 @@ index 0000000..9bba84e
 +
 +	inline bool fb_copy_reuse()
 +	{
-+		static const bool on = [] { const char* e = std::getenv("RSX_FB_COPY_REUSE"); return e && std::atoi(e) != 0; }();
++		static const bool on = [] { const char* e = std::getenv("RSX_FB_COPY_REUSE"); return !e || std::atoi(e) != 0; }();
 +		return on;
 +	}
 +
