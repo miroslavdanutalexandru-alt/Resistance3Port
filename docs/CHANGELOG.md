@@ -16,7 +16,7 @@ PS3, many freezes and visual bugs fixed, and a set of optional "PC remaster" ext
 - **Closer to the PS3:** the most accurate graphics settings are now the default, and the game's maths matches the PS3 more exactly.
 - **Many freezes and crashes fixed:** the root cause of the Haven / St. Louis "job 403" freezes, the Mississippi chapter-end freeze, a crash in fights at high frame rates and a renderer crash while walking.
 - **Visual fixes:** Capelli's rainbow neck, green surfaces with anti-aliasing off, grass drawn as squares, dark bodies, flickering lens flares and black frames when aiming.
-- **New optional PC remaster extras (all off by default):** motion blur, HD texture packs, colour grading, headphone 3D audio, Sixaxis motion and DualSense adaptive triggers.
+- **New optional PC remaster extras (all off by default):** motion blur, HD texture-pack support (for modder-made packs), colour grading, headphone 3D audio, Sixaxis motion and DualSense adaptive triggers.
 - **New launcher tools:** verify your game files, and export the shaders your game found to help everyone.
 - **New launcher look and automatic updates:** a Home page with a big Play button, no test or debug options, and updates install automatically by default (Notify or Off in the launcher).
 - **Debug traces off:** leftover diagnostic tracing (physics DMA trace) no longer runs during normal play.
@@ -92,7 +92,7 @@ PS3, many freezes and visual bugs fixed, and a set of optional "PC remaster" ext
 Everything here is **off by default**, so the game looks and sounds like the PS3 until you turn it on.
 
 - Motion blur (before the HUD, using the DLSS motion data).
-- HD texture packs (`textures_hd` folder).
+- HD texture-pack support: loads modder-made textures from a `textures_hd` folder (no pack is included yet).
 - Colour grading with `.cube` LUT files (`luts` folder).
 - Headphone 3D audio (Windows Spatial Sound).
 - Full dynamic range (skip the port's loudness limiter).

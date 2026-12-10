@@ -69,7 +69,7 @@ Every key can be changed in the launcher (Controls page). **Controllers** (Xbox,
 - PC settings inside the game's own Options menu, plus an F10 PC menu and F9 extras.
 - Real 5.1 / 7.1 sound.
 - Trophies as local achievements, with a Trophies page in the launcher.
-- Mods folder and HD texture packs ([docs/MODDING.md](docs/MODDING.md)).
+- Mods folder and HD texture-pack support for modder-made packs (none included yet) ([docs/MODDING.md](docs/MODDING.md)).
 - Shader pre-compiling with a shared shader list, for fewer stutters ([docs/SHADERS.md](docs/SHADERS.md)).
 - Optional **PC remaster extras**, all off by default: motion blur, colour grading (LUTs), headphone 3D audio, full dynamic range, Sixaxis motion, DualSense adaptive triggers, "Original PS3 look" switch.
 - Save backups, crash and hang reports, benchmark mode, game-file check, automatic updates.
