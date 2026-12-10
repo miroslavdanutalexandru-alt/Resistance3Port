@@ -16,6 +16,9 @@
 // on the first print: the R3 PDB is ~0.8 GB, so the first window can take a few seconds to print).
 // RSX_HOST_SAMPLE_SYMS=0 prints module+RVA only. RSX_HOST_SAMPLE_REPEAT=N stops after N windows (0 = until exit).
 // Cost to the sampled thread: one suspend/resume + unwind per sample (~20-40 us at 1 kHz = 2-4 % of rsx::thread).
+// RSX_HOST_SAMPLE_THREAD: a comma-separated list of thread-description substrings (default rsx::thread); one sampler per
+// entry, each with its own tables. rsx::thread keeps the [rsx-sample] prefix, the others print [rsx-sample:<name>].
+// Symbol lookup (DbgHelp, not thread-safe) is shared and serialised.
 #pragma once
 
 #ifdef _WIN32
@@ -33,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -63,11 +67,6 @@ namespace rsx_host_sample
 		uint32_t bcnt[nf];
 	};
 
-	inline state_t& st()
-	{
-		static state_t* s = new state_t{};
-		return *s;
-	}
 
 	inline int env_int(const char* n, int d)
 	{
@@ -75,9 +74,8 @@ namespace rsx_host_sample
 		return e && *e ? std::atoi(e) : d;
 	}
 
-	inline void refresh_mods()
+	inline void refresh_mods(state_t& s)
 	{
-		auto& s = st();
 		DWORD need = 0;
 		if (!K32EnumProcessModules(GetCurrentProcess(), s.hm_tmp, sizeof(s.hm_tmp), &need)) return;
 		int n = static_cast<int>(need / sizeof(HMODULE)), k = 0;
@@ -103,9 +101,8 @@ namespace rsx_host_sample
 
 	// Lock-free RtlLookupFunctionEntry over the cached images. *mod = -1 when pc is in no known image;
 	// nullptr with *mod >= 0 is a leaf function (no unwind data).
-	inline const RUNTIME_FUNCTION* lookup(DWORD64 pc, int* mod)
+	inline const RUNTIME_FUNCTION* lookup(state_t& s, DWORD64 pc, int* mod)
 	{
-		auto& s = st();
 		*mod = -1;
 		int lo = 0, hi = s.mod_n;
 		while (lo < hi) { const int mid = (lo + hi) / 2; if (s.mods[mid].base <= pc) lo = mid + 1; else hi = mid; }
@@ -141,9 +138,8 @@ namespace rsx_host_sample
 		return nullptr;
 	}
 
-	inline void bump_incl(DWORD64 k)
+	inline void bump_incl(state_t& s, DWORD64 k)
 	{
-		auto& s = st();
 		uint32_t i = static_cast<uint32_t>(k * 0x9E3779B97F4A7C15ull >> 40) & (nf - 1);
 		for (uint32_t p = 0; p < nf; p++, i = (i + 1) & (nf - 1))
 		{
@@ -152,9 +148,8 @@ namespace rsx_host_sample
 		}
 	}
 
-	inline void bump_self(DWORD64 k)
+	inline void bump_self(state_t& s, DWORD64 k)
 	{
-		auto& s = st();
 		uint32_t i = static_cast<uint32_t>(k * 0x9E3779B97F4A7C15ull >> 40) & (nf - 1);
 		for (uint32_t p = 0; p < nf; p++, i = (i + 1) & (nf - 1))
 		{
@@ -289,16 +284,16 @@ namespace rsx_host_sample
 
 	struct row_t { std::string name; uint64_t a = 0, b = 0; };
 
-	inline void print_rows(std::string& out, const char* tag, std::vector<row_t>& rows, uint32_t total, int top, bool two)
+	inline void print_rows(std::string& out, const char* pfx, const char* tag, std::vector<row_t>& rows, uint32_t total, int top, bool two)
 	{
 		std::sort(rows.begin(), rows.end(), [](const row_t& x, const row_t& y) { return x.a > y.a; });
 		char ln[1024];
 		for (int r = 0; r < top && r < static_cast<int>(rows.size()); r++)
 		{
 			if (two)
-				std::snprintf(ln, sizeof(ln), "[rsx-sample] %s %5.1f%% self %5.1f%%  %s\n", tag, 100.0 * rows[r].a / total, 100.0 * rows[r].b / total, rows[r].name.c_str());
+				std::snprintf(ln, sizeof(ln), "%s %s %5.1f%% self %5.1f%%  %s\n", pfx, tag, 100.0 * rows[r].a / total, 100.0 * rows[r].b / total, rows[r].name.c_str());
 			else
-				std::snprintf(ln, sizeof(ln), "[rsx-sample] %s %5.1f%%  %s\n", tag, 100.0 * rows[r].a / total, rows[r].name.c_str());
+				std::snprintf(ln, sizeof(ln), "%s %s %5.1f%%  %s\n", pfx, tag, 100.0 * rows[r].a / total, rows[r].name.c_str());
 			out += ln;
 		}
 	}
@@ -332,30 +327,40 @@ namespace rsx_host_sample
 		return static_cast<const NT_TIB*>(tbi.TebBaseAddress);
 	}
 
-	inline void sampler_main()
+	// One DbgHelp session for every sampler (the R3 PDB is ~0.8 GB), used under this lock
+	inline sym_t& shared_sym() { static sym_t* y = new sym_t{}; return *y; }
+	inline std::mutex& sym_mtx() { static std::mutex m; return m; }
+
+	inline void sampler_main(std::wstring tname_in)
 	{
 		SetThreadDescription(GetCurrentThread(), L"rsx host sampler");
-		auto& s = st();
+		state_t& s = *new state_t{}; // never freed: detached, may outlive everything at exit
 		int secs = env_int("RSX_HOST_SAMPLE_SECS", 10), ms = env_int("RSX_HOST_SAMPLE_MS", 1), top = env_int("RSX_HOST_SAMPLE_TOP", 30);
 		const int repeat = env_int("RSX_HOST_SAMPLE_REPEAT", 0);
-		sym_t sym;
+		sym_t& sym = shared_sym();
 		sym.on = env_int("RSX_HOST_SAMPLE_SYMS", 1) != 0;
 		secs = (std::max)(secs, 1); ms = (std::max)(ms, 1); top = (std::max)(top, 1);
 
-		// RSX_HOST_SAMPLE_THREAD: substring of the thread description to sample (default rsx::thread; e.g. "objmv lane")
-		wchar_t tname[128] = L"rsx::thread";
-		if (const char* e = std::getenv("RSX_HOST_SAMPLE_THREAD"); e && *e)
-			MultiByteToWideChar(CP_UTF8, 0, e, -1, tname, static_cast<int>(std::size(tname) - 1));
+		const wchar_t* tname = tname_in.c_str();
+		// output prefix: [rsx-sample] for rsx::thread, [rsx-sample:<name>] for any other thread
+		std::string pfx_s = "[rsx-sample]";
+		if (tname_in != L"rsx::thread")
+		{
+			pfx_s = "[rsx-sample:";
+			for (wchar_t ch : tname_in) pfx_s += (ch > 32 && ch < 127) ? static_cast<char>(ch) : '_';
+			pfx_s += "]";
+		}
+		const char* const pfx = pfx_s.c_str();
 		DWORD tid = 0;
 		HANDLE target = nullptr;
 		for (int tries = 0; !(target = find_rsx_thread(&tid, tname)); tries++)
 		{
-			if (tries == 600) { std::fprintf(stdout, "[rsx-sample] thread '%ls' not found after 10 min, sampler off\n", tname); std::fflush(stdout); return; }
+			if (tries == 600) { std::fprintf(stdout, "%s thread '%ls' not found after 10 min, sampler off\n", pfx, tname); std::fflush(stdout); return; }
 			Sleep(1000);
 		}
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-		std::fprintf(stdout, "[rsx-sample] sampling '%ls' (tid %lu) every %d ms, top %d every %d s, symbols %s "
-			"(RSX_HOST_SAMPLE / _MS / _SECS / _TOP / _REPEAT / _SYMS / _THREAD)\n", tname, static_cast<unsigned long>(tid), ms, top, secs, sym.on ? "on" : "off");
+		std::fprintf(stdout, "%s sampling '%ls' (tid %lu) every %d ms, top %d every %d s, symbols %s "
+			"(RSX_HOST_SAMPLE / _MS / _SECS / _TOP / _REPEAT / _SYMS / _THREAD)\n", pfx, tname, static_cast<unsigned long>(tid), ms, top, secs, sym.on ? "on" : "off");
 		std::fflush(stdout);
 		timeBeginPeriod(1);
 		// high-resolution timer: Sleep(1) wakes every ~2 ms
@@ -365,7 +370,7 @@ namespace rsx_host_sample
 		const NT_TIB* tib = thread_tib(target);
 		for (int win = 1; !repeat || win <= repeat; win++)
 		{
-			refresh_mods();
+			refresh_mods(s);
 			int exe_mod = -1;
 			for (int i = 0; i < s.mod_n; i++) if (s.mods[i].base == exe_base) exe_mod = i;
 			const ULONGLONG t_start = GetTickCount64(), end = t_start + static_cast<ULONGLONG>(secs) * 1000;
@@ -397,7 +402,7 @@ namespace rsx_host_sample
 					{
 						if (!tib || c.Rsp < stk_lo || c.Rsp + 8 > stk_hi) break;
 						int mi = -1;
-						const RUNTIME_FUNCTION* f = lookup(c.Rip, &mi);
+						const RUNTIME_FUNCTION* f = lookup(s, c.Rip, &mi);
 						if (d == 0) leaf_mod = mi;
 						const DWORD64 start = f ? s.mods[mi].base + f->BeginAddress : c.Rip;
 						if (f)
@@ -416,8 +421,8 @@ namespace rsx_host_sample
 				if (!got) { lost++; continue; }
 				total++;
 				// leaf: function start when known, else the raw pc (charged as its own "function")
-				bump_self(ns ? seen[0] : leaf_pc);
-				for (int k = 0; k < ns; k++) bump_incl(seen[k]);
+				bump_self(s, ns ? seen[0] : leaf_pc);
+				for (int k = 0; k < ns; k++) bump_incl(s, seen[k]);
 				bump(s.rkey, s.rcnt, nr, leaf_pc);
 				if (boundary) bump(s.bkey, s.bcnt, nf, boundary);
 			}
@@ -426,14 +431,15 @@ namespace rsx_host_sample
 			char ln[512];
 			if (!total)
 			{
-				std::snprintf(ln, sizeof(ln), "[rsx-sample] window %d: no samples\n", win);
+				std::snprintf(ln, sizeof(ln), "%s window %d: no samples\n", pfx, win);
 				out += ln;
 			}
 			else
 			{
+				std::lock_guard sym_lock(sym_mtx());
 				const ULONGLONG t_sym = GetTickCount64();
-				std::snprintf(ln, sizeof(ln), "[rsx-sample] window %d: %u samples in %.1f s (%.0f/s, %u failed); %% = share of rsx::thread wall time\n",
-					win, total, wall, total / wall, lost);
+				std::snprintf(ln, sizeof(ln), "%s window %d: %u samples in %.1f s (%.0f/s, %u failed); %% = share of '%ls' wall time\n",
+					pfx, win, total, wall, total / wall, lost, tname);
 				out += ln;
 
 				// per leaf module
@@ -446,7 +452,7 @@ namespace rsx_host_sample
 				}
 				std::vector<row_t> rows;
 				for (auto& [k, v] : by_mod) rows.push_back({ k, v, 0 });
-				print_rows(out, "module", rows, total, 16, false);
+				print_rows(out, pfx, "module", rows, total, 16, false);
 
 				auto fmt_addr = [&](DWORD64 a, bool inl, std::string* line) -> std::string
 				{
@@ -480,7 +486,7 @@ namespace rsx_host_sample
 					}
 					rows.clear();
 					for (auto& [k, r] : m) rows.push_back(r);
-					print_rows(out, "self", rows, total, top, false);
+					print_rows(out, pfx, "self", rows, total, top, false);
 				}
 				// self by innermost inlined function, and by source line
 				{
@@ -502,10 +508,10 @@ namespace rsx_host_sample
 					}
 					rows.clear();
 					for (auto& [k, r] : m) rows.push_back(r);
-					print_rows(out, "self-inl", rows, total, top, false);
+					print_rows(out, pfx, "self-inl", rows, total, top, false);
 					rows.clear();
 					for (auto& [k, r] : l) rows.push_back(r);
-					print_rows(out, "line", rows, total, top, false);
+					print_rows(out, pfx, "line", rows, total, top, false);
 				}
 				// inclusive
 				{
@@ -523,16 +529,16 @@ namespace rsx_host_sample
 					}
 					rows.clear();
 					for (auto& [k, r] : m) rows.push_back(r);
-					print_rows(out, "incl", rows, total, top, true);
+					print_rows(out, pfx, "incl", rows, total, top, true);
 				}
 				// leaf outside the exe, by the innermost exe frame
 				{
 					rows.clear();
 					for (auto& [c, a] : top_keys(s.bkey, s.bcnt, nf, top))
 						rows.push_back({ fmt_addr(a, false, nullptr), c, 0 });
-					print_rows(out, "into-module-from", rows, total, top, false);
+					print_rows(out, pfx, "into-module-from", rows, total, top, false);
 				}
-				std::snprintf(ln, sizeof(ln), "[rsx-sample] window %d end (symbolized in %.2f s)\n", win, (GetTickCount64() - t_sym) / 1000.0);
+				std::snprintf(ln, sizeof(ln), "%s window %d end (symbolized in %.2f s)\n", pfx, win, (GetTickCount64() - t_sym) / 1000.0);
 				out += ln;
 			}
 			std::fwrite(out.data(), 1, out.size(), stdout);
@@ -553,7 +559,24 @@ namespace rsx_host_sample
 		const char* e = std::getenv("RSX_HOST_SAMPLE");
 		if (started || !e || !*e || *e == '0') return;
 		started = true;
-		std::thread(sampler_main).detach();
+		// RSX_HOST_SAMPLE_THREAD: comma-separated thread-description substrings (default rsx::thread)
+		std::wstring list = L"rsx::thread";
+		if (const char* v = std::getenv("RSX_HOST_SAMPLE_THREAD"); v && *v)
+		{
+			wchar_t w[512] = {};
+			MultiByteToWideChar(CP_UTF8, 0, v, -1, w, static_cast<int>(std::size(w) - 1));
+			list = w;
+		}
+		for (size_t a = 0; a <= list.size();)
+		{
+			size_t b = list.find(L',', a);
+			if (b == std::wstring::npos) b = list.size();
+			std::wstring one = list.substr(a, b - a);
+			while (!one.empty() && one.front() == L' ') one.erase(one.begin());
+			while (!one.empty() && one.back() == L' ') one.pop_back();
+			if (!one.empty()) std::thread(sampler_main, one).detach();
+			a = b + 1;
+		}
 	}
 }
 #endif
