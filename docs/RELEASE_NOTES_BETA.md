@@ -18,7 +18,7 @@ A native PC port of *Resistance 3* (PS3) built by static recompilation: the game
 
 > **No game files and no prebuilt game are included.** This release is the source code plus Setup. You need your own legally dumped copy of the game; Setup builds the game on your PC from that copy.
 
-This is a **beta**. I have only tested it on my PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11); community testers have played further into the game. Expect bugs, and please report them ([REPORTING.md](REPORTING.md)).
+This is a **beta**. Every chapter has been played on my PC (Ryzen 5 5600X, GeForce RTX 5070, Windows 11), but the campaign hasn't been completed in one run yet. Expect bugs, and please report them ([REPORTING.md](REPORTING.md)).
 
 ## Highlights
 

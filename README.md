@@ -103,7 +103,7 @@ The full technical notes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - **DLSS is experimental:** some textures can shimmer and dark patches can appear. If they bother you, use AMD FSR 3.1.
 - **Frame Generation is experimental:** expect some ghosting and HUD artifacts. Changing it in game applies at the next start.
 - **Heavy fights and aiming down sights can slow down** (the game is CPU-heavy there).
-- **Occasional microstutter, freezes or crashes** are possible, especially in later chapters.
+- **Occasional microstutter, freezes or crashes** are still possible.
 - 60 fps and above change the game's timing; if something looks wrong, try 30 fps. 120 fps and above are less tested.
 - Exclusive fullscreen can give black screenshots; borderless is recommended.
 

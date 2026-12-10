@@ -17,9 +17,9 @@ Setup questions, the state of the port and the full list of known issues. The sh
 
 > ⚠️ **Beta.** Every chapter has been played on my PC, but the campaign hasn't been completed in one run yet. Some crashes or freezes may still happen: please [report them](REPORTING.md).
 
-This is a work in progress, tested on a single PC.
+This is a work in progress, developed and tested mainly on my PC, with reports from community testers.
 
-- Runs at about 52–60 fps in Haven on my PC (CPU-bound; the GPU is at ~40%).
+- Runs at about 52–60 fps in Haven on my PC (big fights are lower, see the README) (CPU-bound; the GPU is at ~40%).
 - Performance is mostly limited by the game's SPU job system, so a decent CPU helps most.
 - There are occasional freezes and other bugs.
 
@@ -29,10 +29,10 @@ If you hit a problem, let me know how to reproduce it, and if you can, send the 
 
 - **DLSS is experimental.** Some textures can still shuffle or shimmer, and dark patches can appear on some surfaces. If they bother you, use AMD FSR 3.1.
 - **Aiming down sights and some heavy fights can slow down** (the game is CPU-bound there). Please send `logs\run.log` if you see it.
-- **Frame Generation is experimental and barely tested** (DLSS on RTX 40/50, FSR 3 elsewhere; off by default). Expect ghosting, jitter on grass / vegetation and around doors and entrances, and HUD or menu artifacts; fixes are coming in an upcoming hot patch, and reports are welcome.
+- **Frame Generation is experimental** (DLSS on RTX 40/50, FSR 3 elsewhere; off by default). Expect ghosting, jitter on grass / vegetation and around doors and entrances, and HUD or menu artifacts; reports are welcome.
 - **Changing Frame Generation in-game** takes effect the next time the game starts (the menu row is marked so); nothing changes mid-game. The doubled sound and constant static reported after changing it in 0.2.0 came from the PC menu pausing the game, not from Frame Generation, and are fixed since 0.3.0 (`PORT_AUDIO_PAUSE_FREEZE`, `PORT_AUDIO_FOCUS_REPRIME`). If you still hear it, please report it with `logs\run.log`.
 - **Occasional microstutter**, even with a complete shader cache. The `[hitch]` lines in `logs\run.log` help.
 - Ultrawide (21:9 / 32:9), the shadow-safe FOV and LOD distance are new; ultrawide needs the Compatible renderer. Report black bands, missing shadows at the screen edges or a wrong aim zoom.
 - 60 fps and above change the game's timing; if something (physics, a scripted sequence) looks wrong, try 30 fps in the launcher. 120 fps and above are less tested than 60.
 - Exclusive fullscreen can give black F12 screenshots; use borderless.
-- Occasional freezes or crashes are possible, especially past the opening level.
+- Occasional freezes or crashes are still possible.
