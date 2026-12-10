@@ -1,26 +1,35 @@
 # Roadmap
 
-What's planned after the 0.2.0 beta, roughly in priority order. Nothing here has a date; priorities depend on what testers report.
+What's planned after the 0.4.0 beta. Nothing here has a date; priorities depend on what testers report. The same list,
+shorter, is in the README under [Future plans](../README.md#future-plans).
 
-## Stability
+## Stability and performance
 
-- Find and fix the remaining causes of the occasional freezes and crashes.
-- Test levels past the opening level, using testers' reports and logs.
+- Keep fixing the remaining occasional freezes and crashes, using testers' reports and logs from every chapter.
+- Reduce the remaining microstutter and the slowdowns in the heaviest fights.
+- Grow the shared shader list with pipelines testers send in ([SHADERS.md](SHADERS.md)).
+- Make DLSS and Frame Generation less experimental.
 
-## Visual quality
+## PC remaster ideas (not done yet)
 
-- Make ambient occlusion correct with DLSS, so it can be turned back on.
-- Make DLSS less experimental: fix the remaining texture shimmer and dark patches.
+These were looked at for the PC remaster options. They need more reverse engineering of the game first, or were found
+not to be possible yet:
 
-## Performance
+- **Photo mode with a free camera.** F7 photo mode (pause, hide the HUD) already exists; a free camera needs the game's camera data to be found first.
+- **Number keys 1-9 for weapons.** The weapon wheel works; direct keys need the game's inventory to be found first.
+- **Recolouring the game's own crosshair, and a subtitle background box.** The extra crosshair has colours; the game's own HUD pieces can't be told apart reliably yet.
+- **Contact shadows, volumetric fog and god rays.** Not possible yet: the direction of the sun / main light can't be read reliably from the game.
+- **Removing the black bars (letterbox) in cutscenes.** In Resistance 3 the bars are part of the movies and the camera, so not possible yet.
+- **Full-rate animation for distant characters.** No such slowdown was found in the game's code.
+- **Better depth precision (reversed-Z) and skin shading.** Not safe or not possible with what is known about the game's rendering today.
+- **Chapter and difficulty in the Discord status.** The difficulty setting has not been found yet.
 
-- Reduce slowdowns when aiming down sights and in heavy fights: smarter scheduling of the depth-of-field SPU jobs.
-- Reduce the remaining microstutter.
+## Bigger ideas (design studies only)
 
-## Features
-
-- Ultrawide (21:9 / 32:9) support.
-- Online play through community servers (re-psn / Horizon).
+- **Ray-traced shadows and reflections.** Possible as research, not as a near-term feature (months of work).
+- **Online co-op.** Resistance 3 used Sony's own servers, which are gone, and no community server exists; a LAN / direct-IP test is the first realistic step, with an uncertain outcome. The groundwork is in [CONTROLS.md](CONTROLS.md#online-experimental).
+- **Split-screen across two monitors**, with keyboard and mouse for one player and a controller for the other.
+- **Longer-lasting shell casings and bullet decals.**
 - Possibly one launcher for all three Resistance ports.
 
 ## Ports in the series

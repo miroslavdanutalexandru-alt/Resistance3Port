@@ -1,0 +1,142 @@
+# Changelog
+
+Short, plain-language list of what changed in each release. The full technical notes (with every switch name and
+measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
+
+## 0.4.0-beta
+
+The biggest update so far: about 550 changes since 0.3.2-beta. Faster in busy scenes, sharper, more accurate to the
+PS3, many freezes and visual bugs fixed, and a set of optional "PC remaster" extras.
+
+### Highlights
+
+- **Faster in heavy fights:** the game and the renderer now work on frames at the same time (about 20% faster in busy scenes), plus many smaller speed-ups.
+- **Fewer shader stutters on first play:** a shared shader list, collected by testers across every chapter, is compiled before you play.
+- **Sharper picture:** the 3D scene now really uses the full render resolution you pick.
+- **Closer to the PS3:** the most accurate graphics settings are now the default, and the game's maths matches the PS3 more exactly.
+- **Many freezes and crashes fixed:** the root cause of the Haven / St. Louis "job 403" freezes, the Mississippi chapter-end freeze, a crash in fights at high frame rates and a renderer crash while walking.
+- **Visual fixes:** Capelli's rainbow neck, green surfaces with anti-aliasing off, grass drawn as squares, dark bodies, flickering lens flares and black frames when aiming.
+- **New optional PC remaster extras (all off by default):** motion blur, HD texture packs, colour grading, headphone 3D audio, Sixaxis motion and DualSense adaptive triggers.
+- **New launcher tools:** verify your game files, and export the shaders your game found to help everyone.
+
+### Performance
+
+- Game and renderer frames overlap: busy scenes went from 41 to 32 ms per frame in a test run.
+- Reused picture copies: about 85% of the copies at 4K are skipped (35 → 42 fps in a test).
+- Renderer helper threads are on by default, with less waiting between them.
+- Many small renderer savings per draw (texture and shader lookups, DLSS/FSR bookkeeping, fewer render pass breaks).
+- Faster processor jobs at 60 fps: more of the game's SPU jobs run as native PC code (same results).
+- Faster collision queries, and jobs wake up as soon as the data they wait for is ready.
+- Less idle spinning and no audio stutter on 4-core CPUs (issue #33).
+- Better thread priorities for the main game thread and the graphics helpers.
+- Cheaper game locks, shorter pauses at level start and fewer hangs at level changes (from upstream ps3recomp).
+- Newer Windows memory allocator (segment heap) for the game.
+- Fewer hitches when video memory is full.
+- Effect passes and texture converters are prepared at start-up, so the first frames don't hitch.
+- Shader freezes during play are capped per frame, and fewer duplicate shaders are built.
+- The driver's shader cache is saved during play, not only at exit.
+- Haven: no more 0.3-5 second freezes when first entering an area.
+- Aim blur: the default "PC fast" blur is back (no stalls); the "PS3 exact" blur is faster on 8+ thread CPUs.
+- Laptops with two GPUs now use the fast (dedicated) one.
+- The build's profile-guided optimisation was retrained on a full nine-level playthrough.
+
+### Graphics & DLSS/FSR
+
+- The 3D scene uses the full chosen render resolution (sharper at higher resolutions; costs more GPU time).
+- RPCS3's most accurate graphics settings are now the default.
+- CPU and SPU maths round like a PS3 (more exact physics, animation and effects).
+- Visibility counts and texture detail levels match the PS3, also with DLSS / FSR / XeSS.
+- Frame Generation: fixes ported from the Resistance 2 port for doors, foliage, grass, the weapon and arms, and same-type enemies.
+- Frame Generation: waits for a steady frame rate after loading, no double image across camera cuts, and a tip when the real frame rate is too low.
+- Frame Generation: switched off while the window is rebuilt, and keeps V-Sync when the driver reports it late.
+- DLSS keeps running over short full-resolution scenes (no hitch in New York and the mine).
+- No hitch when a notification or overlay appears.
+- NVIDIA Reflex latency is shown in the F3 overlay.
+- Fixes from RPCS3 for shader flow control, 3D texture scale, depth copies and visibility checks.
+
+### Fixes
+
+**Visual**
+
+- Capelli's rainbow / purple neck in close-ups (issue #43), including with anti-aliasing off.
+- Green roofs, walls and poles with anti-aliasing off (issue #48).
+- Grass near the camera drawn as solid squares.
+- Dead bodies and the gun nearly black in sunlight with Effects resolution Full (issue #41).
+- Black rectangle in an explosion, black blocks from effects, and objects popping in and out.
+- Black or purple-speckled screen when aiming down sights or firing while aiming.
+- Lens flares and light glows flickering, pulsing or flashing for a frame.
+- Distant textures, walls and tree shadows flickering.
+- Black lines on the ground above 1x render resolution.
+- Video memory growing at high render resolutions.
+
+**Crashes and freezes**
+
+- Root cause of the job 403 freezes (Death Squad ladder, Haven #42, end of Haven, St. Louis).
+- Black-screen freeze at the end of the Mississippi river chapter (issue #33).
+- "Internal error" crash in fights at higher frame rates.
+- Renderer crash (stack overflow) while walking (issue #50).
+- Crash when video memory runs low, and a rare permanent freeze of the renderer.
+- After a graphics driver fault, shaders are compiled one at a time (no more hang at the shader preload; issue #33).
+
+**Gameplay**
+
+- Vehicles bounce and debris falls at the right speed above 30 fps.
+- Steady 30 fps on 60 Hz screens when 60 can't be held.
+- Split-screen: the mouse moves only the keyboard player's view (issue #49).
+- *Unlock all chapters and extras* now matches RPCS3's "Unlock All Store Items" patch.
+
+### Remaster options (all opt-in)
+
+Everything here is **off by default**, so the game looks and sounds like the PS3 until you turn it on.
+
+- Motion blur (before the HUD, using the DLSS motion data).
+- HD texture packs (`textures_hd` folder).
+- Colour grading with `.cube` LUT files (`luts` folder).
+- Headphone 3D audio (Windows Spatial Sound).
+- Full dynamic range (skip the port's loudness limiter).
+- Sixaxis motion and DualSense adaptive triggers.
+- Handheld 800p preset.
+- Remaster rows and an "Original PS3 look" switch in the F10 menu.
+- Benchmark run folder with screenshots, and a tool to compare two runs.
+- Experimental: water reflections, soft shadows, steadier FSR smoke and sparks, dynamic resolution.
+
+### Controls & audio
+
+- Modern (round) aiming for controllers.
+- DualSense / DSX works when the game is started from Steam (issue #55).
+- Smooth loudness limiter: no more audio crackle.
+- No Sticky Keys pop-up during play, and Alt no longer opens the window menu.
+- Minimizing pauses the game; restoring is instant.
+- Option to let the PC go to sleep during play (it stays awake by default).
+
+### Launcher & setup
+
+- New *Advanced › Testing* pages for new fixes and diagnostic logs.
+- *Saves & tools › Verify game files* (read-only check of your game copy).
+- *Saves & tools › Export discovered shader pipelines*.
+- Setup no longer stops with "README.port.md not uptodate".
+- The frame-time report ignores the shader preload, loading screens and menus, and is written on every exit.
+
+### Shaders (shared shader list and shaderscan)
+
+- A **shared shader list** (`tools\pipeline_seed.bin`, about 1,500 pipelines) is preloaded at start-up, so first visits stutter less.
+- It holds only shader identifiers and render settings: no shader code and no game data. The shaders come from your own game files.
+- The list was built from testers' full playthroughs of all nine levels.
+- **shaderscan** (downloaded by Setup) reads every shader from your own game files on the first Play.
+- You can help: *Saves & tools › Export discovered shader pipelines* writes a small file to send in. Nothing is uploaded.
+- More in [SHADERS.md](SHADERS.md).
+
+### For testers / technical
+
+- This update regenerates the PowerPC game code once (`tools/hooks/r3.json` changed): 10-25 minutes before the build starts.
+- New defaults: `R3_FRAME_LABEL_FAST`, `RSX_FB_COPY_REUSE`, `RSX_HELPER_THREADS`, `R3_RES_SCENE_FIT`, `RSX_ACC_BUFFERS`, `RSX_STRICT`, `RSX_SHADER_PRECISION`, `R3_SPU_FAST`, `RSX_ZCULL_SLOTS`, `RSX_AA_MODE_HOLD`, `PORT_PACING_REFRESH_TOL`, `RSX_MIN_PAUSE`, `WIN_ALT_MENU_FIX`, `WIN_ACCESS_HOTKEYS_FIX`.
+- Remaster switches: `PORT_MBLUR`, `R3_LUT` / `R3_LUT_MIX`, `PAD_SIXAXIS`, `PAD_ADAPTIVE_TRIGGERS`, `PORT_SPATIAL_AUDIO`, `PORT_AUDIO_FULL_RANGE`.
+- Shaders: `PORT_SHADER_SEED`, `PORT_SHADER_SEED_FILE`, `PORT_SHADER_RECORD`; `scripts\make_shader_seed.ps1`, `scripts\export_pipeline_seed.ps1 -Merge -ScanManifest`.
+- Opt-in test switches: `RSX_DYN_RES` (dynamic resolution), `R3_PIPE_DYN_STATE`, `R3_PIPE_RECENT`, `R3_PIPE_COLD_SKIP`, `RSX_NULL_FS`, `R3_OCC_NOWAIT`.
+- One-switch performance report: `PORT_PERF_DIAG=1`. Diagnostics stay off by default (`PORT_DIAG=1` turns them on).
+- Native renderer groundwork (`R3_NATIVE`): experimental, off by default, nothing changes on screen.
+- Full details of every change: [RELEASE_HISTORY.md](RELEASE_HISTORY.md#unreleased-after-032-beta) and [SETTINGS.md](SETTINGS.md).
+
+## Older versions
+
+0.3.2-beta, 0.3.1-beta, 0.3.0-beta and the 0.2.x betas: see [RELEASE_HISTORY.md](RELEASE_HISTORY.md#032-beta-2026-11-28).
