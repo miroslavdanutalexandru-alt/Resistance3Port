@@ -21680,7 +21680,7 @@ index c9bed75..cb4443c 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..34d8d5e 100644
+index 4afff84..115e1ae 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -22226,7 +22226,7 @@ index 4afff84..34d8d5e 100644
  	if (target_layout != present_layout)
  	{
  		vk::change_image_layout(*m_current_command_buffer, target_image, target_layout, present_layout, subresource_range);
-@@ -1010,8 +1317,151 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -1010,8 +1317,155 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	return true;
  }
  
@@ -22237,7 +22237,7 @@ index 4afff84..34d8d5e 100644
 +	bool r2gx_scale_override_active();                                    // VKR2Gfx.cpp
 +}
 +
-+// R3PORT RSX_DYN_RES=1 (default off): the render scale (RSX_RES_SCALE, g_cfg resolution_scale_percent) follows the GPU
++// R3PORT RSX_DYN_RES=1 (default off; =2: also steps down when GPU time alone is over the frame budget): the render scale (RSX_RES_SCALE, g_cfg resolution_scale_percent) follows the GPU
 +// load. Signal: GPU busy time per presented frame = the union of the primary command buffers' GPU timestamp spans
 +// (port_gputime.h, always on with RSX_DYN_RES; read without waiting once their fences retire), over windows of ~1.5 s.
 +// GPU bound = the GPU is busy >= 85% of the frame time, above 90% of the frame budget (1000 / the frame-rate setting) and
@@ -22334,7 +22334,11 @@ index 4afff84..34d8d5e 100644
 +	const double wall = el / frames;
 +	const double fps = 1000.0 / wall;
 +
-+	const bool gpu_bound = gpu >= 0.85 * wall && gpu > 0.9 * budget && fps < 0.95 * target;
++	// RSX_DYN_RES=2: the GPU over the budget counts as bound even while rsx::thread is the longer side (perfdyn_1.log heavy
++	// Haven: gpu 24 ms/f at 400% in a ~45 ms CPU frame; the guest's occlusion-report waits then stall rsx::thread for the
++	// GPU, ~7 ms/f of blocking drains, and 60 fps needs the GPU under the budget anyway)
++	static const bool over_mode = [] { const char* e = std::getenv("RSX_DYN_RES"); return e && *e == '2'; }();
++	const bool gpu_bound = (gpu >= 0.85 * wall || (over_mode && gpu > 1.05 * budget)) && gpu > 0.9 * budget && fps < 0.95 * target;
 +	bool headroom = false;
 +	if (s.idx > 0)
 +	{
@@ -22378,7 +22382,7 @@ index 4afff84..34d8d5e 100644
  	// Data sync
  	const rsx::surface_scaling_config_t active_res_scaling_config =
  	{
-@@ -1032,6 +1482,23 @@ void VKGSRender::post_present()
+@@ -1032,6 +1486,23 @@ void VKGSRender::post_present()
  		res()->surface_cache.sync_scaling_config(*m_current_command_buffer, active_res_scaling_config);
  		RSX(m_ctx)->resolution_scaling_config = active_res_scaling_config;
  
@@ -63840,7 +63844,7 @@ index 0000000..c02f222
 +}
 diff --git a/rpcs3/Emu/RSX/VK/port_gputime.h b/rpcs3/Emu/RSX/VK/port_gputime.h
 new file mode 100644
-index 0000000..cf5a4c1
+index 0000000..9d4b795
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/port_gputime.h
 @@ -0,0 +1,207 @@
@@ -63925,7 +63929,7 @@ index 0000000..cf5a4c1
 +		// load. Turns the timestamps above on (without the [gpu-ts] lines unless RSX_GPU_TS is set too).
 +		static bool dynres()
 +		{
-+			static const bool on = [] { const char* e = std::getenv("RSX_DYN_RES"); return e && *e == '1'; }();
++			static const bool on = [] { const char* e = std::getenv("RSX_DYN_RES"); return e && (*e == '1' || *e == '2') && !e[1]; }(); // 2: also steps down when the GPU alone is over budget (VKPresent.cpp)
 +			return on;
 +		}
 +
