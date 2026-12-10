@@ -38230,10 +38230,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..7cb55b3
+index 0000000..b021600
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13611 @@
+@@ -0,0 +1,13633 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -38300,6 +38300,7 @@ index 0000000..7cb55b3
 +#include <unordered_map>
 +#include <unordered_set>
 +#include <xmmintrin.h>
++#include <emmintrin.h>
 +
 +#ifdef _WIN32
 +#include <windows.h>
@@ -43188,6 +43189,33 @@ index 0000000..7cb55b3
 +		return true;
 +	}
 +
++	// L1 distance of two bone palettes (the same per-element double math as the scalar loop it replaced; SSE2, two
++	// accumulators, the bound tested every 4 constants: any value >= bound is returned once it reaches bound).
++	// R3PORT caps_1.log: the scalar loop was ~60% of the objmv lane job, whose waits cost 0.8 us/draw in heavy Haven.
++	inline double om_pal_l1(const float* a, const float* b, const u16* pal, usz n, double bound)
++	{
++		const __m128d abs_mask = _mm_castsi128_pd(_mm_set1_epi64x(0x7fffffffffffffffll));
++		__m128d acc0 = _mm_setzero_pd(), acc1 = _mm_setzero_pd();
++		usz i = 0;
++		while (i < n)
++		{
++			const usz end = std::min(n, i + 4);
++			for (; i < end; ++i)
++			{
++				const u32 k = pal[i] * 4u;
++				const __m128 va = _mm_loadu_ps(a + k), vb = _mm_loadu_ps(b + k);
++				const __m128d d0 = _mm_sub_pd(_mm_cvtps_pd(va), _mm_cvtps_pd(vb));
++				const __m128d d1 = _mm_sub_pd(_mm_cvtps_pd(_mm_movehl_ps(va, va)), _mm_cvtps_pd(_mm_movehl_ps(vb, vb)));
++				acc0 = _mm_add_pd(acc0, _mm_and_pd(d0, abs_mask));
++				acc1 = _mm_add_pd(acc1, _mm_and_pd(d1, abs_mask));
++			}
++			const __m128d s = _mm_add_pd(acc0, acc1);
++			const double d = _mm_cvtsd_f64(_mm_add_sd(s, _mm_unpackhi_pd(s, s)));
++			if (d >= bound || i >= n) return d;
++		}
++		return 0;
++	}
++
 +	// RSX_DLSS_OBJMV_PAIR_NEAREST (om_classify, exact-key pairs whose constants changed): re-pairs e with the closest
 +	// previous occurrence of its draw (r2om_pair_nearest, under half the ordinal pair's distance d0). True: identical
 +	// constants, static (camera motion); false: own motion, e.prev possibly re-paired.
@@ -43545,13 +43573,7 @@ index 0000000..7cb55b3
 +					const auto pal_dist = [&](const mvp_entry& q, double bound) -> double
 +					{
 +						const float* qb = st.prev_F.consts.data() + q.const_off;
-+						double d = 0;
-+						for (const u16 k : e.prog->pal)
-+						{
-+							for (u32 j = 0; j < 4; ++j) d += std::fabs(static_cast<double>(a[k * 4 + j]) - qb[k * 4 + j]);
-+							if (d >= bound) break;
-+						}
-+						return d;
++						return om_pal_l1(a, qb, e.prog->pal.data(), e.prog->pal.size(), bound);
 +					};
 +					if (np_clear)
 +					{
