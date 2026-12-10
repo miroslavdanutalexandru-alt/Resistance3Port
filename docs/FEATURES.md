@@ -2,6 +2,11 @@
 
 Everything the port adds on top of the PS3 game: the PC menu, the game's Options tabs, screenshots, crash reports, trophies, mods, ultrawide and the PC extras, with the switch behind each one. The short list is in the [README](../README.md#features).
 
+## Compendium
+
+Setup reads the game's own weapon, enemy and intel entries (text, pictures and stat sheets) from your copy of the game and makes a local page, `compendium\index.html`. The launcher's **Compendium** button (under *Folders*) opens it in your web browser; it has a search box. Nothing is downloaded or shipped with the port: the page is made on your PC in a few seconds, and only made again when the game files change. To make it by hand: `python tools\compendium\build_compendium.py` (`--force` makes it again).
+
+Resistance 3: weapons with their stats and upgrades, enemies, documents, audio logs and the journal entries, by chapter. Weapon pictures are a still from the weapon's tutorial video and need FFmpeg (ffmpeg.exe) on the PATH; without it the page has no weapon pictures.
 ## PC features
 
 - **PC menu:** press **F10**, hold **Esc** for 1 s (`R3_ESC_HOLD_MENU=0` turns this off), or hold **View + Menu** (Select + Start) on a controller for 1.5 s, for a small overlay menu: **Resume**, **PC Options** and **Quit to Desktop**. The game is paused while it is open. *PC Options* changes, live: frame rate, upscaler (DLSS / FSR 3.1 / off; applies at the next start), mouse sensitivity, field of view and controller prompts (Auto / Keyboard keys / Xbox / PlayStation). Each change is saved where the launcher keeps it (`settings.ini` + `settings.bat`, `controls.txt`). Arrow keys / D-pad move, Enter / A select, Esc / B back. There is no on-screen F10 hint: the game's own Options screen carries the PC settings (next item). `R2_MENU_PC=0` turns the menu off (F10 / View+Menu then go straight to the quit box).

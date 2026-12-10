@@ -108,3 +108,4 @@ logs_build_*.txt
 # mouse-look calibration the game writes at run time (player data, kept by tools\update.ps1)
 /mouselook_r3.cfg
 /user.bat
+/compendium/
