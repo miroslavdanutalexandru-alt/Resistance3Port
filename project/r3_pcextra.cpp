@@ -81,6 +81,7 @@ void r2pf_hint(const char* title, const char* text, unsigned ms);
 int r3_cheat_set(int which, int on);                         /* r3_cheats.cpp: new state, -1 bench / -2 online */
 void r3_cheats_init_env(void);
 int r3_unlock_all_set(int on);                               /* r3_cheats.cpp: PORT_CHEAT_UNLOCK, same return values */
+int r3_campaign_difficulty(void);                            /* r3_cheats.cpp: 0 Casual .. 3 Superhuman, -1 unknown */
 extern volatile int g_r3_cheat_ammo;                         /* r3_cheats.cpp */
 int r2pf_overlay_get(void);
 void r2pf_overlay_set(int on);
@@ -447,6 +448,9 @@ extern "C" int r3_movie_skip_btn_hook(int pressed)
 }
 static std::mutex s_lvl_mu;
 static std::string s_level;                /* "" = not known yet */
+/* the start-up pass opens every level's files before the front end loads: those are not the level played,
+   and the difficulty word holds its static 2 until the menus / the profile set it */
+static volatile int s_menus_seen = 0;
 static volatile int s_level_gen = 0;
 /* PORT_SHADER_RECORD: tags recorded pipelines with the level (VKR2Preload.cpp; no-op without the Vulkan renderer) */
 extern "C" void port_shader_record_level(const char* level);
@@ -479,6 +483,7 @@ static void file_open_cb(int slot, const char* path)
     std::string lv = p.substr(k + 8, e - (k + 8));
     std::lock_guard<std::mutex> g(s_lvl_mu);
     if (lv != s_level) { s_level = lv; s_level_gen++; LOG("level: %s", lv.c_str()); port_shader_record_level(lv.c_str()); }
+    if (lv == "lobby" || lv == "frontend" || lv == "mainmenu") s_menus_seen = 1;
 }
 static void movie_ended(void)
 {
@@ -505,6 +510,27 @@ static std::string level_pretty(void)
     bool up = true;
     for (auto& c : lv) { if (up && c >= 'a' && c <= 'z') c -= 32; up = c == ' '; }
     return lv;
+}
+/* Discord status: the level, plus " - <difficulty>" in a level (r3_cheats.cpp r3_campaign_difficulty) */
+static const char* difficulty_name(int d)
+{
+    static const char* const n[4] = { "Casual", "Normal", "Hard", "Superhuman" };
+    return d >= 0 && d < 4 ? n[d] : NULL;
+}
+static bool level_in_game(void)
+{
+    if (!s_menus_seen) return false;
+    std::lock_guard<std::mutex> g(s_lvl_mu);
+    const std::string& lv = s_level;
+    return !(lv.empty() || lv == "lobby" || lv == "frontend" || lv == "mainmenu" || lv.compare(0, 3, "mp_") == 0);
+}
+static int status_difficulty(void) { return level_in_game() ? r3_campaign_difficulty() : -1; }
+static std::string discord_status(int diff)
+{
+    if (!s_menus_seen) return "Starting up";
+    std::string s = level_pretty();
+    if (const char* n = difficulty_name(diff)) { s += " - "; s += n; }
+    return s;
 }
 
 /* ======================================================================
@@ -538,9 +564,15 @@ static DWORD WINAPI discord_thread(LPVOID)
     }
     if (appid.empty()) { LOG("Discord: no application id (set " PCX_PREFIX "_DISCORD_APPID or discord_appid.txt); Rich Presence off"); return 0; }
     const long long start = (long long)time(NULL);
-    HANDLE h = INVALID_HANDLE_VALUE; int sent_gen = -1; ULONGLONG retry = 0, next_send = 0; int nonce = 0;
+    HANDLE h = INVALID_HANDLE_VALUE; int sent_gen = -1, sent_diff = -2, log_gen = -1, log_diff = -2; ULONGLONG retry = 0, next_send = 0; int nonce = 0;
     while (!s_discord_quit) {
         const ULONGLONG now = GetTickCount64();
+        const int gen = s_level_gen, diff = status_difficulty();
+        if (gen != log_gen || diff != log_diff) {   /* once per level (and on a difficulty change), connected or not */
+            log_gen = gen; log_diff = diff;
+            if (level_in_game()) fprintf(stderr, "[discord] difficulty %d (%s) -> \"%s\"\n", diff,
+                                         difficulty_name(diff) ? difficulty_name(diff) : "none", discord_status(diff).c_str());
+        }
         if (h == INVALID_HANDLE_VALUE) {
             if (now < retry) { Sleep(500); continue; }
             retry = now + 60000;
@@ -554,13 +586,13 @@ static DWORD WINAPI discord_thread(LPVOID)
             sent_gen = -1;
         }
         pipe_drain(h);
-        if (sent_gen != s_level_gen || now >= next_send) {
-            sent_gen = s_level_gen; next_send = now + 15000 * 4;
+        if (sent_gen != gen || sent_diff != diff || now >= next_send) {
+            sent_gen = gen; sent_diff = diff; next_send = now + 15000 * 4;
             char js[1024];
             snprintf(js, sizeof js,
                 "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":{\"details\":\"%s\",\"state\":\"%s\","
                 "\"timestamps\":{\"start\":%lld},\"assets\":{\"large_image\":\"logo\",\"large_text\":\"%s\"}}},\"nonce\":\"%d\"}",
-                GetCurrentProcessId(), PCX_GAME_NAME, json_esc(level_pretty()).c_str(), start, PCX_GAME_NAME, ++nonce);
+                GetCurrentProcessId(), PCX_GAME_NAME, json_esc(discord_status(diff)).c_str(), start, PCX_GAME_NAME, ++nonce);
             if (!pipe_send(h, 1, js)) { CloseHandle(h); h = INVALID_HANDLE_VALUE; retry = now + 60000; continue; }
         }
         Sleep(1000);
@@ -1595,7 +1627,7 @@ static void fb_press(uint32_t b, ULONGLONG now)
 static void fb_drive_tick(ULONGLONG now)
 {
     if (!s_fb_city || s_fb_step < 0 || now < s_fb_next) return;
-    enum { CROSS = 0x4000, START = 0x8, DOWN = 0x40, LEFT = 0x80, RIGHT = 0x20 };
+    enum { CROSS = 0x4000, START = 0x8, UP = 0x10, DOWN = 0x40, LEFT = 0x80, RIGHT = 0x20 };
     static int sub = 0;
     const int st = s_fb_step;
     auto go = [&](int step, ULONGLONG wait) { s_fb_step = step; sub = 0; s_fb_next = now + wait; };
@@ -1625,7 +1657,11 @@ static void fb_drive_tick(ULONGLONG now)
         s_fb_step = 8; s_fb_next = now + 700; break;
     case 8:
         fb_press(CROSS, now); go(9, 2000); break;
-    case 9:     /* difficulty: Normal is preselected */
+    case 9:     /* difficulty: Normal is preselected; PORT_BOOT_DIFFICULTY moves up / down from it */
+        { static int moved = 0; const int want = port_fastboot_difficulty();
+          if (want >= 0 && moved != want - 1) {
+              const int up = want - 1 < moved; fb_press(up ? UP : DOWN, now); moved += up ? -1 : 1; s_fb_next = now + 500; break;
+          } }
         fb_press(CROSS, now);
         LOG("fast boot: level picked at %.1f s (location %d, checkpoint %d)", proc_uptime_s(), s_fb_city, s_fb_cp);
         s_fb_step = -1; break;

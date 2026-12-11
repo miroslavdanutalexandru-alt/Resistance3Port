@@ -10,6 +10,8 @@ shorter, is in the README under [Future plans](../README.md#future-plans).
 - Grow the shared shader list with pipelines testers send in ([SHADERS.md](SHADERS.md)).
 - Make DLSS and Frame Generation less experimental.
 
+Full list of the PC remaster options, and the reasons the open ideas below are blocked: [REMASTER.md](REMASTER.md).
+
 ## PC remaster ideas (not done yet)
 
 These were looked at for the PC remaster options. They need more reverse engineering of the game first, or were found
@@ -21,10 +23,10 @@ not to be possible yet:
 - **Removing the black bars (letterbox) in cutscenes.** In Resistance 3 the bars are part of the movies and the camera, so not possible yet.
 - **Full-rate animation for distant characters.** No such slowdown was found in the game's code.
 - **Better depth precision (reversed-Z) and skin shading.** Not safe or not possible with what is known about the game's rendering today.
-- **Chapter and difficulty in the Discord status.** The difficulty setting has not been found yet.
+- **Chapter titles in the Discord status.** The status shows the level folder's name (*Haven Town Ridge*); the game's own chapter title has not been read yet.
 
 Done since: **Number keys 1-9 for weapons** (*Controls › PC remaster › Number keys pick weapons*, `PORT_WEAPON_KEYS=1`,
-off by default; see [CONTROLS.md](CONTROLS.md)).
+off by default; see [CONTROLS.md](CONTROLS.md)); **the campaign difficulty in the Discord status** (*Haven Town Ridge - Hard*).
 
 ## Bigger ideas (design studies only)
 

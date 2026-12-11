@@ -116,14 +116,7 @@ No dates; priorities depend on what testers report ([details](docs/ROADMAP.md)).
 - More stability and fewer stutters, using testers' reports; a bigger shared shader list.
 - Online co-op through community servers (needs a stand-in for the shut-down servers).
 
-**PC remaster ideas** (optional, like the remaster options already in; some need a lot of research and may not turn out possible):
-
-- Photo mode with a free camera.
-- Recolouring the game's own crosshair, and a background box for subtitles.
-- Contact shadows, volumetric fog and god rays (not possible yet: the sun's direction can't be read reliably).
-- Removing the cutscene black bars (not possible yet: they are part of the movies).
-- Full-rate animation for distant characters.
-- Bigger ideas, studied but not started: ray-traced shadows and reflections, split-screen on two monitors, longer-lasting bullet decals.
+**PC remaster options** (all optional; off = the PS3 look): what's available, what's new (number keys pick weapons, difficulty in the Discord status) and which ideas are blocked and why: [docs/REMASTER.md](docs/REMASTER.md).
 
 ## Reporting problems
 

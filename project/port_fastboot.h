@@ -8,6 +8,7 @@
  *                               <location>[:<checkpoint>] with location 1-5 (Haven, St. Louis, Mt. Pleasant,
  *                               Graterford, New York) or its name, checkpoint 1-based in the Load Level list.
  *                               Set PORT_CHEAT_UNLOCK=1 so every location is selectable (nothing is saved).
+ *   PORT_BOOT_DIFFICULTY=<d>    with PORT_BOOT_LEVEL: casual / normal / hard / superhuman instead of Normal.
  * Once the player is in control, "[fastboot] gameplay ..." is printed (r3_pcextra.cpp). */
 #pragma once
 #include <stdio.h>
@@ -26,6 +27,18 @@ static inline int port_fastboot_env_on(const char* name)
 {
     const char* e = getenv(name);
     return e && *e && *e != '0';
+}
+
+/* PORT_BOOT_DIFFICULTY=casual|normal|hard|superhuman (or 0-3): the Load Level difficulty; -1 = leave Normal */
+static inline int port_fastboot_difficulty(void)
+{
+    const char* e = getenv("PORT_BOOT_DIFFICULTY");
+    if (!e || !*e) return -1;
+    static const char* const n[4] = { "casual", "normal", "hard", "superhuman" };
+    std::string v(e);
+    for (auto& c : v) c = (char)tolower((unsigned char)c);
+    for (int i = 0; i < 4; i++) if (v == n[i]) return i;
+    return (e[0] >= '0' && e[0] <= '3' && !e[1]) ? e[0] - '0' : -1;
 }
 
 /* PORT_BOOT_LEVEL -> location 1-5 and checkpoint 1.. (0 = none) */

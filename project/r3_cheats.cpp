@@ -363,6 +363,16 @@ extern "C" int r3_unlock_extra(uint32_t lr, uint32_t category)
 /* func_0034A558 / func_0034AE78 / func_00357DE0 hooks: the location mask and chapter bytes */
 extern "C" uint32_t r3_unlock_locmask(uint32_t mask) { return unlock_on() ? (mask | 0x7FFu) : mask; }
 extern "C" uint32_t r3_unlock_chapter(uint32_t v) { return unlock_on() && (v & 0xFFu) == 0xFFu ? 0u : v; }
+/* Campaign difficulty for the Discord status (r3_pcextra.cpp): the word Lua's
+ * get_difficulty_level / set_difficulty_level (func_00020ACC / func_00020AC0) read and
+ * write, 0 Casual, 1 Normal, 2 Hard (DIFFICULTY_DIFFICULT), 3 Superhuman. The Load Level
+ * difficulty pick stores it clamped to 0..3 (0x0035B3B8), Continue copies the profile's
+ * campaign byte +0x85 into it (0x0034D5D0). Read only; -1 = not a valid value. */
+extern "C" int r3_campaign_difficulty(void)
+{
+    const uint32_t v = vm_read32(0x00F08C70u);
+    return v <= 3u ? (int)v : -1;
+}
 /* Every gameplay frame, per hero (stubs.cpp r3_mouselook_pre); local = the hero has a
  * local controller / keyboard (r3_hero_input). */
 extern "C" void r3_cheats_hero(uint32_t hero, int local)
