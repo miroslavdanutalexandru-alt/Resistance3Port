@@ -30443,10 +30443,10 @@ index 0000000..2a4aabb
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..309090b
+index 0000000..ed36cde
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3502 @@
+@@ -0,0 +1,3504 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -30630,7 +30630,8 @@ index 0000000..309090b
 +			const bool slope_k = shadow_slope_k() != 1.f; // eager: its startup line prints even when other features set r.any
 +			r.any = r.shadow > 1 || r.shadow_cap > 0 || r.shadow_native || r.fx > 0 || r.hud || r.ssao || r.aa_samples ||
 +				r2gx::decal_bias_steps() > 0.f || vk::r2_black_probe_enabled() || slope_k ||
-+				r.ao_mode == r2cacao::AO_CACAO || r.ao_mode == r2cacao::AO_OFF;
++				r.ao_mode == r2cacao::AO_CACAO || r.ao_mode == r2cacao::AO_OFF ||
++				vk::r3_gpu_timer::dynres(); // RSX_DYN_RES effect stages: the effect targets are found here
 +			gxlog("ambient occlusion: %s%s%s (R3_AO_MODE)", r2cacao::mode_name(r.ao_mode),
 +				r.ao_mode == r2cacao::AO_CACAO ? ", quality " : "", r.ao_mode == r2cacao::AO_CACAO ? r2cacao::quality_name(r.ao_quality) : "");
 +			if (r.shadow_native) gxlog("shadow maps (Z16 depth-only targets) at native 100%% scale (RSX_SHADOW_NATIVE=0: scaled)");
@@ -31610,7 +31611,8 @@ index 0000000..309090b
 +	st.cur_w = L.width;
 +	st.cur_h = L.height;
 +
-+	if ((c.fx >= 2 || (fx_smap_all_on() && (c.fx || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
++	// (RSX_DYN_RES: its effect stages scale the effect targets at any RSX_FX_FULLRES and skip those over shadow maps too)
++	if ((c.fx >= 2 || vk::r3_gpu_timer::dynres() || (fx_smap_all_on() && (c.fx || c.aa_samples))) && fx_smap_skip_on() && L.zeta_address && layout_depth_only(L) &&
 +		(L.depth_format == rsx::surface_depth_format2::z16_uint || L.depth_format == rsx::surface_depth_format2::z16_float) &&
 +		L.width && L.height && L.width <= 2048 && L.height <= 2048 &&
 +		// RSX_FX_SMAP_SURF: shadow maps are 1-sample; recording a colour-less multi-sample Z16 pass would make its own
