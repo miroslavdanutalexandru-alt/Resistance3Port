@@ -1328,8 +1328,11 @@ static void r3_dt_smooth_frame(uint64_t now, double fps, int discard)
     }
     double iv = (double)(now - prev) / 79800000.0;
     prev = now;
-    const double ceil_s = 2.0 / (fps > 500.0 ? 500.0 : fps);
-    if (iv > ceil_s) iv = ceil_s;   /* a stall loses its time, as the clamp did */
+    /* a long stall loses its time. Not 2 frames of the target (the old cap): the game's own ceiling is 0.2 s, and
+     * 2 / target made the game run slow whenever the real frame rate was under half the target (240 target at
+     * 30-44 fps: the game clock at 25-37% of real time). 0.1 s: real time down to 10 fps. */
+    const double ceil_s = 0.1;
+    if (iv > ceil_s) iv = ceil_s;
     ring[k] = iv; k = (k + 1) % R3_DT_N; if (n < R3_DT_N) n++;
     /* refilling after a reset: the mean of what is there (two frames already
      * even out a blocked + catch-up pair) instead of raw steps for 8 frames */
@@ -1458,13 +1461,16 @@ extern "C" double r2_frame_period(double f1)
         ppu_gcm_pump();   /* uncapped: no wait, but keep handlers flowing */
     }
 
-    if (port_fps_log()) { static uint64_t t0 = 0; static unsigned n = 0;
+    if (port_fps_log()) { static uint64_t t0 = 0; static unsigned n = 0; static double gclk = 0.0;
       if (!t0) t0 = now;
       n++;
+      { uint32_t d = vm_read32(0x012DAE0Cu), s = vm_read32(0x012DAE08u); float df, sf; memcpy(&df, &d, 4); memcpy(&sf, &s, 4);
+        if (sf > 1e-4f && df > 0.0f && df < 1.0f) gclk += (double)df / (double)sf; }
       if (now - t0 >= 5ull * 79800000ull) {
-          port_log_async(1, "[fps] 5 s: %.1f fps (target %s%.3f%s)\n", n * 79800000.0 / (double)(now - t0),
-                  (pace_fps > 0.0 || fps > 0.0) ? "" : "uncapped ", pace_fps > 0.0 ? pace_fps : fps, pace_fps > 0.0 ? ", fixed-refresh pacing" : "");
-          t0 = now; n = 0;
+          port_log_async(1, "[fps] 5 s: %.1f fps (target %s%.3f%s), game clock %.0f%% of real time\n", n * 79800000.0 / (double)(now - t0),
+                  (pace_fps > 0.0 || fps > 0.0) ? "" : "uncapped ", pace_fps > 0.0 ? pace_fps : fps, pace_fps > 0.0 ? ", fixed-refresh pacing" : "",
+                  100.0 * gclk * 79800000.0 / (double)(now - t0));
+          t0 = now; n = 0; gclk = 0.0;
       } }
     r3_dt_smooth_frame(now, pfps, hitch_discard);
     port_hitchcatch_frame(g_port_frame_no, hitch_discard);
@@ -1511,15 +1517,20 @@ extern "C" double r3_dt_floor(uint32_t bits)
     const double sm = s_r3_dt;   /* PORT_DT_SMOOTH: floor = ceiling = the smoothed step */
     return sm > r ? sm : r;
 }
-/* ...and obj+8 is the ceiling. Cinematics set floor = ceiling (1/30 or 1/75:
+/* ...and obj+8 is the ceiling (0.2 s in gameplay). Cinematics set floor = ceiling (1/30 or 1/75:
  * a fixed step per frame), which at 60 fps plays them 2x / 0.8x speed. Above
- * 30 fps the ceiling is at least two host frames, so real time is used. */
+ * 30 fps the ceiling is at least two host frames and 0.1 s, so real time is used. */
 extern "C" double r3_dt_ceil(uint32_t bits)
 {
     float v; memcpy(&v, &bits, 4);
+    { static uint32_t seen[6]; static volatile LONG ns = 0;   /* the game's own ceilings, once each */
+      const LONG n = ns; int k = 0; while (k < n && seen[k] != bits) k++;
+      if (k == n && n < 6) { seen[n] = bits; ns = n + 1; fprintf(stderr, "[fps] game clock ceiling %.5f s%c", (double)v, 10); } }
     const double fps = r3_eff_fps();   /* 0 = uncapped: assume >= 60 fps */
     if ((fps > 0.0 && fps <= 30.0) || !(v > 0.0f)) return (double)v;
-    const float m = 2.0f / (float)(fps <= 0.0 ? 60.0 : (fps > 500.0 ? 500.0 : fps));
+    /* at least 0.1 s (as r3_dt_smooth_frame): 2 frames of the target alone ran the game slow below half the target */
+    float m = 2.0f / (float)(fps <= 0.0 ? 60.0 : (fps > 500.0 ? 500.0 : fps));
+    if (m < 0.1f) m = 0.1f;
     const double r = (double)(m > v ? m : v);
     const double sm = s_r3_dt;
     return (sm > 0.0 && sm < r) ? sm : r;

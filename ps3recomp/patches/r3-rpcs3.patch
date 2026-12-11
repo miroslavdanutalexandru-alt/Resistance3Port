@@ -21845,7 +21845,7 @@ index c9bed75..cb4443c 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..b7db519 100644
+index 4afff84..b39d81b 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -22424,7 +22424,7 @@ index 4afff84..b7db519 100644
  	if (target_layout != present_layout)
  	{
  		vk::change_image_layout(*m_current_command_buffer, target_image, target_layout, present_layout, subresource_range);
-@@ -1010,8 +1343,166 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -1010,8 +1343,206 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	return true;
  }
  
@@ -22433,6 +22433,8 @@ index 4afff84..b7db519 100644
 +	bool r2aa_dynres_busy();                                              // VKR2Upscaler.cpp
 +	void r2aa_dynres_changed(const rsx::surface_scaling_config_t& cfg);   // VKR2Upscaler.cpp
 +	bool r2gx_scale_override_active();                                    // VKR2Gfx.cpp
++	u32 r2gx_fx_dyn_pct();                                                // VKR2Gfx.cpp
++	void r2gx_fx_dyn_set(u32 pct);
 +}
 +
 +// R3PORT RSX_DYN_RES=1 (default off; =2: also steps down when GPU time alone is over the frame budget): the render scale (RSX_RES_SCALE, g_cfg resolution_scale_percent) follows the GPU
@@ -22449,8 +22451,10 @@ index 4afff84..b7db519 100644
 +// at the new scale (a hitch, plus a DLSS / FSR context re-creation unless the smaller scene fits the old one).
 +// RSX_DYN_RES_MIN (default 200): the lowest scale in RSX_RES_SCALE units x 100 (2 or 2.0 = 200); it goes through the
 +// same R3_RES_SCENE_FIT rounding as RSX_RES_SCALE (200 -> 275% internal). RSX_DYN_RES_FLOOR=<fraction> (launcher's
-+// *Dynamic resolution* option) replaces it with a fraction of the configured scale. Every change is logged to stderr:
-+//   [dynres] scale 400 -> 350 (gpu X ms/f, budget Y ms, Z fps)
++// *Dynamic resolution* option) replaces it with a fraction of the configured scale. RSX_DYN_RES_FX (default 1, 0 = off):
++// before the scene scale steps down, the half / quarter-size effect targets drop to 75% then 50% of their scale (two
++// levels at the configured scale; VKR2Gfx.cpp r2gx_bind), and they come back last. Every change is logged to stderr:
++//   [dynres] scale 400 -> 350 (gpu X ms/f, budget Y ms, Z fps)  /  [dynres] effect stage 0 -> 1 (...)
 +bool VKGSRender::r3_dynres_tick()
 +{
 +	if (!vk::r3_gpu_timer::dynres()) return false;
@@ -22459,6 +22463,7 @@ index 4afff84..b7db519 100644
 +	{
 +		bool init = false, off = false, skip = false;
 +		std::vector<u32> levels; // [0] = configured scale, descending
++		std::vector<u32> fx;     // per level: effect targets at this % of their configured scale (RSX_DYN_RES_FX)
 +		u32 idx = 0;             // current level
 +		u32 pending = 0;         // level index + 1 waiting for a safe flip
 +		clock::time_point t0{}, last_change{}, last_up{};
@@ -22494,6 +22499,16 @@ index 4afff84..b7db519 100644
 +			min = std::min<u32>(800u, (min * 1280u + 960u * 25u - 1u) / (960u * 25u) * 25u);
 +		for (u32 v = max; v > min; v -= std::min(50u, v - min)) s.levels.push_back(v);
 +		s.levels.push_back(std::min(min, max));
++		// RSX_DYN_RES_FX (default 1, 0 = off): the effect targets (half / quarter-size post-processing buffers) go first,
++		// to 75% then 50% of their scale at the configured scene scale; the scene scale steps down only after that, and
++		// comes back up first
++		static const bool fx_first = [] { const char* e = std::getenv("RSX_DYN_RES_FX"); return !e || *e != '0'; }();
++		s.fx.assign(s.levels.size(), fx_first ? 50u : 100u);
++		if (fx_first)
++		{
++			s.levels.insert(s.levels.begin(), { max, max });
++			s.fx.insert(s.fx.begin(), { 100u, 75u });
++		}
 +		if (s.levels.size() < 2 || !m_r3_gpu_timer.active())
 +		{
 +			s.off = true;
@@ -22502,22 +22517,43 @@ index 4afff84..b7db519 100644
 +			return false;
 +		}
 +		std::string lv;
-+		for (u32 v : s.levels) lv += (lv.empty() ? "" : " ") + std::to_string(v);
-+		std::fprintf(stderr, "[dynres] on: render scale follows the GPU load, levels %s%% (floor %u)\n", lv.c_str(), user_min);
++		for (usz i = 0; i < s.levels.size(); i++)
++			lv += (lv.empty() ? "" : " ") + std::to_string(s.levels[i]) + (s.fx[i] < 100 ? "/fx" + std::to_string(s.fx[i]) : "");
++		std::fprintf(stderr, "[dynres] on: render scale follows the GPU load, levels %s%% (floor %u; /fxN: effects at N%%)\n", lv.c_str(), user_min);
 +		s.t0 = s.last_change = s.last_up = now;
 +		m_r3_gpu_timer.take_busy_ns();
 +		return false;
 +	}
 +
++	// moves to level `to`: effect stage now (its targets are re-created at their next bind; the picture is held over the
++	// switch like a scale change); true = the global scale changes too (applied by post_present)
++	const auto set_level = [&](u32 to) -> bool
++	{
++		const u32 from = s.idx;
++		s.idx = to;
++		if (s.fx[to] != s.fx[from])
++		{
++			vk::r2gx_fx_dyn_set(s.fx[to]);
++			if (s.levels[to] == s.levels[from])
++			{
++				s_r3_dynres_hold.store(r3_dynres_hold_frames(), std::memory_order_relaxed);
++				std::fprintf(stderr, "[dynres] effects %u%% -> %u%% of their scale, applied at t=%.3f\n", s.fx[from], s.fx[to],
++					std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
++			}
++		}
++		if (s.levels[to] == s.levels[from]) return false;
++		g_cfg.video.resolution_scale_percent.set(s.levels[to]);
++		return true;
++	};
++
 +	if (s.pending)
 +	{
 +		if (vk::r2aa_dynres_busy() || vk::r2gx_scale_override_active()) return false;
 +		const u32 from = s.levels[s.idx];
-+		s.idx = s.pending - 1;
++		const u32 to = s.pending - 1;
 +		s.pending = 0;
-+		g_cfg.video.resolution_scale_percent.set(s.levels[s.idx]);
-+		std::fprintf(stderr, "[dynres] scale %u -> %u applied (deferred to a safe flip)\n", from, s.levels[s.idx]);
-+		return true;
++		std::fprintf(stderr, "[dynres] scale %u -> %u applied (deferred to a safe flip)\n", from, s.levels[to]);
++		return set_level(to);
 +	}
 +
 +	s.frames++;
@@ -22551,7 +22587,9 @@ index 4afff84..b7db519 100644
 +	bool headroom = false;
 +	if (s.idx > 0)
 +	{
-+		const double r = static_cast<double>(s.levels[s.idx - 1]) / static_cast<double>(s.levels[s.idx]);
++		// an effect stage: the effect targets are a small share of the frame's pixels; assume ~15% of the GPU time
++		const double r = s.levels[s.idx - 1] == s.levels[s.idx] ? std::sqrt(1.15) :
++			static_cast<double>(s.levels[s.idx - 1]) / static_cast<double>(s.levels[s.idx]);
 +		headroom = gpu < 0.7 * budget && gpu * r * r < 0.9 * budget;
 +	}
 +	s.down_votes = gpu_bound ? s.down_votes + 1 : 0;
@@ -22570,18 +22608,20 @@ index 4afff84..b7db519 100644
 +	}
 +	if (next == s.idx) return false;
 +
-+	std::fprintf(stderr, "[dynres] scale %u -> %u (gpu %.1f ms/f, budget %.1f ms, %.1f fps)\n", s.levels[s.idx], s.levels[next], gpu, budget, fps);
++	const bool fx_only = s.levels[next] == s.levels[s.idx];
++	if (!fx_only)
++		std::fprintf(stderr, "[dynres] scale %u -> %u (gpu %.1f ms/f, budget %.1f ms, %.1f fps)\n", s.levels[s.idx], s.levels[next], gpu, budget, fps);
++	else
++		std::fprintf(stderr, "[dynres] effect stage %u -> %u (gpu %.1f ms/f, budget %.1f ms, %.1f fps)\n", s.idx, next, gpu, budget, fps);
 +	s.down_votes = s.up_votes = 0;
 +	s.last_change = now;
 +	s.skip = true;
-+	if (vk::r2aa_dynres_busy() || vk::r2gx_scale_override_active())
++	if (!fx_only && (vk::r2aa_dynres_busy() || vk::r2gx_scale_override_active()))
 +	{
 +		s.pending = next + 1; // applied at the next safe flip
 +		return false;
 +	}
-+	s.idx = next;
-+	g_cfg.video.resolution_scale_percent.set(s.levels[s.idx]);
-+	return true;
++	return set_level(next);
 +}
 +
  void VKGSRender::post_present()
@@ -22591,7 +22631,7 @@ index 4afff84..b7db519 100644
  	// Data sync
  	const rsx::surface_scaling_config_t active_res_scaling_config =
  	{
-@@ -1032,6 +1523,27 @@ void VKGSRender::post_present()
+@@ -1032,6 +1563,27 @@ void VKGSRender::post_present()
  		res()->surface_cache.sync_scaling_config(*m_current_command_buffer, active_res_scaling_config);
  		RSX(m_ctx)->resolution_scaling_config = active_res_scaling_config;
  
@@ -30397,10 +30437,10 @@ index 0000000..2a4aabb
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..e52b236
+index 0000000..309090b
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3473 @@
+@@ -0,0 +1,3502 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -30475,6 +30515,7 @@ index 0000000..e52b236
 +{
 +	bool r2_black_probe_enabled();
 +	void r2_black_probe(const vk::command_buffer& cmd, vk::image* img, u32 w, u32 h, int which, u32 meta);
++	u32 r2gx_fx_dyn_pct(); // below
 +}
 +
 +namespace
@@ -30633,7 +30674,7 @@ index 0000000..e52b236
 +		u32 ch_stable = 0, ch_done_frame = 0, ch_runs = 0, ch_skips = 0;
 +		bool ch_announced = false;
 +
-+		u32 logged_shadow = 0, logged_fx = 0;
++		u32 logged_shadow = 0, logged_fx = 0, logged_fx_dyn = 100;
 +
 +		// RSX_DECAL_ZBIAS: the depth-writing quad pre-pass draws of the current frame (frame counted at display binds),
 +		// biased or not, in a hash table by geometry key, with their vertex streams and the transform constants their
@@ -31656,13 +31697,37 @@ index 0000000..e52b236
 +		}
 +		return;
 +	}
-+	else if (c.fx && color)
++	else if ((c.fx || vk::r2gx_fx_dyn_pct() < 100) && color)
 +	{
 +		const int sw = st.scene_w, sh = st.scene_h, w = L.width, h = L.height;
++		int size = 1; // 2 = half the scene, 4 = a quarter
 +		if (sw && w < sw)
 +		{
-+			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) k = 2;
-+			else if (c.fx >= 2 && std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) k = 4;
++			if (std::abs(2 * w - sw) <= 4 && std::abs(2 * h - sh) <= 4) size = 2;
++			else if (std::abs(4 * w - sw) <= 8 && std::abs(4 * h - sh) <= 8) size = 4;
++		}
++		if (size == 2 && c.fx) k = 2;
++		else if (size == 4 && c.fx >= 2) k = 4;
++		// R3PORT RSX_DYN_RES effect stages (VKPresent.cpp r3_dynres_tick): under GPU load the half / quarter-size effect
++		// targets drop to fx_dyn% of their configured scale (not below 100%, the PS3's) before the scene scale does
++		if (const u32 fxd = vk::r2gx_fx_dyn_pct(); fxd < 100 && size > 1)
++		{
++			const u32 want = std::max(100u, static_cast<u32>(cfg.scale_percent) * static_cast<u32>(k) * fxd / 100u);
++			const u32 dim = std::max<u32>(L.width, L.height);
++			const bool smap = fx_smap_skip_on() && (size == 4 || fx_smap_all_on()) && smap_overlaps_bind(L, L.height, st.frame);
++			if (!smap && want < static_cast<u32>(cfg.scale_percent) * k && dim * want / 100 <= 8192 && want != cfg.scale_percent)
++			{
++				const u32 conf = static_cast<u32>(cfg.scale_percent) * k; // cfg is the live config: read before the override
++				r2gx_set_scale(static_cast<u16>(want), 1.f);
++				if (st.logged_fx_dyn != fxd)
++				{
++					st.logged_fx_dyn = fxd;
++					gxlog("effects at %u%% of their scale (dynamic resolution): %ux%u target %u%% instead of %u%%", fxd, L.width, L.height,
++						want, conf);
++				}
++				return;
++			}
++			if (want == cfg.scale_percent) k = 1;
 +		}
 +		if ((k == 4 || (k == 2 && fx_smap_all_on())) && fx_smap_skip_on() && smap_overlaps_bind(L, L.height, st.frame))
 +		{
@@ -33873,6 +33938,10 @@ index 0000000..e52b236
 +	// R3PORT RSX_DYN_RES (VKGSRender::r3_dynres_tick): a shadow-map scale override is active; its saved scale comes back at
 +	// the next bind, so the global scale must not change before that
 +	bool r2gx_scale_override_active() { return g_gx.applied; }
++	// R3PORT RSX_DYN_RES: the effect targets' share of their configured scale (100 = as configured), set at a flip
++	static std::atomic<u32> s_fx_dyn_pct{100};
++	u32 r2gx_fx_dyn_pct() { return s_fx_dyn_pct.load(std::memory_order_relaxed); }
++	void r2gx_fx_dyn_set(u32 pct) { s_fx_dyn_pct.store(pct, std::memory_order_relaxed); }
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.h b/rpcs3/Emu/RSX/VK/VKR2Gfx.h
 new file mode 100644
