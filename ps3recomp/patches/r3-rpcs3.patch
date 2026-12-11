@@ -21845,7 +21845,7 @@ index c9bed75..cb4443c 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..b39d81b 100644
+index 4afff84..30d5771 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -22424,7 +22424,7 @@ index 4afff84..b39d81b 100644
  	if (target_layout != present_layout)
  	{
  		vk::change_image_layout(*m_current_command_buffer, target_image, target_layout, present_layout, subresource_range);
-@@ -1010,8 +1343,206 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -1010,8 +1343,212 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	return true;
  }
  
@@ -22574,6 +22574,12 @@ index 4afff84..b39d81b 100644
 +
 +	double target = r2_fps_target();
 +	if (!(target > 1.0)) target = 60.0;
++	// with VSync on (FIFO or adaptive) the frame rate cannot pass the refresh (or refresh / frames generated per frame):
++	// a 240 setting on a 144 Hz screen ran at 141 fps and dynres kept stepping down for an unreachable target
++	if (g_cfg.video.vsync != vsync_mode::off)
++	{
++		if (const double hz = pds_hz(); hz > 20.0) target = std::min(target, hz / pds_out_mult());
++	}
 +	const double budget = 1000.0 / target;
 +	const double gpu = busy_ms / frames;
 +	const double wall = el / frames;
@@ -22631,7 +22637,7 @@ index 4afff84..b39d81b 100644
  	// Data sync
  	const rsx::surface_scaling_config_t active_res_scaling_config =
  	{
-@@ -1032,6 +1563,27 @@ void VKGSRender::post_present()
+@@ -1032,6 +1569,27 @@ void VKGSRender::post_present()
  		res()->surface_cache.sync_scaling_config(*m_current_command_buffer, active_res_scaling_config);
  		RSX(m_ctx)->resolution_scaling_config = active_res_scaling_config;
  
