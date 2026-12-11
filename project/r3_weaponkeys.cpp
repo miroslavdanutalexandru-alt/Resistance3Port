@@ -4,6 +4,7 @@
  * routine cycles through them. While it is on, controls.txt bindings on the keys
  * 1-9 are dropped (cellPad.c kbm_load, logged). controls.txt may also bind any key
  * to WEAPON1..WEAPON9 (launcher Controls > Weapon keys); those work with the option off.
+ * WEAPON_LAST goes back to the weapon held before (the type in hero+0x9C1), if still carried.
  *
  * The game's own switch path (BCUS98176 1.00):
  *   hero+0x990 + 4*type  inventory: one moby handle per weapon type 0..11 (type =
@@ -39,7 +40,8 @@
  * drives. Guest calls run on a copy of the context, below the caller's stack.
  *
  * PORT_WEAPON_KEYS_TEST=1 (diagnostic; also works in an R3_BENCH run): asks for
- * weapon 1, 2, 3 in turn every 4 s and logs every change of the weapon in hand. */
+ * weapon 1, 2, 3 in turn every 4 s and logs every change of the weapon in hand;
+ * PORT_WEAPON_KEYS_TEST=2 asks for weapon 1, 2, last, last instead. */
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -170,8 +172,9 @@ extern "C" void r3_weapon_keys_hero(ppu_context* ctx, uint32_t hero, int kbm_her
         g_r3_weapon_keys = env_on("PORT_WEAPON_KEYS");
         if (g_r3_weapon_keys) fprintf(stderr, "[wkeys] number keys pick weapons: on (keys 1-9 = carried weapons)\n");
     }
-    if (test < 0) { test = env_on("PORT_WEAPON_KEYS_TEST"); nokb = env_on("PAD_NO_KEYBOARD");
-                    if (test) fprintf(stderr, "[wkeys] self-test: weapon 1 / 2 / 3 in turn every 4 s\n"); }
+    if (test < 0) { const char* te = getenv("PORT_WEAPON_KEYS_TEST"); test = te ? atoi(te) : 0; if (test < 0) test = 0;
+                    nokb = env_on("PAD_NO_KEYBOARD");
+                    if (test) fprintf(stderr, "[wkeys] self-test: weapon %s in turn every 4 s\n", test == 2 ? "1 / 2 / last / last" : "1 / 2 / 3"); }
     if (!hero || !kbm_hero || g_trampoline_fn) return;
     const unsigned bound = nokb ? 0u : cellpad_weapon_keys_down();
     if (!g_r3_weapon_keys && !test && !bound) return;
@@ -189,7 +192,12 @@ extern "C" void r3_weapon_keys_hero(ppu_context* ctx, uint32_t hero, int kbm_her
     static int test_next = 0;
     if (test) {
         if (!t_test) t_test = t + 4000;
-        else if (t >= t_test) { t_test = t + 4000; edge |= 1u << test_next; test_next = (test_next + 1) % 3; }
+        else if (t >= t_test) {
+            static const int seq2[4] = { 0, 1, 9, 9 };
+            t_test = t + 4000;
+            if (test == 2) { edge |= 1u << seq2[test_next & 3]; test_next = (test_next + 1) % 4; }
+            else { edge |= 1u << test_next; test_next = (test_next + 1) % 3; }
+        }
     }
     if (!edge && !test) return;
 
@@ -213,21 +221,31 @@ extern "C" void r3_weapon_keys_hero(ppu_context* ctx, uint32_t hero, int kbm_her
                                      last_type, cur, (int)(int8_t)vm_read8(hero + 0x9C1));
         last_type = cur;
     }
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < 10; i++) {
         if (!(edge & (1u << i))) continue;
         int ty[12]; uint32_t mb[12];
-        const int n = carried(&c, hero, ty, mb);
+        int n = carried(&c, hero, ty, mb);
         const char* why = "";
         int ok = 0;
-        if (i >= n) why = "not that many weapons carried";
+        if (i == 9) {                       /* WEAPON_LAST: the previous type, if still carried */
+            const int prev = (int)(int8_t)vm_read8(hero + 0x9C1);
+            int k = -1;
+            for (int j = 0; j < n; j++) if (ty[j] == prev) k = j;
+            if (k < 0) { why = "no previous weapon carried"; n = 0; }
+            else { ty[9] = ty[k]; mb[9] = mb[k]; n = 10; }
+        }
+        if (*why) {}
+        else if (i >= n) why = "not that many weapons carried";
         else if (ty[i] == cur) why = "already in hand";
         else if (*(why = blocked(&c, hero)) == 0) {
             ok = (gcall(&c, func_0015C240, hero, mb[i], 1, 1) & 0xFF) != 0;
             if (!ok) why = "the game refused the switch";
         }
         static int nlog = 0;
+        char num[8];
+        snprintf(num, sizeof num, i == 9 ? "last" : "%d", i + 1);
         if (test || nlog++ < 20)
-            fprintf(stderr, "[wkeys] %s weapon %d (type %d): %s%s\n", test ? "test asks" : "key", i + 1, i < n ? ty[i] : -1,
+            fprintf(stderr, "[wkeys] %s weapon %s (type %d): %s%s\n", test ? "test asks" : "key", num, i < n ? ty[i] : -1,
                     ok ? "switch asked" : "no switch: ", why);
     }
 }

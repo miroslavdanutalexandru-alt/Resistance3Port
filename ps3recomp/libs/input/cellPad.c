@@ -431,6 +431,7 @@ static int kbm_action(const char* a, u16* btn)
         /* project/r3_weaponkeys.cpp: pick the Nth carried weapon (btn = N) */
         {"WEAPON1",KA_WEAPON,1},{"WEAPON2",KA_WEAPON,2},{"WEAPON3",KA_WEAPON,3},{"WEAPON4",KA_WEAPON,4},{"WEAPON5",KA_WEAPON,5},
         {"WEAPON6",KA_WEAPON,6},{"WEAPON7",KA_WEAPON,7},{"WEAPON8",KA_WEAPON,8},{"WEAPON9",KA_WEAPON,9},
+        {"WEAPON_LAST",KA_WEAPON,10},   /* the weapon held before (bit 9) */
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
         if (!_stricmp(a, t[i].n)) { *btn = t[i].btn; return t[i].act; }
@@ -448,7 +449,8 @@ static const char* s_kbm_default =
     "#          CROSS CIRCLE SQUARE TRIANGLE L1 R1 L2 R2 L3 R3 START SELECT\n"
     "#          DPAD_UP DPAD_DOWN DPAD_LEFT DPAD_RIGHT\n"
     "#          INTERACT (presses Square; on-screen prompts to use something show this key)\n"
-    "#          WEAPON1-WEAPON9 (the 1st..9th weapon you carry, in Switch weapon order)\n"
+    "#          WEAPON1-WEAPON9 (the 1st..9th weapon you carry, in Switch weapon order),\n"
+    "#          WEAPON_LAST (the weapon you held before)\n"
     "# A key may be listed more than once to press several things. The comment after a\n"
     "# binding is the launcher row it belongs to (and picks the key shown in prompts).\n"
     "\n"
@@ -831,7 +833,7 @@ static u16 kbm_translate(u16 btns)
 static int s_kbm_loaded = 0;
 /* PC port extras: re-read controls.txt (the in-game key binding page) */
 void cellpad_reload_controls(void) { s_kbm_loaded = 0; }
-/* project/r3_weaponkeys.cpp: the WEAPON1..9 keys held now (bit N-1; not mouse-wheel notches) */
+/* project/r3_weaponkeys.cpp: the WEAPON1..9 keys held now (bit N-1, WEAPON_LAST = bit 9; not mouse-wheel notches) */
 unsigned cellpad_weapon_keys_down(void)
 {
     unsigned m = 0;

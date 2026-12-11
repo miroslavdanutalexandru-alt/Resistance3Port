@@ -2065,6 +2065,7 @@ static const Act g_acts[] = {
     { "Weapon 7",            "WEAPON7",    "Weapon keys", "Optional: picks the 7th weapon you carry.", false },
     { "Weapon 8",            "WEAPON8",    "Weapon keys", "Optional: picks the 8th weapon you carry.", false },
     { "Weapon 9",            "WEAPON9",    "Weapon keys", "Optional: picks the 9th weapon you carry.", false },
+    { "Last weapon",         "WEAPON_LAST", "Weapon keys", "Optional: goes back to the weapon you held before.", false },
 };
 static const int NACT = sizeof g_acts / sizeof g_acts[0];
 static const int NSLOT = 3;            // the file may hold 3; the page shows 2 (a 3rd is kept)
