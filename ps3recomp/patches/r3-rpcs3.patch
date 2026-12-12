@@ -38598,10 +38598,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..f27dc32
+index 0000000..3166f25
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13654 @@
+@@ -0,0 +1,13665 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -38932,6 +38932,11 @@ index 0000000..f27dc32
 +		// depth-writing scene draws before it. Decal / impact-effect runs (8+ draws, depth test, no depth write) in the
 +		// pre-pass ended the scene there: the real material pass then ran outside the window at full scale.
 +		u32 mat_ratio = 4;
++		// RSX_AA_MAT_DW_TAIL=<n> (default 16; 0 = old rule: none): a material-pass run may contain up to 1/n depth-writing
++		// draws. R3 ends its material pass with a few depth-writing draws into the scene pair (~24 of ~1700); with the old
++		// rule the scene never ended, the upscaler only ran at the flip and its result was dropped at a reduced render
++		// scale (every frame a history reset: no DLSS temporal AA, frame generation fed reset frames).
++		u32 mat_dw_tail = 16;
 +		int passlog = 0;       // R2_UPS_LOG=N: log every pass (bind) of every N-th frame: targets, size, draws, depth test/write
 +		// RSX_AA_LINK=0: off. Default: with RSX_AA_STRICT, the scene-size colour targets the scene material draws sample
 +		// (light pre-pass accumulation, SSAO) and the depth bound with them also render at the reduced scale (learned
@@ -39522,6 +39527,7 @@ index 0000000..f27dc32
 +		if (const char* e = std::getenv("RSX_AA_CLASSIFY_CDW")) r.classify_cdw = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_AA_CLASSIFY_CDW_CAP")) r.classify_cdw_cap = static_cast<u32>(std::max(0, std::min(1000, std::atoi(e))));
 +			if (const char* e = std::getenv("RSX_AA_MAT_RATIO")) r.mat_ratio = static_cast<u32>(std::max(0, std::min(64, std::atoi(e))));
++		if (const char* e = std::getenv("RSX_AA_MAT_DW_TAIL")) r.mat_dw_tail = static_cast<u32>(std::max(0, std::min(1024, std::atoi(e))));
 +			if (const char* e = std::getenv("R2_UPS_LOG")) r.passlog = std::max(0, std::atoi(e));
 +			if (const char* e = std::getenv("RSX_AA_LINK")) r.link = std::atoi(e) != 0;
 +			if (const char* e = std::getenv("RSX_AA_LINK_JITTER")) r.link_jit = std::max(0, std::min(2, std::atoi(e)));
@@ -42323,7 +42329,7 @@ index 0000000..f27dc32
 +		float use_jx = 0.f, use_jy = 0.f; // the jitter baked into the current draw (latched or this frame's)
 +		u32 stat_lat_scale = 0, stat_lat_jit = 0, stat_lat_skip = 0, diag_lat = 0;
 +		u32 lat_skip_run = 0;           // consecutive upscaler runs the latch skipped
-+	} g_r2;
++	} g_r2;
 +
 +	void frame_boundary();
 +
@@ -42332,9 +42338,14 @@ index 0000000..f27dc32
 +	bool mat_run(bool log)
 +	{
 +		auto& st = g_r2;
-+		if (!(st.run_scene && st.run_draws >= 8 && !st.run_dw)) return false;
++		const u32 tail = r2cfg().mat_dw_tail;
++		if (!(st.run_scene && st.run_draws >= 8 && (!st.run_dw || (tail && u64(st.run_dw) * tail <= st.run_draws)))) return false;
 +		const u32 r = r2cfg().mat_ratio;
-+		if (!r || static_cast<u64>(st.win_ndw) * r >= st.win_dw) return true;
++		// With a depth-writing tail, win_ndw restarted at it: count this run's own non-writing draws against the
++		// depth-writing scene draws before the run
++		const u32 ndw = st.run_dw ? st.run_draws - st.run_dw : st.win_ndw;
++		const u32 dwb = st.win_dw - std::min(st.win_dw, st.run_dw);
++		if (!r || static_cast<u64>(ndw) * r >= dwb) return true;
 +		if (log && st.diag_mat < 8)
 +		{
 +			st.diag_mat++;
