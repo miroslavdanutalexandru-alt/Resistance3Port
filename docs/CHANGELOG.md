@@ -5,6 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
+- **Game language works on every disc** (issue #59, thanks Haldrey2000): the US disc only lets the game use English, French or Spanish and silently switched any other language (e.g. Italian) back to English, although every language's text is on the disc. The port now skips that check, so the launcher's *Game language* (or Windows' language on *Auto*) is used on any disc. `R3_LANG_ANY_SKU=0` = old.
 - **Fixed DLSS / frame generation ghosting at reduced render scale**: with a render scale below 100% (e.g. DLSS Performance), the upscaler never recognised the end of the scene (the gun's few depth-writing draws at the end of the material pass hid it), so DLSS threw its history away every frame, jitter stayed off, and the HUD and post effects were drawn at the low resolution too. Now the history is kept (0 resets in the benchmark, every frame jittered) with frame generation on or off. Measured: the game's motion vectors and camera match the real image motion within 1-2 px. The frame rate can be a little lower than before, because DLSS and the full-resolution HUD / effects now really run every frame. `RSX_AA_MAT_DW_TAIL=0` = old.
 - **Taskbar progress**: while the launcher builds shaders or the HD UI pack, its taskbar button shows the progress too, so you can see it from another window.
 - **Bug reports include launcher settings**: the "Make bug report" zip now also has settings.ini, so I can see every launcher option you picked.

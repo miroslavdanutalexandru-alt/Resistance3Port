@@ -1709,6 +1709,20 @@
      "        if (__builtin_expect(g_r3nv_on, 0)) r3nv_run(ctx, 0, (uint32_t)R_28, 0);   /* R3: native renderer, run end marker */"
     ]
    }
+  ],
+  "func_007F0B80": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_007F0B80(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int r3_lang_any_sku(void);   /* R3: skip the per-disc language whitelist (stubs.cpp, R3_LANG_ANY_SKU) */",
+     "void func_007F0B80(ppu_context* ctx) {",
+     "        if (r3_lang_any_sku()) return;"
+    ]
+   }
   ]
  },
  "preamble": [],

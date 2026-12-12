@@ -3622,6 +3622,22 @@ static void hle_r3_kb_read(ppu_context* ctx)
     ctx->gpr[3] = 0;
 }
 
+/* func_007F0B80 (boot): the game's per-disc language whitelist. On a US disc (BCUS) it keeps only English,
+ * French and Spanish and turns any other system language into English (BCJS: Japanese / English, BCAS:
+ * English / Korean), although every disc carries the text and speech of all its languages. With
+ * R3_LANG_ANY_SKU on (default) the hook skips it, so the language picked in the launcher (PS3_LANG) is
+ * used whatever the disc's region; 0 = the game's own whitelist. */
+extern "C" int r3_lang_any_sku(void)
+{
+    static int s = -1;
+    if (s < 0) {
+        const char* e = getenv("R3_LANG_ANY_SKU");
+        s = !(e && e[0] == '0');
+        fprintf(stderr, "[lang] disc language whitelist %s (R3_LANG_ANY_SKU)\n", s ? "skipped" : "kept");
+    }
+    return s;
+}
+
 extern "C" void cellUserInfo_register_select(void);   /* libs/system/cellUserInfo.c */
 extern "C" void ps3_prof_start_sampler(void);   /* ppu_loader.cpp, PPU_PROF_SAMPLE */
 extern "C" void r3_spin_relax(void);
