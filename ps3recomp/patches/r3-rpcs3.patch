@@ -30457,10 +30457,10 @@ index 0000000..2a4aabb
 +#endif
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
 new file mode 100644
-index 0000000..ed36cde
+index 0000000..9923f78
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Gfx.cpp
-@@ -0,0 +1,3504 @@
+@@ -0,0 +1,3538 @@
 +// R2PORT: optional graphics-quality upgrades for the Resistance ports (see VKR2Gfx.h for the switches).
 +//
 +// Per-surface resolution: RPCS3 already supports surfaces of different resolution scales side by side (the
@@ -32081,14 +32081,27 @@ index 0000000..ed36cde
 +	const auto& c = gxcfg();
 +	if (c.ao_mode != r2cacao::AO_CACAO && c.ao_mode != r2cacao::AO_OFF) [[likely]] return;
 +	auto& st = g_gx;
++	static const bool s_dg = [] { const char* e = std::getenv("R3_AO_CHAIN_DIAG"); return e && *e == '1'; }();
++	static u32 s_dgn = 0, s_dgb = 0, s_dgr = 0;
 +	if (st.ch_cur.frame != st.frame)
 +	{
 +		// frame boundary: the chain seen in the previous frame is the one the material pass reads now
 +		const auto& cur = st.ch_cur;
++		if (s_dg && (cur.last_out || cur.final_addr) && s_dgn++ < 400)
++			gxlog("AODIAG boundary f=%u cur.f=%u last=0x%08x final=0x%08x depth=0x%08x %ux%u stable=%u prev.final=0x%08x", st.frame, cur.frame,
++				cur.last_out, cur.final_addr, cur.depth, cur.gw, cur.gh, st.ch_stable, st.ch_prev.final_addr);
 +		const bool full = cur.frame && cur.frame + 1 == st.frame && cur.final_addr && cur.depth && cur.gw >= 64 && cur.gh >= 64;
 +		const bool same = full && st.ch_prev.final_addr && st.ch_prev.depth == cur.depth && st.ch_prev.gw == cur.gw && st.ch_prev.gh == cur.gh;
-+		st.ch_stable = full ? (same ? std::min(st.ch_stable + 1, 1000u) : 1u) : 0u;
-+		st.ch_prev = full ? cur : gx_state::ao_chain{};
++		// the frame counter can tick twice per game frame (two display binds, e.g. at 60 fps): a tick without any chain
++		// draw keeps the chain learned before it (a few in a row only), or the chain is never seen 3 times in a row
++		static u32 s_gap = 0;
++		const bool gap = !cur.last_out && !cur.final_addr && st.ch_stable && st.ch_prev.final_addr && ++s_gap <= 3;
++		if (!gap)
++		{
++			s_gap = 0;
++			st.ch_stable = full ? (same ? std::min(st.ch_stable + 1, 1000u) : 1u) : 0u;
++			st.ch_prev = full ? cur : gx_state::ao_chain{};
++		}
 +		st.ch_cur = {};
 +		st.ch_cur.frame = st.frame;
 +		if (st.ch_stable == 3 && !st.ch_announced)
@@ -32123,6 +32136,18 @@ index 0000000..ed36cde
 +			from_b8 = true;
 +			chained |= st.ch_cur.last_out && taddr[i] == st.ch_cur.last_out;
 +		}
++		if (s_dg && s_dgb++ < 1500)
++		{
++			char tb[400]; int o = 0;
++			for (u32 i = 0; i < tn && o < 360; ++i)
++			{
++				auto* s = res()->surface_cache.get_surface_at(taddr[i]);
++				o += std::snprintf(tb + o, sizeof(tb) - o, " %08x/%02x%s", taddr[i], tfmt[i], s ? (s->is_depth_surface() ? "D" : "C") : "");
++			}
++			tb[o] = 0;
++			gxlog("AODIAG b8 f=%u out=0x%08x %ux%u chained=%d last=0x%08x tex:%s", st.frame, out, L.width, L.height, chained, st.ch_cur.last_out, tb);
++		}
++		if (!from_b8 && s_dg && s_dgb < 1500) gxlog("AODIAG   (b8 target without a b8 texture)");
 +		if (!from_b8) return;
 +		for (u32 i = 0; i < tn; ++i)
 +		{
@@ -32139,6 +32164,15 @@ index 0000000..ed36cde
 +		return;
 +	}
 +
++	if (s_dg && s_dgr < 600)
++		for (u32 i = 0; i < tn; ++i)
++			if (tfmt[i] == CELL_GCM_TEXTURE_B8 && (taddr[i] == st.ch_prev.final_addr || taddr[i] == st.ch_cur.final_addr || taddr[i] == st.ch_cur.last_out))
++			{
++				++s_dgr;
++				gxlog("AODIAG read f=%u tex=0x%08x fmt=%d rt=0x%08x %ux%u stable=%u done=%u", st.frame, taddr[i], static_cast<int>(L.color_format),
++					L.color_addresses[0], L.width, L.height, st.ch_stable, st.ch_done_frame);
++				break;
++			}
 +	if (st.ch_stable < 3 || st.ch_done_frame == st.frame) return;
 +	// normally the chain of the previous frame; the current one if the frame counter's boundary (display binds) fell
 +	// between the chain and this pass
