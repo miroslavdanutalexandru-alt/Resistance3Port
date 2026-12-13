@@ -8,7 +8,7 @@ A PC version of the PS3 game *Resistance 3*, made by translating the game's own 
 
 > **No game files are distributed**, in this repository or in the installer. You need your own copy of the game. Setup builds the game on your PC from that copy, and the result never leaves your PC. ([What the repository contains](docs/TECHNICAL.md#what-the-repository-contains))
 
-**Latest version: 0.4.1-beta** — what's new: [docs/CHANGELOG.md](docs/CHANGELOG.md).
+**Latest version: 0.4.2-beta** — what's new: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## What you need
 

@@ -3,7 +3,9 @@
 Short, plain-language list of what changed in each release. The full technical notes (with every switch name and
 measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
-## Next release
+## 0.4.2-beta
+
+Every game language on every disc, sharper DLSS at reduced render scale, no more slow motion at high frame-rate targets, and new launcher extras.
 
 - **Fewer false antivirus alarms**: the small helper that fixes files dated in the future before a build (zip time zones) was a PowerShell script, and Kaspersky's heuristics took it for a malware trick (it changes file times), which also flagged the release zip on VirusTotal and in RecompLauncher. It is now a CMake script (`tools\fix_timestamps.cmake`) doing exactly the same.
 - **Skipping the shader preload no longer looks frozen**: a click / Esc / Space on the shader screen stopped compiling but not the loading step before it, so the screen stood still for ~18 s while the rest of the cache loaded. The skip now stops loading too and the game goes on in under a second; skipped shaders build on demand in play, as before. `R2_PRELOAD_SKIP_LOAD=0` = old.
