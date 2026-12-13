@@ -1723,6 +1723,60 @@
      "        if (r3_lang_any_sku()) return;"
     ]
    }
+  ],
+  "func_00346F80": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00346F80(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_fb_bootscreen(uint32_t obj);   /* R3 fast boot: skip the boot plates (r3_pcextra.cpp) */",
+     "static void func_00346F80_body(ppu_context* ctx);",
+     "void func_00346F80(ppu_context* ctx) {",
+     "        r3_fb_bootscreen((uint32_t)ctx->gpr[3]);",
+     "        func_00346F80_body(ctx);",
+     "}",
+     "static void func_00346F80_body(ppu_context* ctx) {"
+    ]
+   }
+  ],
+  "func_00348494": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00348494(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" int r3_fb_plate_event_drop(uint32_t obj, uint32_t ev);   /* R3 fast boot: late events of skipped plates (r3_pcextra.cpp) */",
+     "static void func_00348494_body(ppu_context* ctx);",
+     "void func_00348494(ppu_context* ctx) {",
+     "        if (r3_fb_plate_event_drop((uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4])) return;",
+     "        func_00348494_body(ctx);",
+     "}",
+     "static void func_00348494_body(ppu_context* ctx) {"
+    ]
+   }
+  ],
+  "func_0034CB54": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0034CB54(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_fb_lobby_start(uint32_t obj);   /* R3 fast boot: direct start level / checkpoint (r3_pcextra.cpp) */",
+     "static void func_0034CB54_body(ppu_context* ctx);",
+     "void func_0034CB54(ppu_context* ctx) {",
+     "        r3_fb_lobby_start((uint32_t)ctx->gpr[3]);",
+     "        func_0034CB54_body(ctx);",
+     "}",
+     "static void func_0034CB54_body(ppu_context* ctx) {"
+    ]
+   }
   ]
  },
  "preamble": [],

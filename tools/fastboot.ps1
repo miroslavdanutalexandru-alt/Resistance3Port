@@ -10,7 +10,9 @@
 # -GameDir  the installed game folder: game\EBOOT.elf, gamefiles, gamedata (saves), settings.bat (default: this
 #           repo if it has game\EBOOT.elf, else the main git worktree). The game runs in this folder.
 # -Seconds  wait up to N s for gameplay (the "[fastboot] gameplay" log line) and print the boot time; 0 = don't wait.
-# -Cutscenes  also skip story movies (PORT_FAST_BOOT_CUTSCENES=1).
+# -Cutscenes  also skip story movies (PORT_FAST_BOOT_CUTSCENES=1). Direct starts (haven:1, haven:4, lv...) skip
+#           them by default; -Env @{PORT_FAST_BOOT_CUTSCENES='0'} keeps them. Fast boot also skips the boot
+#           disclaimer / install plates (PORT_FAST_BOOT_PLATES=0 shows them).
 # -Bench N  benchmark: R3_BENCH=1 measures N s once gameplay has run -Settle s (default 10), story movies skipped,
 #           runs in the background, quits; waits for it and prints the logs\bench\bench_history.csv row (no menu script).
 # -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset), for A/B tests.
@@ -65,8 +67,8 @@ if ($List -or -not $Level) { if (-not $Level -and -not $List) { Write-Host 'Give
 $name = ($Level -split '[/\\]')[-1].ToLower()
 if (-not $Named.Contains($name)) {
     $a, $b = $name -split ':', 2
-    $ok = ($a -match '^[1-5]$' -or $Cities -contains $a) -and (-not $b -or $b -match '^[1-9]\d*$')
-    if (-not $ok) { throw "unknown level '$Level': a level name above, or <location 1-5|name>[:<checkpoint>]" }
+    $ok = ($name -match '^lv\d+(:\d+)?$') -or (($a -match '^[1-5]$' -or $Cities -contains $a) -and (-not $b -or $b -match '^[1-9]\d*$'))
+    if (-not $ok) { throw "unknown level '$Level': a level name above, <location 1-5|name>[:<checkpoint>] or lv<level 0-10>[:<checkpoint 0-based>]" }
 }
 if (-not (Test-Path $Exe)) { throw "no game executable at $Exe (build first, or give -Exe)" }
 $Exe = (Resolve-Path $Exe).Path

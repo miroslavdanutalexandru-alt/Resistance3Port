@@ -3,6 +3,10 @@
 Short, plain-language list of what changed in each release. The full technical notes (with every switch name and
 measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
+## Next release
+
+- **Developer fast boot goes straight to the chosen level (testing tool)**: `tools\fastboot.ps1 -Level haven:4` (or `lv<level>[:<checkpoint>]`) used to load the level the save was in when the save sat elsewhere, and sat through the boot disclaimers and every story movie. It now always starts the chosen level (the campaign lobby start is set like Load Level does), skips the boot disclaimer / install screens and, for direct starts, story movies: gameplay in ~40 s instead of ~110 s. Only active with `PORT_FAST_BOOT` / `PORT_BOOT_LEVEL`; `PORT_FAST_BOOT_PLATES=0` / `PORT_FAST_BOOT_CUTSCENES=0` = old.
+
 ## 0.4.2-beta
 
 Every game language on every disc, sharper DLSS at reduced render scale, no more slow motion at high frame-rate targets, and new launcher extras.

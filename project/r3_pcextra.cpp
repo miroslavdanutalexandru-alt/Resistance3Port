@@ -1636,6 +1636,52 @@ static void fb_direct_poke(void)
     *(volatile uint32_t*)(vm_base + 0x00F1D594u) = _byteswap_ulong((uint32_t)s_fb_dlevel);
     *(volatile uint32_t*)(vm_base + 0x010F3DF4u) = _byteswap_ulong((uint32_t)s_fb_dcp);
 }
+static inline uint32_t fb_rd32(uint32_t a) { return _byteswap_ulong(*(volatile uint32_t*)(vm_base + a)); }
+static inline void fb_wr32(uint32_t a, uint32_t v) { *(volatile uint32_t*)(vm_base + a) = _byteswap_ulong(v); }
+/* fast boot on (PORT_FAST_BOOT / PORT_BOOT_LEVEL), read once: the boot screen runs before ui_tick's init_once */
+static bool fb_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char* fb = getenv("PORT_FAST_BOOT"); const char* lv = getenv("PORT_BOOT_LEVEL");
+        const char* sp = getenv("PORT_FAST_BOOT_PLATES");
+        on = ((fb && *fb && *fb != '0') || (lv && *lv)) && !(sp && *sp == '0');
+    }
+    return on != 0;
+}
+/* The boot screen (.opd FUN_00346f80, state in obj+0x7c): state 0xF shows a plate (the "intro" disclaimer
+ * cards, "installPrompt", ...) and waits for its Flash event (FUN_00348494), which moves on to obj+0x80.
+ * Fast boot moves on at once; "needSpace" (target state 1) is kept. */
+extern "C" void r3_fb_bootscreen(uint32_t obj)
+{
+    if (!vm_base || !obj || !fb_on()) return;
+    if (fb_rd32(obj + 0x7C) != 0xF) return;
+    const uint32_t to = fb_rd32(obj + 0x80);
+    if (to < 2 || to > 3) return;
+    static int logged = 0;
+    if (logged++ < 4) LOG("fast boot: boot plate skipped at %.1f s (to state %u)", proc_uptime_s(), to);
+    fb_wr32(obj + 0x7C, to);
+}
+/* the plate events of skipped plates arrive late: only state 0xF takes them, or they would rewind the boot */
+extern "C" int r3_fb_plate_event_drop(uint32_t obj, uint32_t ev)
+{
+    if (!vm_base || !obj || !fb_on()) return 0;
+    return ev == fb_rd32(0x01149010u) && fb_rd32(obj + 0x7C) != 0xF;
+}
+/* Campaign lobby start (FUN_0034cb54): with obj+0x87 clear it takes the level from the save (FUN_001b9418),
+ * so Continue went to the save's level. Direct start sets the level / checkpoint like Load Level does. */
+extern "C" void r3_fb_lobby_start(uint32_t obj)
+{
+    if (!vm_base || !obj || s_fb_direct != 1) return;
+    const bool fresh = s_fb_dlevel == 0 && s_fb_dcp == 0;
+    vm_base[obj + 0x87] = 1;
+    vm_base[obj + 0x89] = fresh ? 1 : 0;      /* level 0 checkpoint 0 = New Game (FUN_001bdd50) */
+    fb_wr32(obj + 0x90, (uint32_t)s_fb_dlevel);
+    fb_wr32(obj + 0x94, (uint32_t)s_fb_dcp);
+    fb_direct_poke();
+    s_fb_direct = 2;
+    LOG("fast boot: lobby start forced to level %d checkpoint %d at %.1f s", s_fb_dlevel, s_fb_dcp, proc_uptime_s());
+}
 static void fb_press(uint32_t b, ULONGLONG now)
 {
     g_pad_inj_sticks = 0x80808080u; g_pad_inj_clear = 0; g_pad_inj_btn = b; g_pad_inj_until = now + 150;
@@ -1724,6 +1770,7 @@ static void init_once(void)
           if (port_fastboot_direct(s_fb_city, s_fb_cp, &s_fb_dlevel, &s_fb_dcp)) s_fb_direct = 1;
       }
       if (tr && *tr && *tr != '0') s_fb_trace = 2;
+      if (s_fb_direct && !(fc && *fc)) s_fb_cut = 1;   /* direct start: story movies skipped unless =0 */
       if (s_fb_cut) { s_cut_skip = 1; s_cut_skip_all = 1; LOG("fast boot: story movies are skipped (PORT_FAST_BOOT_CUTSCENES=1)"); } }
     LOG("extras: F9 / PC menu -> More PC Options; photo mode %s (F7); cutscene skip %s (unwatched movies %s); crosshair %d; pause on pad loss %s",
         s_photo_allowed ? "on" : "off", s_cut_skip ? "on" : "off", s_cut_skip_all ? "on" : "off", s_crosshair, s_disc_pause_on ? "on" : "off");

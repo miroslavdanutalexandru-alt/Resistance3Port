@@ -9,13 +9,16 @@
  *                               Graterford, New York) or its name, checkpoint 1-based in the Load Level list.
  *                               Set PORT_CHEAT_UNLOCK=1 so every location is selectable (nothing is saved).
  *                               Locations / checkpoints with a known level (port_fastboot_direct_map) take a
- *                               shortcut: at the Campaign menu the port sets the level / checkpoint the
- *                               campaign lobby starts (FUN_0034cc78 reads DAT_00f1d594 / DAT_010f3df4 and calls
- *                               FUN_0034cb54 -> FUN_001bdf84(level, checkpoint)) and picks Continue, skipping the
- *                               map, checkpoint and difficulty pages (~13 s). Calling FUN_001bdf84 at the title
- *                               does nothing: it needs the lobby's session. Level 0 checkpoint 0 = a new campaign
- *                               (the opening movie: add PORT_FAST_BOOT_CUTSCENES=1). lv<n>[:<c>] starts level n
+ *                               shortcut: at the Campaign menu the port picks Continue, and its hook on the
+ *                               campaign lobby start (FUN_0034cb54, r3_fb_lobby_start) sets the level /
+ *                               checkpoint like Load Level does (obj+0x87/0x89/0x90/0x94), so the start no
+ *                               longer depends on where the save is. That skips the map, checkpoint and
+ *                               difficulty pages. Calling FUN_001bdf84 at the title does nothing: it needs the
+ *                               lobby's session. Level 0 checkpoint 0 = a new campaign. Direct starts skip
+ *                               story movies unless PORT_FAST_BOOT_CUTSCENES=0. lv<n>[:<c>] starts level n
  *                               (0-10) at checkpoint c (0-based) that way. Needs a save with Continue.
+ *   PORT_FAST_BOOT_PLATES=0     show the boot disclaimer / install plates (fast boot skips them: hooks on the
+ *                               boot screen FUN_00346f80 and its plate event FUN_00348494).
  *   PORT_FAST_BOOT_MENUS=1      always drive the menus (no direct start).
  *   PORT_BOOT_DIFFICULTY=<d>    with PORT_BOOT_LEVEL: casual / normal / hard / superhuman instead of Normal.
  * Once the player is in control, "[fastboot] gameplay ..." is printed (r3_pcextra.cpp). */
