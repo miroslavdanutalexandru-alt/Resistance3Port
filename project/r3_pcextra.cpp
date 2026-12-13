@@ -487,6 +487,17 @@ static void file_open_cb(int slot, const char* path)
 }
 static void movie_ended(void)
 {
+    /* R2 port fix: a skip pulse (80 ms of Start) still running when the movie closes reached the first
+     * gameplay frames as a Start press and opened the pause menu. Drop it and hold Start released for
+     * 300 ms. PORT_SKIP_END_CLEAR=0: old behaviour. */
+    static int end_clear = -1;
+    if (end_clear < 0) { const char* e = getenv("PORT_SKIP_END_CLEAR"); end_clear = (e && *e) ? atoi(e) != 0 : 1; }
+    const ULONGLONG now = GetTickCount64();
+    if (end_clear && s_skip_armed_until && now < s_skip_armed_until + 2000) {
+        g_pad_inj_btn = 0u; g_pad_inj_clear = 0x0008u /* START */;
+        g_pad_inj_sticks = 0x80808080u; g_pad_inj_until = now + 300;
+        LOG("movie skip: movie closed, Start held released for 300 ms (no pause press in play)");
+    }
     if (s_skip_mech || s_skip_armed_until) LOG("movie closed: ended by %s", skip_mech_name(s_skip_mech));
     else LOG("movie closed");
     s_skip_mech = 0; s_skip_armed_until = 0;
