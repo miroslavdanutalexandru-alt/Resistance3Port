@@ -71180,7 +71180,7 @@ index 0000000..e4c59a4
 +	return exec_pos - published_get - 1u < 0x100000u ? exec_pos : 0u;
 +}
 diff --git a/rpcs3/Emu/RSX/rsx_cache.h b/rpcs3/Emu/RSX/rsx_cache.h
-index 18681e2..e0b1de3 100644
+index 18681e2..444a95b 100644
 --- a/rpcs3/Emu/RSX/rsx_cache.h
 +++ b/rpcs3/Emu/RSX/rsx_cache.h
 @@ -13,6 +13,22 @@
@@ -71206,7 +71206,7 @@ index 18681e2..e0b1de3 100644
  
  #include "util/sysinfo.hpp"
  #include "util/fnv_hash.hpp"
-@@ -74,13 +90,31 @@ namespace rsx
+@@ -74,25 +90,68 @@ namespace rsx
  
  		backend_storage& m_storage;
  
@@ -71238,8 +71238,17 @@ index 18681e2..e0b1de3 100644
 +		    shader_loading_dialog* dlg, std::vector<std::string>& names)
  		{
  			atomic_t<u32> processed(0);
++			// R2PORT: a skip also stops the load step. Its workers used to read and decompile every remaining entry
++			// (~20 s for 12000) while the screen no longer updated, so the skip looked like a freeze. The entries not
++			// loaded build on demand in play. R2_PRELOAD_SKIP_LOAD=0: the load step always finishes (old).
++			static const bool skip_load = [] { const char* e = std::getenv("R2_PRELOAD_SKIP_LOAD"); return !(e && e[0] == '0'); }();
  
-@@ -92,7 +126,28 @@ namespace rsx
+ 			std::function<void(u32)> shader_load_worker = [&](u32 stop_at)
+ 			{
+ 				u32 pos;
+ 				// Processed is incremented before work starts in order to avoid two workers working on the same shader
+-				while (((pos = processed++) < stop_at) && !Emu.IsStopped())
++				while (((pos = processed++) < stop_at) && !Emu.IsStopped() && !(skip_load && dlg->skip_requested()))
  				{
  					fs::dir_entry tmp = entries[pos];
  
@@ -71268,7 +71277,7 @@ index 18681e2..e0b1de3 100644
  					fs::file f(filename);
  
  					if (!f)
-@@ -108,8 +163,23 @@ namespace rsx
+@@ -108,8 +167,23 @@ namespace rsx
  						continue;
  					}
  
@@ -71293,7 +71302,7 @@ index 18681e2..e0b1de3 100644
  
  					auto entry = unpack(pdata);
  
-@@ -120,7 +190,9 @@ namespace rsx
+@@ -120,7 +194,9 @@ namespace rsx
  
  					m_storage.preload_programs(nullptr, std::get<1>(entry), std::get<2>(entry));
  
@@ -71304,7 +71313,7 @@ index 18681e2..e0b1de3 100644
  				}
  				// Do not account for an extra shader that was never processed
  				processed--;
-@@ -129,18 +201,76 @@ namespace rsx
+@@ -129,18 +205,76 @@ namespace rsx
  			await_workers(nb_workers, 0, shader_load_worker, processed, entry_count, dlg);
  		}
  
@@ -71383,7 +71392,7 @@ index 18681e2..e0b1de3 100644
  					m_storage.add_pipeline_entry(std::get<1>(entry), std::get<2>(entry), std::get<0>(entry), std::forward<Args>(args)...);
  				}
  				// Do not account for an extra shader that was never processed
-@@ -148,6 +278,8 @@ namespace rsx
+@@ -148,6 +282,8 @@ namespace rsx
  			};
  
  			await_workers(nb_workers, 1, shader_comp_worker, processed, entry_count, dlg, skip_after);
@@ -71392,7 +71401,7 @@ index 18681e2..e0b1de3 100644
  		}
  
  		void await_workers(uint nb_workers, u8 step, std::function<void(u32)>& worker, atomic_t<u32>& processed, u32 entry_count, shader_loading_dialog* dlg,
-@@ -185,7 +317,7 @@ namespace rsx
+@@ -185,7 +321,7 @@ namespace rsx
  					}
  
  					update_skip(now);
@@ -71401,7 +71410,7 @@ index 18681e2..e0b1de3 100644
  			}
  			else
  			{
-@@ -196,7 +328,7 @@ namespace rsx
+@@ -196,7 +332,7 @@ namespace rsx
  
  				u32 current_progress = 0;
  				u32 last_update_progress = 0;
@@ -71410,7 +71419,7 @@ index 18681e2..e0b1de3 100644
  				{
  					thread_ctrl::wait_for(16'000); // Around 60fps should be good enough
  
-@@ -215,13 +347,60 @@ namespace rsx
+@@ -215,13 +351,60 @@ namespace rsx
  				}
  			}
  
@@ -71472,7 +71481,7 @@ index 18681e2..e0b1de3 100644
  
  		shaders_cache(backend_storage& storage, std::string pipeline_class, std::string version_prefix_str = "v1")
  			: version_prefix(std::move(version_prefix_str))
-@@ -247,13 +426,22 @@ namespace rsx
+@@ -247,13 +430,22 @@ namespace rsx
  
  			std::string directory_path = root_path + "/pipelines/" + pipeline_class_name + "/" + version_prefix;
  
@@ -71496,7 +71505,7 @@ index 18681e2..e0b1de3 100644
  			}
  
  			std::vector<fs::dir_entry> entries;
-@@ -266,12 +454,61 @@ namespace rsx
+@@ -266,12 +458,61 @@ namespace rsx
  				entries.push_back(tmp);
  			}
  
@@ -71559,7 +71568,7 @@ index 18681e2..e0b1de3 100644
  
  			// Progress dialog
  			std::unique_ptr<shader_loading_dialog> fallback_dlg;
-@@ -293,20 +530,129 @@ namespace rsx
+@@ -293,20 +534,129 @@ namespace rsx
  				: steady_clock::time_point::max();
  
  			// Preload everything needed to compile the shaders
@@ -71692,7 +71701,7 @@ index 18681e2..e0b1de3 100644
  		void store(const pipeline_storage_type &pipeline, const RSXVertexProgram &vp, const RSXFragmentProgram &fp)
  		{
  			if (root_path.empty())
-@@ -337,6 +683,16 @@ namespace rsx
+@@ -337,6 +687,16 @@ namespace rsx
  				fs::write_file(vp_name, fs::rewrite, vp.data);
  			}
  
@@ -71709,7 +71718,7 @@ index 18681e2..e0b1de3 100644
  			const u32 state_params[] =
  			{
  				data.vp_ctrl0,
-@@ -356,9 +712,7 @@ namespace rsx
+@@ -356,9 +716,7 @@ namespace rsx
  			};
  			const usz state_hash = rpcs3::hash_array(state_params);
  
@@ -71720,7 +71729,7 @@ index 18681e2..e0b1de3 100644
  		}
  
  		RSXVertexProgram load_vp_raw(u64 program_hash) const
-@@ -428,6 +782,7 @@ namespace rsx
+@@ -428,6 +786,7 @@ namespace rsx
  			fp.texture_state.multisampled_textures = data.fp_multisampled_textures;
  			fp.texcoord_control_mask = data.fp_texcoord_control;
  			fp.two_sided_lighting = !!(data.fp_lighting_flags & 0x1);
@@ -71728,7 +71737,7 @@ index 18681e2..e0b1de3 100644
  			fp.mrt_buffers_count = data.fp_mrt_count;
  
  			return result;
-@@ -471,7 +826,7 @@ namespace rsx
+@@ -471,7 +830,7 @@ namespace rsx
  			data_block.fp_ctrl = fp.ctrl;
  			data_block.fp_texture_dimensions = fp.texture_state.texture_dimensions;
  			data_block.fp_texcoord_control = fp.texcoord_control_mask;
