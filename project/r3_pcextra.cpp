@@ -606,7 +606,9 @@ static DWORD WINAPI discord_thread(LPVOID)
 struct BenchStep { double at; uint32_t btn; };
 static std::vector<BenchStep> s_bench_steps;
 static int s_bench = 0, s_bench_step = 0, s_bench_state = 0;   /* 0 script, 1 measuring, 2 done, 3 screenshots after the measurement, 4 waiting for the last PNG */
-static double s_bench_t0 = 0, s_bench_m0 = 0, s_bench_secs = 60;
+static double s_bench_t0 = 0, s_bench_m0 = 0, s_bench_secs = 60, s_bench_settle = 10;
+static int s_fb = 0;                     /* see init_once: developer fast boot */
+static volatile double s_fb_play = 0;    /* when "[fastboot] gameplay" was printed (now_s) */
 static double s_last_frame = 0;
 static uint32_t btn_named(const std::string& n)
 {
@@ -773,6 +775,10 @@ static void bench_tick(HWND game)
         return;
     }
     const double t = now_s() - s_bench_t0;
+    if (s_bench_state == 0 && s_fb) {        /* fast boot reaches the level itself: measure BENCH_SETTLE s after gameplay starts */
+        if (s_fb_play <= 0 || now_s() - s_fb_play < s_bench_settle) return;
+        s_bench_step = (int)s_bench_steps.size();
+    }
     if (s_bench_state == 0) {
         while (s_bench_step < (int)s_bench_steps.size() && t >= s_bench_steps[s_bench_step].at) {
             const BenchStep& st = s_bench_steps[s_bench_step++];
@@ -1589,7 +1595,7 @@ static void crosshair_tick(int show)
 static int s_init = 0, s_disc_paused = 0, s_photo_ov = 0, s_photo_hide = 0;
 /* developer fast boot (port_fastboot.h): s_fb = PORT_FAST_BOOT or PORT_BOOT_LEVEL (prints when gameplay
  * starts), s_fb_cut = PORT_FAST_BOOT_CUTSCENES (every story movie is skipped as if Space were held) */
-static int s_fb = 0, s_fb_cut = 0;
+static int s_fb_cut = 0;
 static double proc_uptime_s(void)
 {
     FILETIME c, e, k, u; GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
@@ -1620,6 +1626,16 @@ extern "C" void r3_fb_invoke(uint32_t menu, const char* name, int nargs)
  * (Invoke names above) or, inside the Load Level pages that have none, for a fixed settle time. */
 static int s_fb_city = 0, s_fb_cp = 0, s_fb_step = 0;
 static ULONGLONG s_fb_next = 0;
+/* direct start (port_fastboot_direct): 1 = waiting for the title, 2 = done */
+static volatile int s_fb_direct = 0;
+static int s_fb_dlevel = 0, s_fb_dcp = 0;
+/* the campaign lobby (FUN_0034cc78) starts the level in these (FUN_0034cb54 -> FUN_001bdf84(level, checkpoint)) */
+static void fb_direct_poke(void)
+{
+    if (!vm_base) return;
+    *(volatile uint32_t*)(vm_base + 0x00F1D594u) = _byteswap_ulong((uint32_t)s_fb_dlevel);
+    *(volatile uint32_t*)(vm_base + 0x010F3DF4u) = _byteswap_ulong((uint32_t)s_fb_dcp);
+}
 static void fb_press(uint32_t b, ULONGLONG now)
 {
     g_pad_inj_sticks = 0x80808080u; g_pad_inj_clear = 0; g_pad_inj_btn = b; g_pad_inj_until = now + 150;
@@ -1640,7 +1656,7 @@ static void fb_drive_tick(ULONGLONG now)
         if (s_fb_seen_main) { go(2, 1000); break; }
         fb_press(START, now); s_fb_next = now + 1500; break;
     case 2:     /* main menu: Campaign is the first row */
-        if (s_fb_seen_campaign) { LOG("fast boot: campaign menu at %.1f s", proc_uptime_s()); go(3, 1500); break; }
+        if (s_fb_seen_campaign) { LOG("fast boot: campaign menu at %.1f s", proc_uptime_s()); go(s_fb_direct ? 20 : 3, 1500); break; }
         fb_press(CROSS, now); s_fb_next = now + 2000; break;
     case 3:     /* Continue -> Load Level (never Cross on Continue) */
         fb_press(DOWN, now); go(4, 900); break;
@@ -1665,6 +1681,17 @@ static void fb_drive_tick(ULONGLONG now)
         fb_press(CROSS, now);
         LOG("fast boot: level picked at %.1f s (location %d, checkpoint %d)", proc_uptime_s(), s_fb_city, s_fb_cp);
         s_fb_step = -1; break;
+    case 20:    /* direct start: Continue (the first row) with the level / checkpoint globals set */
+        fb_direct_poke();
+        fb_press(CROSS, now);
+        LOG("fast boot: direct start at %.1f s (level %d, checkpoint %d)", proc_uptime_s(), s_fb_dlevel, s_fb_dcp);
+        fprintf(stderr, "[fastboot] direct start at %.1f s: Continue with level %d checkpoint %d\n", proc_uptime_s(), s_fb_dlevel, s_fb_dcp);
+        fflush(stderr);
+        go(21, 0); sub = 0; break;
+    case 21:    /* until the level loads, the lobby keeps reading them */
+        fb_direct_poke();
+        if (s_fb_play > 0 || ++sub > 60 * 40) { s_fb_step = -1; break; }
+        s_fb_next = now + 16; break;
     }
 }
 /* R3_PHOTO_HIDE_HUD: 1 = enabled, 2 = enabled and photo mode on (VKR2FrameGen.cpp r2fg_photo_source) */
@@ -1683,6 +1710,7 @@ static void init_once(void)
     if (s_bench) {
         bench_parse();
         s_bench_secs = std::max(5.0, atof(envs("BENCH_SECONDS", "60").c_str()));
+        s_bench_settle = std::max(0.0, atof(envs("BENCH_SETTLE", "10").c_str()));
         s_bench_t0 = now_s() - proc_uptime_s();  /* the script is timed from process start */
         LOG("benchmark mode: %zu steps, then %.0f s", s_bench_steps.size(), s_bench_secs);
     }
@@ -1691,7 +1719,10 @@ static void init_once(void)
       s_fb = (fb && *fb && *fb != '0') || (lv && *lv);
       s_fb_cut = fc && *fc && *fc != '0';
       const char* tr = getenv("PORT_FAST_BOOT_TRACE");
-      if (port_fastboot_target(&s_fb_city, &s_fb_cp)) s_fb_trace = 1;
+      if (port_fastboot_target(&s_fb_city, &s_fb_cp)) {
+          s_fb_trace = 1;
+          if (port_fastboot_direct(s_fb_city, s_fb_cp, &s_fb_dlevel, &s_fb_dcp)) s_fb_direct = 1;
+      }
       if (tr && *tr && *tr != '0') s_fb_trace = 2;
       if (s_fb_cut) { s_cut_skip = 1; s_cut_skip_all = 1; LOG("fast boot: story movies are skipped (PORT_FAST_BOOT_CUTSCENES=1)"); } }
     LOG("extras: F9 / PC menu -> More PC Options; photo mode %s (F7); cutscene skip %s (unwatched movies %s); crosshair %d; pause on pad loss %s",
@@ -1850,7 +1881,7 @@ extern "C" void r2x_ui_tick(void* hwnd_, int focused, int other_prompt)
     if (s_fb && on_foot) {
         static int told = 0;
         if (!told) {
-            told = 1;
+            told = 1; s_fb_play = now_s();
             std::string lv; { std::lock_guard<std::mutex> g(s_lvl_mu); lv = s_level; }
             fprintf(stderr, "[fastboot] gameplay: level %s, %.1f s after start\n", lv.empty() ? "?" : lv.c_str(), proc_uptime_s());
             fflush(stderr);

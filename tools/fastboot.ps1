@@ -3,17 +3,22 @@
 #                      [-Cutscenes] [-KeepSaves] [-List]
 # -Level    a level name from the list printed below (haven_town_ridge), or <location>[:<checkpoint>] as in the
 #           game's Campaign > Load Level: location 1-5 or haven / stlouis / mtpleasant / graterford / newyork,
-#           checkpoint = row in that location's list (1 = first). The port presses through the menus for you.
+#           checkpoint = row in that location's list (1 = first). The port presses through the menus for you;
+#           haven:1, haven:4 and lv<level 0-10>[:<checkpoint 0-based>] skip the Load Level pages (Campaign >
+#           Continue with the level set, ~13 s faster; -Env @{PORT_FAST_BOOT_MENUS='1'} = the menus).
 # -Exe      the Resistance3.exe to run (default: build\Resistance3.exe next to this tools folder).
 # -GameDir  the installed game folder: game\EBOOT.elf, gamefiles, gamedata (saves), settings.bat (default: this
 #           repo if it has game\EBOOT.elf, else the main git worktree). The game runs in this folder.
 # -Seconds  wait up to N s for gameplay (the "[fastboot] gameplay" log line) and print the boot time; 0 = don't wait.
 # -Cutscenes  also skip story movies (PORT_FAST_BOOT_CUTSCENES=1).
+# -Bench N  benchmark: R3_BENCH=1 measures N s once gameplay has run -Settle s (default 10), story movies skipped,
+#           runs in the background, quits; waits for it and prints the logs\bench\bench_history.csv row (no menu script).
+# -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset), for A/B tests.
 # Saves: the savedata folder is copied first and put back by a watcher when the game exits (-KeepSaves: not).
 # Prints the game's PID. The game keeps running; close only that PID.
 # Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>, PORT_CHEAT_UNLOCK=1 (every location selectable, nothing saved).
 param([string]$Level = '', [string]$Exe = '', [int]$Seconds = 0, [string]$GameDir = '', [string]$Log = '',
-      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List)
+      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [hashtable]$Env = @{})
 
 $ErrorActionPreference = 'Stop'
 $ExeName = 'Resistance3.exe'
@@ -80,6 +85,11 @@ $envs['PORT_BOOT_LEVEL'] = $name
 $envs['PORT_CHEAT_UNLOCK'] = '1'
 $envs['PS3_ENTER_BUTTON'] = ''   # the menu driver presses Cross to accept
 $envs['PORT_FAST_BOOT_CUTSCENES'] = if ($Cutscenes) { '1' } else { '' }
+if ($Bench -gt 0) {
+    $envs['R3_BENCH'] = '1'; $envs['R3_BENCH_SECONDS'] = "$Bench"; $envs['R3_BENCH_SETTLE'] = "$Settle"
+    $envs['R2_BACKGROUND'] = 'run'; $envs['R3_PAD_DISCONNECT_PAUSE'] = '0'; $envs['PORT_FAST_BOOT_CUTSCENES'] = '1'
+}
+foreach ($k in $Env.Keys) { $envs[$k] = [string]$Env[$k] }   # -Env: last word ('' unsets)
 foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $(if ($envs[$k] -eq '') { $null } else { $envs[$k] }), 'Process') }
 
 New-Item -ItemType Directory -Force (Join-Path $GameDir 'logs') | Out-Null
@@ -108,6 +118,14 @@ if (-not $KeepSaves -and (Test-Path $bk)) {
          "robocopy '$bk' '$save' /MIR /NJH /NJS /NFL /NDL /NP | Out-Null; if (`$LASTEXITCODE -lt 8) { Remove-Item -Recurse -Force '$bk' }"
     Start-Process powershell -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $w -WindowStyle Hidden | Out-Null
     Write-Host "saves: copied to $bk, put back when PID $($game.ProcessId) exits"
+}
+if ($Bench -gt 0) {
+    $csv = Join-Path $GameDir 'logs\bench\bench_history.csv'
+    $rows = if (Test-Path $csv) { @(Get-Content $csv).Count } else { 0 }
+    Wait-Process -Id $game.ProcessId -Timeout ([Math]::Max(600, $Bench + 480)) -ErrorAction SilentlyContinue
+    if (Get-Process -Id $game.ProcessId -ErrorAction SilentlyContinue) { Write-Warning "still running after the time limit (see $Log)"; exit 1 }
+    if ((Test-Path $csv) -and @(Get-Content $csv).Count -gt $rows) { Write-Host ((Get-Content $csv | Select-Object -Last 1) + ('   ({0:N0} s)' -f ((Get-Date) - $t0).TotalSeconds)); exit 0 }
+    Write-Warning "no benchmark result (see $Log)"; exit 2
 }
 if ($Seconds -le 0) { exit 0 }
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
