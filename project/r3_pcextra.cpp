@@ -1682,6 +1682,34 @@ extern "C" void r3_fb_lobby_start(uint32_t obj)
     s_fb_direct = 2;
     LOG("fast boot: lobby start forced to level %d checkpoint %d at %.1f s", s_fb_dlevel, s_fb_dcp, proc_uptime_s());
 }
+/* PORT_BOOT_LEVEL without the menus: once the title is up, the campaign lobby (0x01143238) is opened from code
+ * as the main menu's "startCampaign" does (.opd FUN_0035b24c: lobby+0x58 = main menu 0x011431B0, vtable+0xC
+ * open), then its "continueGame" event handler (.opd FUN_0034d490) runs and r3_fb_lobby_start sets the level.
+ * Called at the start of every screen's base tick (.opd FUN_003573a0, PPU thread): returns the OPD to call with
+ * r3..r6 = a[0..3], or 0. If the lobby has not started the level 10 s after the title, the pad driver takes over. */
+static volatile int s_fb_codenav = 0, s_fb_nav = 0;
+static double s_fb_nav_t = 0;
+extern "C" uint32_t r3_fb_nav(uint32_t obj, uint32_t* a)
+{
+    if (!s_fb_codenav || s_fb_direct != 1 || !vm_base) return 0;
+    if (s_fb_nav == 0 && obj == 0x01142FD8u && s_fb_seen_title) {
+        s_fb_nav = 1; s_fb_nav_t = proc_uptime_s();
+        fb_wr32(0x01143238u + 0x58, 0x011431B0u);
+        a[0] = 0x01143238u; a[1] = 0;
+        LOG("fast boot: title at %.1f s, campaign lobby opened (no menus)", s_fb_nav_t);
+        return fb_rd32(fb_rd32(0x01143238u) + 0xC);
+    }
+    if (s_fb_nav == 1 && obj == 0x01143238u && (int16_t)_byteswap_ushort(*(volatile uint16_t*)(vm_base + obj + 0x40)) == 3) {
+        s_fb_nav = 2;
+        fb_direct_poke();
+        a[0] = obj; a[1] = fb_rd32(0x01149018u); a[2] = 0; a[3] = 0;   /* "continueGame" */
+        LOG("fast boot: campaign Continue at %.1f s (level %d, checkpoint %d)", proc_uptime_s(), s_fb_dlevel, s_fb_dcp);
+        fprintf(stderr, "[fastboot] direct start at %.1f s: no menus, level %d checkpoint %d\n", proc_uptime_s(), s_fb_dlevel, s_fb_dcp);
+        fflush(stderr);
+        return 0x00EE4270u;
+    }
+    return 0;
+}
 static void fb_press(uint32_t b, ULONGLONG now)
 {
     g_pad_inj_sticks = 0x80808080u; g_pad_inj_clear = 0; g_pad_inj_btn = b; g_pad_inj_until = now + 150;
@@ -1689,6 +1717,14 @@ static void fb_press(uint32_t b, ULONGLONG now)
 static void fb_drive_tick(ULONGLONG now)
 {
     if (!s_fb_city || s_fb_step < 0 || now < s_fb_next) return;
+    if (s_fb_codenav) {             /* menus driven from code (r3_fb_nav): keep the level globals until it loads */
+        if (s_fb_nav == 2 && s_fb_direct == 2 && s_fb_step != 21) s_fb_step = 21;
+        else if (s_fb_nav < 2 && s_fb_nav_t > 0 && proc_uptime_s() - s_fb_nav_t > 10) {
+            s_fb_codenav = 0;
+            LOG("fast boot: the campaign lobby did not start the level, the pad driver takes over");
+        }
+        if (s_fb_codenav && s_fb_step != 21) return;
+    }
     enum { CROSS = 0x4000, START = 0x8, UP = 0x10, DOWN = 0x40, LEFT = 0x80, RIGHT = 0x20 };
     static int sub = 0;
     const int st = s_fb_step;
@@ -1767,7 +1803,10 @@ static void init_once(void)
       const char* tr = getenv("PORT_FAST_BOOT_TRACE");
       if (port_fastboot_target(&s_fb_city, &s_fb_cp)) {
           s_fb_trace = 1;
-          if (port_fastboot_direct(s_fb_city, s_fb_cp, &s_fb_dlevel, &s_fb_dcp)) s_fb_direct = 1;
+          if (port_fastboot_direct(s_fb_city, s_fb_cp, &s_fb_dlevel, &s_fb_dcp)) {
+              s_fb_direct = 1;
+              s_fb_codenav = 1;   /* r3_fb_nav opens the lobby from code (PORT_FAST_BOOT_MENUS=1: no direct start) */
+          }
       }
       if (tr && *tr && *tr != '0') s_fb_trace = 2;
       if (s_fb_direct && !(fc && *fc)) s_fb_cut = 1;   /* direct start: story movies skipped unless =0 */

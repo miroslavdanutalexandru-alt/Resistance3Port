@@ -5,7 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
-- **Developer fast boot goes straight to the chosen level (testing tool)**: `tools\fastboot.ps1 -Level haven:4` (or `lv<level>[:<checkpoint>]`) used to load the level the save was in when the save sat elsewhere, and sat through the boot disclaimers and every story movie. It now always starts the chosen level (the campaign lobby start is set like Load Level does), skips the boot disclaimer / install screens and, for direct starts, story movies: gameplay in ~40 s instead of ~110 s. Only active with `PORT_FAST_BOOT` / `PORT_BOOT_LEVEL`; `PORT_FAST_BOOT_PLATES=0` / `PORT_FAST_BOOT_CUTSCENES=0` = old.
+- **Developer fast boot goes straight to the chosen level (testing tool)**: `tools\fastboot.ps1 -Level haven:4` (or `lv<level>[:<checkpoint>]`) used to load the level the save was in when the save sat elsewhere, and sat through the boot disclaimers and every story movie. It now always starts the chosen level (the campaign lobby start is set like Load Level does), skips the boot disclaimer / install screens and, for direct starts, story movies and every menu (the campaign lobby is opened and Continue picked from code the moment the title appears, no Press START / Campaign menu): gameplay in ~33 s instead of ~110 s. Only active with `PORT_FAST_BOOT` / `PORT_BOOT_LEVEL`; `PORT_FAST_BOOT_PLATES=0` / `PORT_FAST_BOOT_CUTSCENES=0` = old.
 
 ## 0.4.2-beta
 

@@ -1777,6 +1777,27 @@
      "static void func_0034CB54_body(ppu_context* ctx) {"
     ]
    }
+  ],
+  "func_003573A0": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_003573A0(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" uint32_t r3_fb_nav(uint32_t obj, uint32_t* a);   /* R3: PORT_BOOT_LEVEL opens the campaign lobby and Continue from code (r3_pcextra.cpp) */",
+     "static void func_003573A0_body(ppu_context* ctx);",
+     "void func_003573A0(ppu_context* ctx) {",
+     "        { uint32_t a_[4] = { 0, 0, 0, 0 }; const uint32_t f_ = r3_fb_nav((uint32_t)ctx->gpr[3], a_);",
+     "          if (f_) { const ppu_context sv_ = *ctx; ctx->gpr[3] = a_[0]; ctx->gpr[4] = a_[1]; ctx->gpr[5] = a_[2]; ctx->gpr[6] = a_[3];",
+     "                    ctx->gpr[2] = vm_read32(f_ + 4); ctx->lr = 0x003573A0u; ps3_indirect_call_to(ctx, vm_read32(f_)); DRAIN_TRAMPOLINE(ctx);",
+     "                    *ctx = sv_; } }",
+     "        func_003573A0_body(ctx);",
+     "}",
+     "static void func_003573A0_body(ppu_context* ctx) {"
+    ]
+   }
   ]
  },
  "preamble": [],

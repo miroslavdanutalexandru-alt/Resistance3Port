@@ -4,8 +4,8 @@
 # -Level    a level name from the list printed below (haven_town_ridge), or <location>[:<checkpoint>] as in the
 #           game's Campaign > Load Level: location 1-5 or haven / stlouis / mtpleasant / graterford / newyork,
 #           checkpoint = row in that location's list (1 = first). The port presses through the menus for you;
-#           haven:1, haven:4 and lv<level 0-10>[:<checkpoint 0-based>] skip the Load Level pages (Campaign >
-#           Continue with the level set, ~13 s faster; -Env @{PORT_FAST_BOOT_MENUS='1'} = the menus).
+#           haven:1, haven:4 and lv<level 0-10>[:<checkpoint 0-based>] skip every menu (the campaign lobby is
+#           opened from code at the title and Continue starts the level set, gameplay in ~33 s; -Env @{PORT_FAST_BOOT_MENUS='1'} = the menus).
 # -Exe      the Resistance3.exe to run (default: build\Resistance3.exe next to this tools folder).
 # -GameDir  the installed game folder: game\EBOOT.elf, gamefiles, gamedata (saves), settings.bat (default: this
 #           repo if it has game\EBOOT.elf, else the main git worktree). The game runs in this folder.
