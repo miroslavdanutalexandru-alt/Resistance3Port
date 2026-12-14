@@ -796,6 +796,18 @@ static void register_test_options()
                "over the current one, and firing could flash a black frame. On: they run as with PC fast. The "
                "blur itself is unchanged. Off: the old behaviour.",
                "R3_DOF_PS3_GUARDS", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // r3_dof_fast.c R3_DOF_FAST_MASK (issue #61)
+    add_option(SEC_PC, "t_doffastmask", "Aim blur: scope near-blur fix (Bullseye)",
+               "On: the fast aim blur also draws the extra near-object blur the game adds while scoped in, so it "
+               "matches the game's own blur and no longer falls back to it (torn bands and a big frame-rate drop "
+               "when scoping, e.g. with the Bullseye). Off: the old behaviour.",
+               "R3_DOF_FAST_MASK", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
+    // VKRenderTargets.h RSX_SPLIT_SCALE_FIX (issue #62)
+    add_option(SEC_PC, "t_splitscale", "Render-target size fix (crash at high resolution)",
+               "On: a GPU render target made for a different resolution scale is not reused, and copies between "
+               "render targets stay inside the image (crash 'VKTexture.cpp:218 copy_image_to_buffer' on the boat "
+               "level at 1440p). Off: the old behaviour.",
+               "RSX_SPLIT_SCALE_FIX", { {"On  (fix)", ""}, {"Off  (old)", "0"} }, 0);
     // port_rbattr.h (renderer, per-draw texture check)
     add_option(SEC_PC, "t_texexpiry", "Faster texture check  (performance)",
                "A little less renderer CPU time on every draw. The picture is identical. On: the faster check. "

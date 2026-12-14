@@ -2093,7 +2093,7 @@ index 0e71b96..bc5a873 100644
  
  		// Updates the current_allocated_size metrics
 diff --git a/rpcs3/Emu/RSX/Common/surface_store.h b/rpcs3/Emu/RSX/Common/surface_store.h
-index c2685c9..93d0187 100644
+index c2685c9..8ac189b 100644
 --- a/rpcs3/Emu/RSX/Common/surface_store.h
 +++ b/rpcs3/Emu/RSX/Common/surface_store.h
 @@ -1,12 +1,15 @@
@@ -2130,7 +2130,18 @@ index c2685c9..93d0187 100644
  
  		// Amount of virtual PS3 memory tied to allocated textures
  		u64 m_active_memory_used = 0;
-@@ -217,6 +224,7 @@ namespace rsx
+@@ -142,7 +149,9 @@ namespace rsx
+ 				if (const auto found = data.find(new_address);
+ 					found != data.end())
+ 				{
+-					if (Traits::is_compatible_surface(Traits::get(found->second), region.source, region.width, region.height, 1))
++					if (Traits::is_compatible_surface(Traits::get(found->second), region.source, region.width, region.height, 1) &&
++						(found->second->last_use_tag >= prev_surface->last_use_tag ||
++						 Traits::is_reusable_split_sink(Traits::get(found->second), region.source, region.width, region.height)))
+ 					{
+ 						if (found->second->last_use_tag >= prev_surface->last_use_tag)
+ 						{
+@@ -217,6 +226,7 @@ namespace rsx
  				ensure(region.target == Traits::get(sink));
  				orphaned_surfaces.push_back({ address, region.target });
  				data.emplace(region.target->get_memory_range(), std::move(sink));
@@ -2138,7 +2149,7 @@ index c2685c9..93d0187 100644
  			};
  
  			// Define incoming region
-@@ -653,10 +661,15 @@ namespace rsx
+@@ -653,10 +663,15 @@ namespace rsx
  			{
  				// New surface was found among invalidated surfaces or created from scratch
  				primary_storage->emplace(new_surface->get_memory_range(), std::move(new_surface_storage));
@@ -2154,7 +2165,7 @@ index c2685c9..93d0187 100644
  			return new_surface;
  		}
  
-@@ -1174,6 +1187,120 @@ namespace rsx
+@@ -1174,6 +1189,120 @@ namespace rsx
  			return static_cast<u8>(m_bound_render_target_ids.size());
  		}
  
@@ -2275,7 +2286,7 @@ index c2685c9..93d0187 100644
  		surface_type get_surface_at(u32 address)
  		{
  			auto It = m_render_targets_storage.find(address);
-@@ -1401,6 +1528,14 @@ namespace rsx
+@@ -1401,6 +1530,14 @@ namespace rsx
  					// Delay this as much as possible to avoid side-effects of spamming barrier
  					if (surface->memory_barrier(cmd, access); !surface->test())
  					{
@@ -2290,7 +2301,7 @@ index c2685c9..93d0187 100644
  						dirty.emplace_back(range.start, is_depth);
  						continue;
  					}
-@@ -1503,13 +1638,49 @@ namespace rsx
+@@ -1503,13 +1640,49 @@ namespace rsx
  			}
  		}
  
@@ -2341,7 +2352,7 @@ index c2685c9..93d0187 100644
  			// TODO: Take WCB/WDB into account. Should speed this up a bit by skipping sync_tag calls
  			write_tag = rsx::get_shared_tag();
  
-@@ -1779,6 +1950,7 @@ namespace rsx
+@@ -1779,6 +1952,7 @@ namespace rsx
  					auto new_surface = Traits::get(sink);
  					ensure(copy.target == new_surface);
  					data.emplace(surface->get_memory_range(), std::move(sink));
@@ -6700,6 +6711,23 @@ index f4be5a6..4d5e1f0 100644
 +
  	template<bool IsFullLock = false, uint Stride = 128>
  	class reservation_lock
+ 	{
+diff --git a/rpcs3/Emu/RSX/GL/GLRenderTargets.h b/rpcs3/Emu/RSX/GL/GLRenderTargets.h
+index 703899d..55fc345 100644
+--- a/rpcs3/Emu/RSX/GL/GLRenderTargets.h
++++ b/rpcs3/Emu/RSX/GL/GLRenderTargets.h
+@@ -339,6 +339,12 @@ struct gl_render_target_traits
+ 				surface->get_surface_height<rsx::surface_metrics::pixels>() == height);
+ 	}
+ 
++	static
++	bool is_reusable_split_sink(const gl::render_target*, const gl::render_target*, u16, u16)
++	{
++		return true;
++	}
++
+ 	static
+ 	void prepare_surface_for_drawing(gl::command_context& cmd, gl::render_target* surface)
  	{
 diff --git a/rpcs3/Emu/RSX/Host/MM.cpp b/rpcs3/Emu/RSX/Host/MM.cpp
 index 2533f93..4c7151b 100644
@@ -53018,7 +53046,7 @@ index 0000000..b72f402
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
 new file mode 100644
-index 0000000..7890ff0
+index 0000000..537fb88
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
 @@ -0,0 +1,556 @@
@@ -53056,7 +53084,7 @@ index 0000000..7890ff0
 +#include <string>
 +#include <vector>
 +
-+// The host side (r3_native_dof.c). geom: w, h, depth byte column, check flag; par: the 12 r3dof_fast_params floats;
++// The host side (r3_native_dof.c). geom: w, h, depth byte column, check flag; par: the 16 r3dof_fast_params floats;
 +// ref (check frames): the CPU path's output, w x h guest-order words. Builds without it link the defaults (never serves).
 +extern "C" int r3_dof_gpu_request(uint32_t* serial, uint32_t* geom, float* par, const uint8_t** ref);
 +extern "C" void r3_dof_gpu_result(uint32_t serial, int status, double a, double b);
@@ -53073,7 +53101,7 @@ index 0000000..7890ff0
 +extern "C" int r3_dof_gpu_trusted_default(void) { return 0; }
 +#pragma comment(linker, "/alternatename:r3_dof_gpu_trusted=r3_dof_gpu_trusted_default")
 +// R3_DOF_GPU_SELFCHECK (geom[3] == 2): the CPU approximation (r3dof_fast_run) on the input words the GPU read (C, Z: w x h
-+// guest-order words; par: the 12 floats) -> out (w x h, bytes A R G B); 0 = not available (no comparison)
++// guest-order words; par: the 16 floats) -> out (w x h, bytes A R G B); 0 = not available (no comparison)
 +extern "C" int r3_dof_gpu_cpu_ref(uint32_t w, uint32_t h, const uint8_t* C, const uint8_t* Z, const float* par, uint8_t* out);
 +extern "C" int r3_dof_gpu_cpu_ref_default(uint32_t, uint32_t, const uint8_t*, const uint8_t*, const float*, uint8_t*) { return 0; }
 +#pragma comment(linker, "/alternatename:r3_dof_gpu_cpu_ref=r3_dof_gpu_cpu_ref_default")
@@ -53219,7 +53247,7 @@ index 0000000..7890ff0
 +				}
 +			}
 +			g_dg.rbsrc->unmap();
-+			float par[12];
++			float par[16];
 +			std::memcpy(par, pw + 14, sizeof par);
 +			g_dg.check_ref.assign(u64{w} * h * 4, 0);
 +			if (!r3_dof_gpu_cpu_ref(w, h, reinterpret_cast<const u8*>(C.data()), reinterpret_cast<const u8*>(Z.data()), par, g_dg.check_ref.data()))
@@ -53310,7 +53338,7 @@ index 0000000..7890ff0
 +		const rsx::texture_channel_remap_t& remap)
 +	{
 +		u32 serial = 0, geom[4] = {};
-+		float par[12] = {};
++		float par[16] = {};
 +		const u8* ref = nullptr;
 +		// 2 = withdrawn (a later frame ran job 419 on the SPU): only further binds of the served frame's composite
 +		const int req = r3_dof_gpu_request(&serial, geom, par, &ref);
@@ -53433,7 +53461,7 @@ index 0000000..7890ff0
 +		const VkBufferUsageFlags ssbo = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 +		dg_ensure_buffer(g_dg.src, (a_words + b_words) * 4, mem.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ssbo);
 +		dg_ensure_buffer(g_dg.out, u64{tex_w} * tex_h * 4, mem.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ssbo);
-+		dg_ensure_buffer(g_dg.scr, u64{w / 2} * (h / 2) * 3 * 2 * 4, mem.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ssbo);
++		dg_ensure_buffer(g_dg.scr, u64{w / 2} * (h / 2) * (3 * 2 + 2) * 4, mem.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ssbo);
 +		dg_ensure_buffer(g_dg.par, R3DOF_GPU_PAR_WORDS * 4, mem.device_local, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ssbo);
 +		if (!g_dg.img || g_dg.img->width() != tex_w || g_dg.img->height() != tex_h)
 +		{
@@ -53497,7 +53525,7 @@ index 0000000..7890ff0
 +		auto* task = vk::get_compute_task<vk::r3dof_gpu_task>();
 +		task->buf[0] = g_dg.src.get(); task->size[0] = (a_words + b_words) * 4;
 +		task->buf[1] = g_dg.out.get(); task->size[1] = u64{tex_w} * tex_h * 4;
-+		task->buf[2] = g_dg.scr.get(); task->size[2] = u64{w / 2} * (h / 2) * 3 * 2 * 4;
++		task->buf[2] = g_dg.scr.get(); task->size[2] = u64{w / 2} * (h / 2) * (3 * 2 + 2) * 4;
 +		task->buf[3] = g_dg.par.get(); task->size[3] = R3DOF_GPU_PAR_WORDS * 4;
 +		for (u32 pass = 0; pass < 4; pass++)
 +		{
@@ -53580,10 +53608,10 @@ index 0000000..7890ff0
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3DofGpuGlsl.h b/rpcs3/Emu/RSX/VK/VKR3DofGpuGlsl.h
 new file mode 100644
-index 0000000..8edc644
+index 0000000..18b8af1
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3DofGpuGlsl.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,182 @@
 +// R3PORT R3_DOF_GPU: compute shader of the GPU aim-down-sights blur (VKR3DofGpu.cpp). Port of r3dof_fast_run
 +// (project\r3_dof_fast.c, the "PC fast" CPU approximation of SPU job 419) and of scratch\gpu_dof\r3_dof_gpu_glsl.h, which
 +// was checked bit-exact against it offline. Instead of the tiled guest region it reads the job's inputs straight from the
@@ -53595,8 +53623,9 @@ index 0000000..8edc644
 +// Bindings (set 0): 0 src (raw surface rows), 1 out (texture texels, B8G8R8A8 byte order), 2 scratch floats, 3 par (uints):
 +//   0 w, 1 h, 2 depth byte column, 3 texture w, 4 texture h, 5 A row words, 6 A guest words, 7 A host words,
 +//   8 B first guest word (0xFFFFFFFF = no B), 9 B guest words, 10 B host words, 11 B row words, 12 B buffer word offset,
-+//   13 -, 14..25 the 12 r3dof_fast_params floats in struct order.
-+// Push constant: pass (0 downsample, 1 horizontal blur, 2 vertical blur, 3 CoC + composite + pass-through).
++//   13 -, 14..29 the 16 r3dof_fast_params floats in struct order (12..15: R3_DOF_FAST_MASK near-field mask, gain 0 = off).
++// Push constant: pass (0 downsample (+ mask), 1 horizontal blur, 2 vertical blur, 3 CoC + composite + pass-through).
++// Scratch: two colour planes (HW x HH x 3 floats each), then two mask planes (HW x HH floats each).
 +#pragma once
 +
 +#define R3DOF_GPU_PAR_WORDS 32u
@@ -53655,6 +53684,15 @@ index 0000000..8edc644
 +
 +float sat(float v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
 +
++float lin_of(int x, int y)
++{
++	precise float d = float(depth_word(x, y) >> 8);
++	precise float s;
++	if (d > P(4)) { precise float t = d * P(0); s = t + P(1); }
++	else { precise float t = d * P(2); s = t + P(3); }
++	return rcp_rne(s);
++}
++
 +void main()
 +{
 +	const int W = int(par[0]), H = int(par[1]), HW = W / 2, HH = H / 2, PLANE = HW * HH * 3;
@@ -53669,6 +53707,17 @@ index 0000000..8edc644
 +			int sum = int(((w00 >> sh) & 0xffu) + ((w01 >> sh) & 0xffu) + ((w10 >> sh) & 0xffu) + ((w11 >> sh) & 0xffu));
 +			precise float v = float(sum) * 0.25;
 +			scr[(y * HW + x) * 3 + c] = v;
++		}
++		if (P(14) > 0.0) {
++			precise float s = 0.0;
++			for (int k = 0; k < 4; k++) {
++				precise float l = lin_of(2 * x + (k & 1), 2 * y + (k >> 1));
++				precise float t = l * P(12); precise float u = t + P(13);
++				precise float mv = l > P(15) ? sat(u) : 0.0;
++				s = s + mv;
++			}
++			precise float q = s * 0.25;
++			scr[2 * PLANE + y * HW + x] = q;
 +		}
 +	} else if (pass == 1u || pass == 2u) {
 +		if (x >= HW || y >= HH) return;
@@ -53686,28 +53735,46 @@ index 0000000..8edc644
 +			}
 +			scr[d0 + (y * HW + x) * 3 + c] = acc;
 +		}
++		if (P(14) > 0.0) {
++			int ms = 2 * PLANE + (pass == 1u ? 0 : HW * HH), md = 2 * PLANE + (pass == 1u ? HW * HH : 0);
++			precise float acc = scr[ms + y * HW + x] * wt[0];
++			for (int k = 1; k < 4; k++) {
++				int i0, i1;
++				if (pass == 1u) { i0 = y * HW + max(x - k, 0); i1 = y * HW + min(x + k, HW - 1); }
++				else { i0 = max(y - k, 0) * HW + x; i1 = min(y + k, HH - 1) * HW + x; }
++				precise float pr = scr[ms + i0] + scr[ms + i1];
++				precise float t = pr * wt[k];
++				acc = acc + t;
++			}
++			scr[md + y * HW + x] = acc;
++		}
 +	} else {
 +		const int TW = int(par[3]), TH = int(par[4]);
 +		if (x >= TW || y >= TH) return;
 +		uint cw = colour_word(x, y);
 +		if (x >= W || y >= H) { outw[y * TW + x] = bswap(cw); return; }   // outside the job's image: guest bytes as they are
-+		const float lin_a = P(0), lin_b = P(1), lin_c = P(2), lin_d = P(3), lin_split = P(4);
 +		const float near_a = P(5), near_b = P(6), near_max = P(7), split = P(8), far_a = P(9), far_b = P(10), far_max = P(11);
-+		precise float d = float(depth_word(x, y) >> 8);
-+		precise float s;
-+		if (d > lin_split) { precise float t = d * lin_a; s = t + lin_b; }
-+		else { precise float t = d * lin_c; s = t + lin_d; }
-+		precise float lin = rcp_rne(s);
++		precise float lin = lin_of(x, y);
 +		precise float coc;
 +		if (lin > split) { precise float t = lin * far_a; precise float u = t + far_b; coc = sat(u) * far_max; }
 +		else { precise float t = lin * near_a; precise float u = t + near_b; coc = sat(u) * near_max; }
++		precise float fy = float(y) + 0.5; fy = fy * 0.5; fy = fy - 0.5; if (fy < 0.0) fy = 0.0;
++		precise float fx = float(x) + 0.5; fx = fx * 0.5; fx = fx - 0.5; if (fx < 0.0) fx = 0.0;
++		int y0 = int(fy), y1 = min(y0 + 1, HH - 1), x0 = int(fx), x1 = min(x0 + 1, HW - 1);
++		precise float ty = fy - float(y0), tx = fx - float(x0);
++		if (P(14) > 0.0 && lin > split) {
++			const int mb = 2 * PLANE;
++			precise float m00 = scr[mb + y0 * HW + x0], m01 = scr[mb + y0 * HW + x1];
++			precise float m10 = scr[mb + y1 * HW + x0], m11 = scr[mb + y1 * HW + x1];
++			precise float t0 = m01 - m00; t0 = t0 * tx; t0 = m00 + t0;
++			precise float t1 = m11 - m10; t1 = t1 * tx; t1 = m10 + t1;
++			precise float mv = t1 - t0; mv = mv * ty; mv = t0 + mv;
++			precise float wv = mv * P(14);
++			coc = coc + wv;
++		}
 +		uint o;
 +		if (!(coc > 0.0)) o = cw & 0xffffff00u;
 +		else {
-+			precise float fy = float(y) + 0.5; fy = fy * 0.5; fy = fy - 0.5; if (fy < 0.0) fy = 0.0;
-+			precise float fx = float(x) + 0.5; fx = fx * 0.5; fx = fx - 0.5; if (fx < 0.0) fx = 0.0;
-+			int y0 = int(fy), y1 = min(y0 + 1, HH - 1), x0 = int(fx), x1 = min(x0 + 1, HW - 1);
-+			precise float ty = fy - float(y0), tx = fx - float(x0);
 +			precise float k = coc < 1.0 ? coc : 1.0;
 +			precise float av = coc * 256.0;
 +			o = av >= 255.0 ? 255u : uint(int(av));
@@ -57696,7 +57763,7 @@ index 1513d74..5042b7a 100644
  
  	bool is_renderpass_open(const vk::command_buffer& cmd)
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp b/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
-index aca6799..418e405 100644
+index aca6799..9eccc99 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKRenderTargets.cpp
 @@ -2,6 +2,7 @@
@@ -57991,7 +58058,7 @@ index aca6799..418e405 100644
  			src_texture->memory_barrier(cmd, rsx::surface_access::transfer_read);
  
  			if (!accept_all && !src_texture->test()) [[likely]]
-@@ -1068,9 +1262,58 @@ namespace vk
+@@ -1068,15 +1262,116 @@ namespace vk
  				typeless_info.src_scaling_hint = f32(src_bpp) / dst_bpp;
  			}
  
@@ -58050,7 +58117,65 @@ index aca6799..418e405 100644
  
  			if (g_cfg.video.antialiasing_level != msaa_level::none)
  			{
-@@ -1114,18 +1357,40 @@ namespace vk
+ 				src_texture->transform_pixels_to_samples(src_area);
+ 				this->transform_pixels_to_samples(dst_area);
+ 			}
++			else
++			{
++				// R3PORT RSX_SPLIT_SCALE_FIX (default 1): never copy outside either image. A rect past the image edge
++				// (a surface whose scale does not match its image, #62) is cut to the image; the other rect shrinks by
++				// the same fraction. Before, vk::copy_image_to_buffer's bounds ensure killed the RSX thread.
++				static const bool s_clamp = []
++				{
++					const char* e = std::getenv("RSX_SPLIT_SCALE_FIX");
++					return !(e && *e == '0');
++				}();
++				const auto fit = [](areai& a, areai& b, s32 w, s32 h)
++				{
++					bool cut = false;
++					if (a.x2 > w && a.x2 > a.x1)
++					{
++						const s32 nx2 = std::max(a.x1, w);
++						b.x2 = b.x1 + static_cast<s32>(s64{b.x2 - b.x1} * (nx2 - a.x1) / (a.x2 - a.x1));
++						a.x2 = nx2; cut = true;
++					}
++					if (a.y2 > h && a.y2 > a.y1)
++					{
++						const s32 ny2 = std::max(a.y1, h);
++						b.y2 = b.y1 + static_cast<s32>(s64{b.y2 - b.y1} * (ny2 - a.y1) / (a.y2 - a.y1));
++						a.y2 = ny2; cut = true;
++					}
++					return cut;
++				};
++				if (s_clamp)
++				{
++					const areai s0 = src_area, d0 = dst_area;
++					const bool cs = fit(src_area, dst_area, static_cast<s32>(src_texture->width()), static_cast<s32>(src_texture->height()));
++					const bool cd = fit(dst_area, src_area, static_cast<s32>(width()), static_cast<s32>(height()));
++					if (cs || cd)
++					{
++						static u32 s_n = 0;
++						if (s_n < 8 || !(s_n & (s_n - 1)))
++						{
++							std::printf("[rsx] RSX_SPLIT_SCALE_FIX: inherit 0x%x(%ux%u %u%%) <- 0x%x(%ux%u %u%%) src %d,%d-%d,%d dst %d,%d-%d,%d past the image edge -> cut to src %d,%d-%d,%d dst %d,%d-%d,%d (%u times)\n",
++								base_addr, width(), height(), resolution_scaling_config.scale_percent,
++								src_texture->base_addr, src_texture->width(), src_texture->height(), src_texture->resolution_scaling_config.scale_percent,
++								s0.x1, s0.y1, s0.x2, s0.y2, d0.x1, d0.y1, d0.x2, d0.y2,
++								src_area.x1, src_area.y1, src_area.x2, src_area.y2, dst_area.x1, dst_area.y1, dst_area.x2, dst_area.y2, s_n + 1);
++							std::fflush(stdout);
++						}
++						s_n++;
++					}
++					if (src_area.x2 <= src_area.x1 || src_area.y2 <= src_area.y1 || dst_area.x2 <= dst_area.x1 || dst_area.y2 <= dst_area.y1)
++					{
++						continue;
++					}
++				}
++			}
+ 
+ 			bool memory_load = true;
+ 			if (dst_area.x1 == 0 && dst_area.y1 == 0 &&
+@@ -1114,18 +1409,40 @@ namespace vk
  				src_texture->get_resolve_target_safe(cmd);
  			}
  
@@ -58093,7 +58218,7 @@ index aca6799..418e405 100644
  		{
  			// Underlying memory has been modified and we could not find valid data to fill it
 diff --git a/rpcs3/Emu/RSX/VK/VKRenderTargets.h b/rpcs3/Emu/RSX/VK/VKRenderTargets.h
-index 6de3e15..205c5c7 100644
+index 6de3e15..01cc8f9 100644
 --- a/rpcs3/Emu/RSX/VK/VKRenderTargets.h
 +++ b/rpcs3/Emu/RSX/VK/VKRenderTargets.h
 @@ -1,6 +1,7 @@
@@ -58189,7 +58314,49 @@ index 6de3e15..205c5c7 100644
  			{
  				return { usage_flags, 0 };
  			}
-@@ -751,10 +766,21 @@ namespace vk
+@@ -483,6 +498,41 @@ namespace vk
+ 				surface->get_surface_height() == height);
+ 		}
+ 
++		static bool is_reusable_split_sink(const vk::render_target* surface, const vk::render_target* ref, u16 width, u16 height)
++		{
++			// R3PORT RSX_SPLIT_SCALE_FIX (default 1; 0 = old): with the port's mixed resolution scales a surface split
++			// off a 275% scene buffer can land on an existing 200% surface of the same guest size. clone_surface then
++			// gave the reused surface the source's scale but kept its smaller image, so the next copy from it read past
++			// the image edge (#62: ensure in vk::copy_image_to_buffer, src 2816 wide from a 2048 image). Reuse it only
++			// when its image has the size clone_surface would create (a sink still referenced keeps its own scale).
++			static const bool s_fix = []
++			{
++				const char* e = std::getenv("RSX_SPLIT_SCALE_FIX");
++				return !(e && *e == '0');
++			}();
++			if (!s_fix || surface->has_refs())
++			{
++				return true;
++			}
++			const auto [new_w, new_h] = rsx::apply_resolution_scale<true>(
++				ref->resolution_scaling_config, width, height,
++				ref->get_surface_width<rsx::surface_metrics::pixels>(), ref->get_surface_height<rsx::surface_metrics::pixels>());
++			if (surface->width() == new_w && surface->height() == new_h)
++			{
++				return true;
++			}
++			static u32 s_n = 0;
++			if (s_n < 8 || !(s_n & (s_n - 1)))
++			{
++				std::printf("[rsx] RSX_SPLIT_SCALE_FIX: surface 0x%x (%ux%u guest, image %ux%u, %u%%) not reused for a split of 0x%x (%u%%, needs %ux%u) (%u times)\n",
++					surface->base_addr, width, height, surface->width(), surface->height(), surface->resolution_scaling_config.scale_percent,
++					ref->base_addr, ref->resolution_scaling_config.scale_percent, new_w, new_h, s_n + 1);
++				std::fflush(stdout);
++			}
++			s_n++;
++			return false;
++		}
++
+ 		static void prepare_surface_for_drawing(vk::command_buffer& cmd, vk::render_target* surface)
+ 		{
+ 			// Special case barrier
+@@ -751,10 +801,21 @@ namespace vk
  
  	public:
  		void destroy();

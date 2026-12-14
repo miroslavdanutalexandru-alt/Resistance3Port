@@ -10,7 +10,8 @@
  *
  * This file is the fast approximation: depth linearisation and the CoC ramps
  * use the job's own per-frame parameters (same formulas as modes 4 and 8,
- * without mode 8's near-field mask term); the variable-radius gather is
+ * mode 6/8's near-field mask term as a 2x2-averaged, 7-tap blurred mask:
+ * R3_DOF_FAST_MASK); the variable-radius gather is
  * replaced by a blend between the colour and one 2x2-downsampled, separable
  * 7-tap blurred copy. Not pixel-identical to the PS3 (see r3_ads_round.md,
  * round 6, for the offline PSNR/SSIM numbers). */
@@ -18,6 +19,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include "r3_dof_fast.h"
+
+int g_r3dof_fast_mask = 1;
+_Static_assert(sizeof(r3dof_fast_params) == R3DOF_FAST_NPAR * sizeof(float), "r3dof_fast_params is passed as floats");
 
 static uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static float bef(const uint8_t* p) { uint32_t u = be32(p); float f; memcpy(&f, &u, 4); return f; }
@@ -31,6 +35,10 @@ int r3dof_fast_params_from_block(const uint8_t* blk, r3dof_fast_params* p)
     p->lin_c = bef(blk + 0x28); p->lin_d = bef(blk + 0x2C);
     p->near_a = bef(blk + 0x50); p->near_b = bef(blk + 0x54); p->near_max = bef(blk + 0x58); p->split = bef(blk + 0x5C);
     p->far_a = bef(blk + 0x70); p->far_b = bef(blk + 0x74); p->far_max = bef(blk + 0x78);
+    p->mask_a = bef(blk + 0x60); p->mask_b = bef(blk + 0x64); p->mask_gain = 4.f * bef(blk + 0x68); p->mask_split = bef(blk + 0x6C);
+    if (!g_r3dof_fast_mask || !(p->mask_gain > 0.f && p->mask_gain <= 256.f) ||
+        !(fabsf(p->mask_a) < 1e6f && fabsf(p->mask_b) < 1e6f && fabsf(p->mask_split) < 1e6f))
+        p->mask_a = p->mask_b = p->mask_gain = p->mask_split = 0.f;
     if (!(zn > 1e-4f && zn < 10.f && zf > zn && zf < 1e6f)) return 0;
     /* far-range terms: 1/x = d * (1/zf - 1/zn) / 2^24 + 1/zn */
     if (!near_rel(p->lin_b, 1.f / zn, 0.02f) || !near_rel(p->lin_a, (1.f / zf - 1.f / zn) / 16777216.f, 0.02f)) return 0;
@@ -207,16 +215,55 @@ void r3dof_fast_run(const r3dof_fast_geom* g, const uint8_t* C, const uint8_t* Z
                 }
                 a[(y * HW + x) * 3 + c] = acc;
             }
+    /* near-field mask (mode 6 -> 620/621/622/619 -> mode 8's w term), half resolution */
+    float* m0 = scratch + HW * HH * 6;
+    float* m1 = m0 + HW * HH;
+    const int msk = p->mask_gain > 0.f;
+    if (msk) {
+        for (int y = 0; y < HH; y++)
+            for (int x = 0; x < HW; x++) {
+                float s = 0.f;
+                for (int k = 0; k < 4; k++) {
+                    const float l = r3dof_fast_lin(p, be32(Z + ((2 * y + (k >> 1)) * W + 2 * x + (k & 1)) * 4));
+                    s += l > p->mask_split ? sat(l * p->mask_a + p->mask_b) : 0.f;
+                }
+                m0[y * HW + x] = s * 0.25f;
+            }
+        for (int y = 0; y < HH; y++)
+            for (int x = 0; x < HW; x++) {
+                float acc = m0[y * HW + x] * w[0];
+                for (int k = 1; k < 4; k++) {
+                    const int xl = x - k < 0 ? 0 : x - k, xr = x + k >= HW ? HW - 1 : x + k;
+                    acc += (m0[y * HW + xl] + m0[y * HW + xr]) * w[k];
+                }
+                m1[y * HW + x] = acc;
+            }
+        for (int y = 0; y < HH; y++)
+            for (int x = 0; x < HW; x++) {
+                float acc = m1[y * HW + x] * w[0];
+                for (int k = 1; k < 4; k++) {
+                    const int yu = y - k < 0 ? 0 : y - k, yd = y + k >= HH ? HH - 1 : y + k;
+                    acc += (m1[yu * HW + x] + m1[yd * HW + x]) * w[k];
+                }
+                m0[y * HW + x] = acc;
+            }
+    }
     for (int y = 0; y < H; y++) {
         float fy = (y + 0.5f) * 0.5f - 0.5f; if (fy < 0.f) fy = 0.f;
         int y0 = (int)fy; const int y1 = y0 + 1 < HH ? y0 + 1 : HH - 1; const float ty = fy - (float)y0;
         for (int x = 0; x < W; x++) {
             const uint8_t* c = C + (y * W + x) * 4;
             uint8_t* o = out + (y * W + x) * 4;
-            const float coc = r3dof_fast_coc(p, r3dof_fast_lin(p, be32(Z + (y * W + x) * 4)));
-            if (!(coc > 0.f)) { o[0] = 0; o[1] = c[1]; o[2] = c[2]; o[3] = c[3]; continue; }
+            const float lin = r3dof_fast_lin(p, be32(Z + (y * W + x) * 4));
             float fx = (x + 0.5f) * 0.5f - 0.5f; if (fx < 0.f) fx = 0.f;
             const int x0 = (int)fx, x1 = x0 + 1 < HW ? x0 + 1 : HW - 1; const float tx = fx - (float)x0;
+            float coc = r3dof_fast_coc(p, lin);
+            if (msk && lin > p->split) {
+                const float t0 = m0[y0 * HW + x0] + (m0[y0 * HW + x1] - m0[y0 * HW + x0]) * tx;
+                const float t1 = m0[y1 * HW + x0] + (m0[y1 * HW + x1] - m0[y1 * HW + x0]) * tx;
+                coc += (t0 + (t1 - t0) * ty) * p->mask_gain;
+            }
+            if (!(coc > 0.f)) { o[0] = 0; o[1] = c[1]; o[2] = c[2]; o[3] = c[3]; continue; }
             const float k = coc < 1.f ? coc : 1.f;
             for (int ch = 0; ch < 3; ch++) {
                 const float t0 = a[(y0 * HW + x0) * 3 + ch] + (a[(y0 * HW + x1) * 3 + ch] - a[(y0 * HW + x0) * 3 + ch]) * tx;

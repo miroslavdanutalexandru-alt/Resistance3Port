@@ -620,7 +620,7 @@ static float s_gpu_minpsnr = 30.f;
 static volatile long s_gpu_state;   /* 0 on, -1 off */
 static SRWLOCK s_gpulock = SRWLOCK_INIT;
 static uint32_t s_greq_serial, s_greq_geom[4], s_gprev;
-static float s_greq_par[12];
+static float s_greq_par[R3DOF_FAST_NPAR];
 static uint8_t* s_gref;
 static volatile uint32_t s_gserved;
 /* a later frame ran job 419 on the SPU (probe/recheck frame, block or parameter
@@ -716,7 +716,7 @@ int r3_dof_gpu_trusted(void)
 }
 
 /* RSX side (R3_DOF_GPU_SELFCHECK): the CPU approximation on the inputs the GPU read (C, Z: w x h guest-order
- * words; par: the 12 r3dof_fast_params floats) -> out (w x h, bytes A R G B). 0 = not possible. */
+ * words; par: the R3DOF_FAST_NPAR r3dof_fast_params floats) -> out (w x h, bytes A R G B). 0 = not possible. */
 int r3_dof_gpu_cpu_ref(uint32_t w, uint32_t h, const uint8_t* C, const uint8_t* Z, const float* par, uint8_t* out)
 {
     if (!w || !h || (w & 1u) || (h & 1u) || w > R3DOF_FAST_W || h > R3DOF_FAST_H) return 0;
@@ -1419,8 +1419,8 @@ static int fast_params_ramp(const uint8_t* prev, const uint8_t* cur)
 {
     r3dof_fast_params p, q;
     if (!r3dof_fast_params_from_block(prev, &p) || !r3dof_fast_params_from_block(cur, &q)) return 1;
-    const float a[] = { p.lin_split, p.lin_a, p.lin_b, p.lin_c, p.lin_d, p.near_a, p.near_b, p.near_max, p.split, p.far_a, p.far_b, p.far_max };
-    const float b[] = { q.lin_split, q.lin_a, q.lin_b, q.lin_c, q.lin_d, q.near_a, q.near_b, q.near_max, q.split, q.far_a, q.far_b, q.far_max };
+    const float a[] = { p.lin_split, p.lin_a, p.lin_b, p.lin_c, p.lin_d, p.near_a, p.near_b, p.near_max, p.split, p.far_a, p.far_b, p.far_max, p.mask_a, p.mask_b, p.mask_gain, p.mask_split };
+    const float b[] = { q.lin_split, q.lin_a, q.lin_b, q.lin_c, q.lin_d, q.near_a, q.near_b, q.near_max, q.split, q.far_a, q.far_b, q.far_max, q.mask_a, q.mask_b, q.mask_gain, q.mask_split };
     for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) {
         const float m = fabsf(a[i]) > fabsf(b[i]) ? fabsf(a[i]) : fabsf(b[i]);
         if (fabsf(a[i] - b[i]) > 0.02f * m + 1e-12f) return 1;
@@ -2933,6 +2933,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
         s_fast_retry = env_int("R3_DOF_GPU_APPROX_RETRY", 60); if (s_fast_retry < 0) s_fast_retry = 0;
         s_fast_maxfail = env_int("R3_DOF_GPU_APPROX_MAXFAIL", 10); if (s_fast_maxfail < 1) s_fast_maxfail = 1;
         s_ramp_hold = env_int("R3_DOF_GPU_APPROX_RAMP_HOLD", 30); if (s_ramp_hold < 0) s_ramp_hold = 0;
+        g_r3dof_fast_mask = port_native_parse_bool(getenv("R3_DOF_FAST_MASK"), 1);
         uint8_t** bufs[] = { &s_pc, &s_pz, &s_ps, &s_po, &s_wc, &s_wz, &s_wo };
         int ok = 1;
         for (unsigned i = 0; i < sizeof bufs / sizeof bufs[0]; i++) ok &= (*bufs[i] = (uint8_t*)_aligned_malloc(img, 64)) != NULL;

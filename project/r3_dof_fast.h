@@ -41,7 +41,13 @@ typedef struct {
     float lin_a, lin_b, lin_c, lin_d, lin_split; /* depth: s = d > split ? d*a + b : d*c + d', x = 1/s (mode 4) */
     float near_a, near_b, near_max, split;       /* CoC near side: x <= split (mode 8) */
     float far_a, far_b, far_max;                 /* CoC far side */
+    /* mode 6/8 near-field mask (e.g. Bullseye scope): m = sat(x*a + b) for x > split, 2x2-averaged,
+     * 7-tap blurred, upsampled, added to the far-side CoC times gain (4 x block 0x68); gain 0 = none */
+    float mask_a, mask_b, mask_gain, mask_split;
 } r3dof_fast_params;
+#define R3DOF_FAST_NPAR 16   /* floats in r3dof_fast_params (host <-> GPU path) */
+/* R3_DOF_FAST_MASK (default 1; 0 = the approximation without the mask term, as before) */
+extern int g_r3dof_fast_mask;
 
 /* 1 = block looks like job 419's parameters (near/far planes sane, depth
  * terms consistent with them); 0 = do not use. */
@@ -59,7 +65,7 @@ void r3dof_fast_detile(const r3dof_fast_geom* g, const uint8_t* region, uint32_t
 void r3dof_fast_encode(const r3dof_fast_geom* g, uint8_t* region, const uint8_t* lin);
 
 /* scratch for r3dof_fast_run (floats) */
-#define R3DOF_FAST_SCRATCH ((R3DOF_FAST_W / 2) * (R3DOF_FAST_H / 2) * 3 * 2)
+#define R3DOF_FAST_SCRATCH ((R3DOF_FAST_W / 2) * (R3DOF_FAST_H / 2) * (3 * 2 + 2))
 
 /* C, Z: linear w x h words as the RSX stores them (C bytes A R G B; Z
  * big-endian D24S8). out: bytes A R G B; A = CoC (job 419 mode 9 layout),
