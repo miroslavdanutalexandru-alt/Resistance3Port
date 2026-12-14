@@ -639,13 +639,36 @@ void semfix_pre_spu(uint32_t ea, uint32_t size)
     }
 }
 
+/* R3_SEMFIX_SRC_VAL (default 1; 0 = old): the stored value is taken from the SPU's source bytes, not re-read
+ * from the label after the copy. Job 419 with PC fast stores label 77 right after the RSX's DEAD0001 reset
+ * release; when that release landed between the copy and the re-read, DEAD0001 was recorded as the SPU's value:
+ * the acquire of 0 then got no cap (last SPU value != 0) and no restore, and the RSX sat out the 1 s driver
+ * timeout (2026-12-14 19:04 run, one freeze in ~10 runs). */
+static int semfix_src_val_on(void)
+{
+    static int v = -1;
+    if (v < 0) { const char* e = getenv("R3_SEMFIX_SRC_VAL"); v = !(e && atoi(e) == 0); }
+    return v;
+}
+
+void semfix_note_spu_src(uint32_t ea, uint32_t size, const void* src);
+
 /* SPU PUT [ea, ea+size) already landed in guest memory */
 void semfix_note_spu(uint32_t ea, uint32_t size)
 {
+    semfix_note_spu_src(ea, size, NULL);
+}
+
+/* the same; src = the bytes the SPU put there (NULL = read them back) */
+void semfix_note_spu_src(uint32_t ea, uint32_t size, const void* src)
+{
     const uint32_t base = g_semfix_base;
     if (!base || size > 128u || ea - base >= 0x1000u) return;
+    if (src && !semfix_src_val_on()) src = NULL;
     for (uint32_t off = (ea - base + 15u) & ~15u; off + 4u <= ea - base + size && off < 0x1000u; off += 16u) {
-        uint32_t v; memcpy(&v, vm_base + base + off, 4);
+        uint32_t v;
+        if (src) memcpy(&v, (const uint8_t*)src + (base + off - ea), 4);
+        else memcpy(&v, vm_base + base + off, 4);
         semfix_ent* s = &s_semfix[off >> 4];
         const uint32_t tag = g_semfix_store_tag_hook && semfix_cycle_on() ? g_semfix_store_tag_hook(off >> 4) : 0u;
         if (tag && tag == s_semfix_acq_tag[off >> 4]) {

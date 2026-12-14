@@ -546,6 +546,7 @@ extern volatile uint32_t g_semfix_base;
 extern void (*volatile g_semfix_spu_hook)(uint32_t, uint32_t);
 extern uint32_t (*volatile g_semfix_store_tag_hook)(uint32_t);
 extern void semfix_note_spu(uint32_t, uint32_t);
+extern void semfix_note_spu_src(uint32_t, uint32_t, const void*);
 extern void semfix_pre_spu(uint32_t, uint32_t);
 extern void ps3_guest_mem_notify_put(uint32_t);
 extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
@@ -558,10 +559,27 @@ static int s_fast, s_fast_recheck = 3600;
 static float s_fast_minpsnr = 20.f;
 static volatile long s_fast_state;   /* 0 learning, 1 armed, -1 off */
 static SRWLOCK s_flock = SRWLOCK_INIT, s_fwork = SRWLOCK_INIT;
-static uint8_t *s_pc, *s_pz, *s_ps, *s_po, *s_wc, *s_wz, *s_wo, *s_preg;
+static uint8_t *s_pc, *s_pz, *s_ps, *s_po, *s_wc, *s_wz, *s_wo, *s_pv, *s_wv, *s_preg;
 static float *s_pscr, *s_wscr;
-typedef struct { uint32_t serial, ea, mode; uint8_t start[128]; int ended; int dof_off; } fast_rec;   /* dof_off: zero DOF params at entry */
+typedef struct { uint32_t serial, ea, mode; uint8_t start[128]; uint8_t ops[0x1000]; int motion; uint32_t lzx, lvcol; int ended; int dof_off; int not_dof; } fast_rec;   /* dof_off: zero DOF params at entry */
 #define FAST_NREC 8
+/* R3_DOF_FAST_TYPECHECK (default 1; 0 = old): job 419 runs every post-process list entry, not only depth of field.
+ * List: 3 ring buffers at 0x01345600 + buf*0x5000, entries of 0xA00 (FUN_00855680 rotates them each frame); the
+ * entry's type word sits 0x880 below the job descriptor (0x01344D80 + off). FUN_008557A8 queues type 3 (DOF,
+ * flags |1, the near/far floats at 0x013456A0..); FUN_00855A98 queues type 5 (flags |2, one intensity at
+ * 0x01345730), which every non-ADS frame has, and FUN_00857D0C gives it its own one-pass kernel chain (0xE06500).
+ * A type-5 entry leaves the DOF floats of the last ADS frame in place, so PC fast drew blur from them on every
+ * entry of the ring after aiming (blur flashing on and off with period 3) and probed / learned on jobs that
+ * are not DOF (inconclusive probes, "gave up"). Non-DOF entries now run the original job untouched. */
+static int s_probe_dump;   /* R3_DOF_PROBE_DUMP=N (diagnostic, default 0): write the first N compared probes to logs\\dofprobe_*.bin */
+static int s_typecheck = 1;
+static int dof_entry_not_dof(uint32_t ea)
+{
+    extern uint8_t* vm_base;
+    if (!s_typecheck || ea < 0x01345600u || ea >= 0x01345600u + 3u * 0x5000u) return 0;
+    if ((ea - 0x01345600u) % 0x5000u % 0xA00u) return 0;
+    return dof_be32(vm_base + ea - 0x880u) != 3u;
+}
 static fast_rec s_frec[FAST_NREC];
 static unsigned s_frec_next;
 static int s_end_n;
@@ -569,6 +587,10 @@ static uint8_t s_end_c[128], s_end_unch[128], s_end_const[128];
 static uint32_t s_probe_serial, s_probe_ea, s_entry_off = 0xFFFFFFFFu;
 static long long s_probe_t;
 static int s_probe_ok, s_probe_blur, s_label_n, s_since_check, s_preg_ok, s_inconc, s_indiff;
+/* R3_DOF_INCONC_ROW (default 1; 0 = old): the "6 probes in a row could not compare the job's depth copy" give-up
+ * counts consecutive probes; it was reset only by a good probe, so 6 scattered inconclusive probes among aim-ramp
+ * skips gave PC fast up for the level (2026-12-14 17:52 run, every later aim frame on the slow PS3 path) */
+static int s_inconc_row = 1;
 /* failed probes are retried (R3_DOF_GPU_APPROX_RETRY frames later) until
  * R3_DOF_GPU_APPROX_MAXFAIL of them without an arming in between */
 static int s_fast_retry = 60, s_fast_maxfail = 10, s_qfail, s_pchg;
@@ -594,6 +616,7 @@ static volatile long s_nout;
  * other one always "overlapped" the depth copy and every probe was inconclusive -> GAVE UP) */
 #define FAST_NPOP 1024   /* a job 419 makes ~450 kernel calls (colour / depth copies in strips, blur passes) */
 static fast_out s_pops[FAST_NPOP];
+static uint32_t s_popx[FAST_NPOP][5];   /* R3_DOF_PROBE_DUMP: owner kernel, mode (+0x20), out pitch, in pitch, 618 block depth col */
 static volatile long s_npop, s_pop_on;
 static int s_gser_ok, s_gser_bad;
 
@@ -730,6 +753,13 @@ int r3_dof_gpu_cpu_ref(uint32_t w, uint32_t h, const uint8_t* C, const uint8_t* 
     return 1;
 }
 
+/* RSX side (R3_DOF_GPU_SELFCHECK): the kernel 624 motion pass on the reference (V: velocity words the GPU read) */
+void r3_dof_gpu_cpu_motion(uint32_t w, uint32_t h, const uint8_t* V, uint8_t* out)
+{
+    const r3dof_fast_geom g = { w, h, 0, 0 };
+    r3dof_fast_motion(&g, V, out);
+}
+
 /* RSX side (VKR3DofGpu.cpp): the current request, 0 = none, 1 = active, 2 = served and withdrawn */
 int r3_dof_gpu_request(uint32_t* serial, uint32_t* geom, float* par, const uint8_t** ref)
 {
@@ -740,7 +770,7 @@ int r3_dof_gpu_request(uint32_t* serial, uint32_t* geom, float* par, const uint8
         *serial = s_greq_serial;
         memcpy(geom, s_greq_geom, sizeof s_greq_geom);
         memcpy(par, s_greq_par, sizeof s_greq_par);
-        *ref = s_greq_geom[3] == 1 ? s_gref : NULL;
+        *ref = (s_greq_geom[3] & 0xFFu) == 1 ? s_gref : NULL;
     }
     ReleaseSRWLockShared(&s_gpulock);
     return ok;
@@ -802,7 +832,7 @@ void r3_dof_gpu_result(uint32_t serial, int status, double a, double b)
 }
 
 /* armed frame on the GPU path: miss accounting for the previous request, then this one */
-static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_params* par, int check)
+static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_params* par, int check, uint32_t vcol)
 {
     AcquireSRWLockExclusive(&s_gpulock);
     int off = 0, after = 0;
@@ -828,7 +858,7 @@ static int gpu_post(uint32_t serial, const r3dof_fast_geom* g, const r3dof_fast_
     if (!off) {
         s_greq_serial = serial;
         s_gwithdrawn = 0;
-        s_greq_geom[0] = g->w; s_greq_geom[1] = g->h; s_greq_geom[2] = g->zx; s_greq_geom[3] = (uint32_t)check;
+        s_greq_geom[0] = g->w; s_greq_geom[1] = g->h; s_greq_geom[2] = g->zx; s_greq_geom[3] = (uint32_t)check | vcol << 8;   /* vcol: kernel 624 velocity column, 0 = no motion pass */
         memcpy(s_greq_par, par, sizeof s_greq_par);
         s_gprev = serial;
     }
@@ -919,6 +949,62 @@ static int s_zrelearn = 1;
 static volatile uint32_t s_zfix_blk, s_zfix_col;   /* block depth column -> the one the job reads (0 = none) */
 static uint32_t s_zfail[4];                        /* depth sources no column explained (searched once) */
 
+/* R3_DOF_FAST_MOTION (default 1; 0 = off, as before): job 419 has two shapes, read from the op list the PPU
+ * builds for it (0x80-byte ops at sync line - 0x800, count in line word 2 >> 16; op +0x0C kernel EA, +0x20 mode,
+ * +0x40 out, +0x50 in). Still camera: 618 copies colour and depth, 623/620/621/622/619 blur, the last op 618 mode 1
+ * retiles. Moving camera: a third 618 copy (the velocity plane, byte column 4096), the list ends at 623 mode 9 and
+ * the job runs the tail at line + 0x200: kernel 624 (igpic 0x00E06500, motion pass: A = max(CoC, |v|)) and the
+ * retile. PC fast knew only the first shape: on the second every probe failed (and R3_DOF_DEPTH_RELEARN took the
+ * velocity copy for depth), so while the player moves every aim frame ran on the PS3 path (slow, the #33 flashes).
+ * The depth column is the copy 623 mode 4 reads; the motion pass runs where the list has it (r3dof_fast_motion). */
+#define FAST_K618 0x00DFF880u
+#define FAST_K623 0x00E03580u
+#define FAST_K624 0x00E06500u
+static int s_motion = 1;
+static volatile uint32_t s_list_zx;   /* depth column of the last classified op list (0 = none yet) */
+static volatile uint32_t s_list_vin;  /* its velocity copy's source EA (never a depth column: R3_DOF_DEPTH_RELEARN skips it) */
+
+static uint32_t fast_in_col(const r3dof_fast_geom* g, uint32_t in)
+{
+    for (uint32_t k = 0; k < R3DOF_FAST_PITCH / 2048u; k++) {
+        r3dof_fast_geom t = *g; t.zx = k * 2048u;
+        if ((k == 0 || r3dof_fast_geom_ok(&t)) && R3DOF_FAST_EA + r3dof_fast_min_off(&t, k * 2048u) == in) return k * 2048u;
+    }
+    return 0xFFFFFFFFu;
+}
+
+/* 1 = moving-camera shape (motion pass), 0 = still, -1 = unknown; *zx depth column, *vcol velocity column */
+static int fast_oplist(uint32_t ea, const uint8_t* line, const uint8_t* ops, const r3dof_fast_geom* g, uint32_t* zx, uint32_t* vcol)
+{
+    *zx = 0; *vcol = 0;
+    const uint32_t lp = dof_be32(line + 12), n = dof_be32(line + 8) >> 16;
+    if (!g->w || !g->h || lp + 0x800u != ea || n < 2 || n > 16) return -1;
+    uint32_t m4in = 0, zin = 0, vin = 0, ncopy = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t* o = ops + i * 0x80u;
+        if (dof_be32(o + 0x0C) == FAST_K623 && dof_be32(o + 0x20) == 4u) m4in = dof_be32(o + 0x50);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t* o = ops + i * 0x80u;
+        if (dof_be32(o + 0x0C) != FAST_K618 || dof_be32(o + 0x20) != 0u) continue;
+        ncopy++;
+        const uint32_t in = dof_be32(o + 0x50);
+        if (in == R3DOF_FAST_EA) continue;   /* colour */
+        if (m4in && dof_be32(o + 0x40) == m4in) zin = in; else vin = in;
+    }
+    if (!zin || (*zx = fast_in_col(g, zin)) == 0xFFFFFFFFu || !*zx) { *zx = 0; return -1; }
+    const uint8_t* last = ops + (n - 1u) * 0x80u;
+    if (dof_be32(last + 0x0C) == FAST_K618 && dof_be32(last + 0x20) == 1u && ncopy == 2) return 0;
+    const uint8_t* t0 = ops + 0xA00u, * t1 = t0 + 0x80u;
+    if (vin && ncopy == 3 && dof_be32(last + 0x0C) == FAST_K623 && dof_be32(last + 0x20) == 9u &&
+        dof_be32(t0 + 0x0C) == FAST_K624 && dof_be32(t1 + 0x0C) == FAST_K618 && dof_be32(t1 + 0x20) == 1u) {
+        *vcol = fast_in_col(g, vin);
+        if (*vcol != 0xFFFFFFFFu && *vcol && *vcol != *zx) { s_list_vin = vin; return 1; }
+    }
+    *vcol = 0;
+    return -1;
+}
+
 /* kernel 618's per-frame block -> geometry; 1 = sane and at R3DOF_FAST_EA */
 static int fast_geom_block(uint32_t pe, r3dof_fast_geom* g, uint32_t* serial)
 {
@@ -926,6 +1012,7 @@ static int fast_geom_block(uint32_t pe, r3dof_fast_geom* g, uint32_t* serial)
     if (!b || dof_be32(b + 0x14) != R3DOF_FAST_EA) return 0;
     g->w = dof_be32(b); g->h = dof_be32(b + 4); g->zx = dof_be32(b + 8); g->bank = fast_tile_bank();
     { const uint32_t fb = s_zfix_blk, fc = s_zfix_col; if (fb && g->zx == fb) g->zx = fc; }
+    { const uint32_t lz = s_list_zx; if (lz && s_motion) g->zx = lz; }   /* R3_DOF_FAST_MOTION: the op list's depth column */
     *serial = dof_be32(b + 0x18);
     return 1;
 }
@@ -1148,9 +1235,18 @@ static int fast_rule_fits(const fast_sl_sample* s) { return fast_rule_fits_r(s, 
 /* learning, first lane of a job-419 frame (under s_flock): arm from the cache
  * when kernel 618's block (cached address first, then the one this session's
  * PS3-path frames learned) shows exactly the cached geometry */
-static void fast_cache_try_arm(uint32_t serial, uint32_t ea)
+/* R3_DOF_FAST_CACHE_AIMWAIT (default 1; 0 = old: 8 job 419 frames of any kind): the tries that wait for kernel
+ * 618's block to show the cached geometry count only frames whose DOF parameters are on (aiming), up to
+ * FAST_CACHE_AIM_TRIES. Job 419 also runs on hip-fire frames (parameters zero) where the block still holds
+ * another geometry (depth col 4096 vs the aim's 2048, 2026-12-14 17:52 run): the 8 tries were all used up
+ * before the first aim, the session probed instead and gave up, and every aim frame ran on the slow PS3 path
+ * (~20 fps, the blur flickering on/off at lv10:11, #33). */
+#define FAST_CACHE_AIM_TRIES 30
+static int s_cache_aimwait = 1;
+static void fast_cache_try_arm(uint32_t serial, uint32_t ea, int dof_off)
 {
     if (s_cache_state != 1 || s_fast_state != 0) return;
+    if (s_cache_aimwait && dof_off) return;
     const fast_cache* c = &s_cfile;
     if (s_entry_off != c->entry_off) {
         s_cache_state = 2;
@@ -1188,12 +1284,16 @@ static void fast_cache_try_arm(uint32_t serial, uint32_t ea)
     for (int i = 0; i < 2 && !pe; i++)
         if (cand[i] && fast_geom_block(cand[i], &g, &bs) && !memcmp(&g, &want, sizeof g) && r3dof_fast_geom_ok(&g)) pe = cand[i];
     if (!pe || !fast_params(ea, &par) || !g_semfix_base || !hj_mem(R3DOF_FAST_EA, R3DOF_FAST_READ)) {
-        if (++s_cache_tries >= FAST_CACHE_TRIES) {
+        r3dof_fast_geom sg = { 0, 0, 0, 0 };
+        uint32_t sbs = 0;
+        const int seen = (c->pe && fast_geom_block(c->pe, &sg, &sbs)) || (s_geo_pe && fast_geom_block(s_geo_pe, &sg, &sbs));
+        if (++s_cache_tries >= (s_cache_aimwait ? FAST_CACHE_AIM_TRIES : FAST_CACHE_TRIES)) {
             s_cache_state = 2;
-            fprintf(stderr, "[dof-fast] R3_DOF_FAST_CACHE: no kernel 618 block with the cached geometry %ux%u depth col %u bank %u in %d job 419 frames (resolution changed?) -> probing%c",
-                    c->w, c->h, c->zx, c->bank, s_cache_tries, 10);
-        } else if (s_cache_tries == 1)
-            fprintf(stderr, "[dof-fast] R3_DOF_FAST_CACHE: serial 0x%X: kernel 618 block not (yet) showing the cached geometry -> PS3 path for this frame, retried next frame%c", serial, 10);
+            fprintf(stderr, "[dof-fast] R3_DOF_FAST_CACHE: no kernel 618 block with the cached geometry %ux%u depth col %u bank %u in %d %sjob 419 frames (block shows %ux%u depth col %u bank %u, serial 0x%X; resolution changed?) -> probing%c",
+                    c->w, c->h, c->zx, c->bank, s_cache_tries, s_cache_aimwait ? "aim " : "", seen ? sg.w : 0, seen ? sg.h : 0, seen ? sg.zx : 0, seen ? sg.bank : 0, sbs, 10);
+        } else if (s_cache_tries <= 3)
+            fprintf(stderr, "[dof-fast] R3_DOF_FAST_CACHE: serial 0x%X: kernel 618 block not (yet) showing the cached geometry (shows %ux%u depth col %u bank %u, serial 0x%X; params %s) -> PS3 path for this frame, retried next frame%c",
+                    serial, seen ? sg.w : 0, seen ? sg.h : 0, seen ? sg.zx : 0, seen ? sg.bank : 0, sbs, fast_params(ea, &par) ? "ok" : "rejected", 10);
         return;
     }
     s_cache_state = 2;
@@ -1837,8 +1937,8 @@ static void fuse_ps3_check(uint32_t serial)
     const int probe = s_probe_serial == serial && s_preg_ok;
     const fast_copy cc = s_ccopy;
     const uint32_t cin = s_geo_cin;
-    int dof_off = 0;
-    for (int i = 0; i < FAST_NREC; i++) if (s_frec[i].serial == serial) { dof_off = s_frec[i].dof_off; break; }
+    int dof_off = 0, not_dof = 0;
+    for (int i = 0; i < FAST_NREC; i++) if (s_frec[i].serial == serial) { dof_off = s_frec[i].dof_off; not_dof = s_frec[i].not_dof; break; }
     ReleaseSRWLockExclusive(&s_flock);
     if (!g.w || !r3dof_fast_geom_ok(&g)) return;
     const uint8_t* rd = (vm_sudo_base ? vm_sudo_base : vm_base) + R3DOF_FAST_EA;
@@ -1866,6 +1966,12 @@ static void fuse_ps3_check(uint32_t serial)
      * PS3 shows the sharp scene; the recompiled job's IEEE maths turns the zero depth terms into inf/NaN and a
      * partly garbled output that the saturation test lets through (purple hip-fire frames). Neutral = the PS3's output. */
     const int why = dof_off ? 4 : r3dof_fast_bad_frame(inknown, dark, fp16, sat);
+    if (s_trace) {
+        static volatile long tn;
+        if (InterlockedIncrement(&tn) <= 400)
+            fprintf(stderr, "[dof-fast] fuse serial=0x%X frame=%ld not_dof=%d dof_off=%d why=%d inknown=%d dark=%d fp16=%d sat=%d%c",
+                    serial, (long)g_port_frame_no, not_dof, dof_off, why, inknown, dark, fp16, sat, 10);
+    }
     int held = 0;
     if (why) {
         if (s_pgood && why != 4 && s_phold_run < 3 && !memcmp(&s_pgood_geo, &g, sizeof g) &&
@@ -1958,6 +2064,14 @@ static void fast_semfix_hook(uint32_t word, uint32_t val)
     if (inok && pok && reg && !pchg) {
         r3dof_fast_detile(&g, reg, 0, s_ps);
         r3dof_fast_run(&g, s_pc, s_pz, s_po, &par, s_pscr);
+        for (int i = 0; i < FAST_NREC; i++)
+            if (s_frec[i].serial == serial) {
+                if (s_motion && s_frec[i].motion == 1) {   /* R3_DOF_FAST_MOTION: the job's kernel 624 pass */
+                    r3dof_fast_detile(&g, s_preg, s_frec[i].lvcol, s_pv);
+                    r3dof_fast_motion(&g, s_pv, s_po);
+                }
+                break;
+            }
         for (long i = 0; i < npx; i++) {
             const int da = (int)s_ps[i * 4] - (int)s_po[i * 4];
             amatch += da >= -2 && da <= 2;
@@ -1968,6 +2082,48 @@ static void fast_semfix_hook(uint32_t word, uint32_t val)
         }
     }
     const double psnr = se > 0 ? 10.0 * log10(255.0 * 255.0 * npx / se) : 99.0;
+    if (s_probe_dump > 0 && inok && pok && reg && !pchg) {   /* R3_DOF_PROBE_DUMP: inputs + both outputs for offline study */
+        s_probe_dump--;
+        char fn[96];
+        snprintf(fn, sizeof fn, "logs\\dofprobe_%04X_col%u.bin", serial, g.zx);
+        FILE* df = fopen(fn, "wb");
+        if (df) {
+            const uint32_t hd[4] = { g.w, g.h, g.zx, g.bank };
+            fwrite(hd, 4, 4, df); fwrite(&par, sizeof par, 1, df); fwrite(s_probe_pblk, 1, 0xC0u, df);
+            fwrite(s_pc, 4, (size_t)npx, df); fwrite(s_pz, 4, (size_t)npx, df);
+            fwrite(s_ps, 4, (size_t)npx, df); fwrite(s_po, 4, (size_t)npx, df);
+            {   /* the sync line at job entry, then detiled planes of cols 2048 and 4096 (depth / velocity) */
+                uint8_t line[128] = { 0 };
+                for (int i = 0; i < FAST_NREC; i++) if (s_frec[i].serial == serial) { memcpy(line, s_frec[i].start, 128); break; }
+                fwrite(line, 1, 128, df);
+                const uint8_t* cur = hj_mem(s_probe_ea, 0x90u);
+                uint8_t c90[0x90] = { 0 };
+                if (cur) memcpy(c90, cur, 0x90u);
+                fwrite(c90, 1, 0x90u, df);
+                for (uint32_t col = 2048; col <= 4096; col += 2048) {
+                    r3dof_fast_geom t = g; t.zx = col;
+                    if (r3dof_fast_geom_ok(&t)) r3dof_fast_detile(&t, s_preg, col, s_wz); else memset(s_wz, 0, (size_t)npx * 4);
+                    fwrite(s_wz, 4, (size_t)npx, df);
+                }
+                const uint32_t dp = dof_be32(line + 12);
+                fwrite(&dp, 4, 1, df);
+                for (int i = 0; i < FAST_NREC; i++) if (s_frec[i].serial == serial) { fwrite(s_frec[i].ops, 1, 0x1000u, df); break; }
+            }
+            fclose(df);
+        }
+        snprintf(fn, sizeof fn, "logs\\dofprobe_%04X_col%u.txt", serial, g.zx);
+        df = fopen(fn, "w");
+        if (df) {
+            const long n = s_npop < FAST_NPOP ? s_npop : FAST_NPOP;
+            fprintf(df, "serial 0x%X block col %u -> used %u (zfix blk %u col %u) cin 0x%08X zin 0x%08X ccopy 0x%08X<-0x%08X zcopy 0x%08X<-0x%08X ops %ld\n",
+                    serial, s_zfix_blk && g.zx == s_zfix_col ? s_zfix_blk : g.zx, g.zx, s_zfix_blk, s_zfix_col, s_geo_cin, s_geo_zin,
+                    s_ccopy.ea, s_ccopy.in, s_zcopy.ea, s_zcopy.in, s_npop);
+            for (long i = 0; i < n; i++)
+                fprintf(df, "#%ld k%u mode %08X out 0x%08X p%u in 0x%08X p%u col %d\n", i, s_popx[i][0], s_popx[i][1],
+                        s_pops[i].out, s_popx[i][2], s_pops[i].in, s_popx[i][3], (int)s_popx[i][4]);
+            fclose(df);
+        }
+    }
     const int isblur = blur * 20 >= npx;
     const int checked = inok && pok && reg && !pchg;
     const int verdict = checked ? r3dof_fast_probe_verdict(amatch, blur, npx, psnr, s_fast_minpsnr) : 0;
@@ -2015,6 +2171,7 @@ static void fast_semfix_hook(uint32_t word, uint32_t val)
                 serial, (long)g_port_frame_no, gok ? g.w : 0, gok ? g.h : 0, g.zx, g.bank, gok ? fast_cmp_name(zst) : "not learned", s_zcopy.ea,
                 fast_cmp_name(cst), s_ccopy.ea, pok ? "ok" : "rejected", 100.0 * amatch / npx, (double)dasum / npx, 100.0 * blur / npx, psnr,
                 good ? "ok" : inconc ? "inconclusive" : indiff ? "input DIFF" : ramp_nc ? (s_probe_ramp ? "SKIP (zoom ramp, not counted)" : "SKIP (CoC settling, not counted)") : "FAIL", 10);
+    if (!inconc && s_inconc_row) s_inconc = 0;   /* R3_DOF_INCONC_ROW: "in a row" = consecutive probes */
     if (good) {
         s_inconc = 0;
         s_geo_arm = g;
@@ -2068,7 +2225,17 @@ static void fast_kernel_note(spu_context* ctx, uint32_t owner)
     const uint32_t p = dof_be32(ls + r3) & 0x3FFF0u;
     if (p > SPU_LS_SIZE - 0x60u) return;
     const fast_out o = { dof_be32(ls + p + 0x40), dof_be32(ls + p + 0x50) };
-    if (s_pop_on) { const long k = InterlockedIncrement(&s_npop) - 1; if (k < FAST_NPOP) s_pops[k] = o; }
+    if (s_pop_on) {
+        const long k = InterlockedIncrement(&s_npop) - 1;
+        if (k < FAST_NPOP) {
+            s_pops[k] = o;
+            if (s_probe_dump) {
+                const uint8_t* b = owner == FAST_DETILE_IMG ? hj_mem(dof_be32(ls + p + 0x18), 0x20u) : NULL;
+                s_popx[k][0] = owner; s_popx[k][1] = dof_be32(ls + p + 0x20); s_popx[k][2] = dof_be32(ls + p + 0x44);
+                s_popx[k][3] = dof_be32(ls + p + 0x54); s_popx[k][4] = b ? dof_be32(b + 8) : 0xFFFFFFFFu;
+            }
+        }
+    }
     long n = s_nout, i = 0;
     for (; i < n; i++) if (s_outs[i].out == o.out && s_outs[i].in == o.in) break;
     if (i == n && n < FAST_NOUT) {
@@ -2099,7 +2266,7 @@ static void fast_kernel_note(spu_context* ctx, uint32_t owner)
                 if (o.in == s_geo_cin) s_ccopy = c;
                 else if (o.in == s_geo_zin) s_zcopy = c;
                 else if (s_zrelearn && o.in - R3DOF_FAST_EA < R3DOF_FAST_READ && (!s_ccopy.ea || o.out != s_ccopy.ea) &&
-                         o.in != s_zfail[0] && o.in != s_zfail[1] && o.in != s_zfail[2] && o.in != s_zfail[3]) {
+                         o.in != s_list_vin && o.in != s_zfail[0] && o.in != s_zfail[1] && o.in != s_zfail[2] && o.in != s_zfail[3]) {
                     /* a depth detile from another column: the tiles repeat every 2048 bytes, so keep the
                      * block's offset inside the 2048-byte group and find the group the job reads */
                     const uint32_t blk = s_zfix_blk && g.zx == s_zfix_col ? s_zfix_blk : g.zx;
@@ -2111,6 +2278,7 @@ static void fast_kernel_note(spu_context* ctx, uint32_t owner)
                     }
                     if (zx) {
                         s_zfix_col = zx; MemoryBarrier(); s_zfix_blk = zx == blk ? 0 : blk;
+                        { static volatile long s_rl; if (InterlockedIncrement(&s_rl) <= 16) fprintf(stderr, "[dof-fast] depth relearn: block col %u, the job reads col %u (in 0x%08X -> 0x%08X)%c", blk, zx, o.in, o.out, 10); }
                         s_geo = t; s_geo_zin = o.in; s_zcopy = c;
                     } else {
                         static unsigned nf;
@@ -2253,6 +2421,7 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
 {
     extern uint8_t* vm_base;
     LARGE_INTEGER t0, t1, ta, tb, tc; QueryPerformanceCounter(&t0);
+    const uint32_t vcol = s_motion && r->motion == 1 ? r->lvcol : 0;   /* R3_DOF_FAST_MOTION */
     AcquireSRWLockExclusive(&s_fwork);
     uint8_t* reg = vm_base + R3DOF_FAST_EA;
     /* R3_DOF_GPU_KEEP: a give-up on unserved requests (not a failed self-check) is retried on the next level */
@@ -2295,7 +2464,7 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
     int enc = !gpu || (!s_gtrusted && !s_gself);
     if (!enc) {
         /* R3_DOF_GPU_SELFCHECK: no CPU result; the first frame (and the one after a missed check) asks for the self-check */
-        if (!gpu_post(r->serial, g, par, check ? 2 : 0)) { gpu = 0; enc = 1; }
+        if (!gpu_post(r->serial, g, par, check ? 2 : 0, vcol)) { gpu = 0; enc = 1; }
         else if (check) s_gcheck_serial = r->serial;
     }
     ta = tb = tc = t0;
@@ -2311,6 +2480,10 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
         int held = fast_black_hold(g, r->serial, gate_tmo);
         if (!held) {
             r3dof_fast_run(g, s_wc, s_wz, s_wo, par, s_wscr);
+            if (vcol) {
+                r3dof_fast_detile(g, reg, vcol, s_wv);
+                r3dof_fast_motion(g, s_wv, s_wo);
+            }
             int sat;
             if (s_fuse && s_bhold && s_bfirst && (sat = r3dof_fast_coc_sat_permille(s_wo, g->w * g->h, 7)) >= R3DOF_FAST_SAT_PM) {
                 /* R3_DOF_FIRST_USE_GUARD: first fast frame (nothing to hold) with garbage depth */
@@ -2324,7 +2497,7 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
         int posted = 0;
         if (gpu && !(held && check)) {
             if (check) memcpy(s_gref, s_wo, (size_t)g->w * g->h * 4u);
-            posted = gpu_post(r->serial, g, par, check);
+            posted = gpu_post(r->serial, g, par, check, vcol);
             if (posted && check) s_gcheck_serial = r->serial;
         }
         r3dof_fast_encode(g, reg, s_wo);
@@ -2343,7 +2516,7 @@ static void fast_frame(const fast_rec* r, const r3dof_fast_params* par, const r3
     const uint32_t lea = g_semfix_base + FAST_LABEL * 16u, be = __builtin_bswap32(s_label_val);
     semfix_pre_spu(lea, 4);
     fast_put(lea, &be, 4);
-    t_fast_self = 1; semfix_note_spu(lea, 4); t_fast_self = 0;
+    t_fast_self = 1; semfix_note_spu_src(lea, 4, &be); t_fast_self = 0;
     QueryPerformanceCounter(&t1);
     if (gpu && !enc) {
         static volatile long long s_gtk, s_gnext;
@@ -2459,16 +2632,38 @@ static int fast_entry(spu_context* ctx)
         r = &s_frec[s_frec_next++ % FAST_NREC];
         r->serial = serial; r->ea = ea; r->ended = 0; r->mode = 1;
         memcpy(r->start, vm_base + ea, 128);
+        {
+            const uint32_t dp = dof_be32(r->start + 12);
+            const uint8_t* dm = dp ? hj_mem(dp, 0x1000u) : NULL;
+            if (dm) memcpy(r->ops, dm, 0x1000u); else memset(r->ops, 0, 0x1000u);
+            r3dof_fast_geom lg = s_geo_arm.w ? s_geo_arm : s_geo;
+            r->motion = dm && s_motion ? fast_oplist(ea, r->start, r->ops, &lg, &r->lzx, &r->lvcol) : -1;
+            if (r->motion >= 0) s_list_zx = r->lzx;
+            else if (dm && s_motion && lg.w && (dof_be32(r->start + 8) >> 16) >= 5u) {   /* short lists: DOF off, no blur */
+                static volatile long s_ul;
+                if (InterlockedIncrement(&s_ul) <= 8)
+                    fprintf(stderr, "[dof-fast] R3_DOF_FAST_MOTION: serial 0x%X: job 419 op list of an unknown shape (%u ops at 0x%08X) -> block geometry, no motion pass%c",
+                            serial, dof_be32(r->start + 8) >> 16, dof_be32(r->start + 12), 10);
+            }
+            if (s_trace && r->motion >= 0) {
+                static volatile long s_ml;
+                if (InterlockedIncrement(&s_ml) <= 64)
+                    fprintf(stderr, "[dof-fast] serial 0x%X: op list %s, depth col %u, velocity col %u%c", serial,
+                            r->motion ? "with the kernel 624 motion pass" : "without motion pass", r->lzx, r->lvcol, 10);
+            }
+        }
         {   /* zero zn / zf / near max / far max: the blur is off this frame (hip fire), see fuse_ps3_check */
             const uint8_t* pb0 = hj_mem(ea + 0x90u, 0xC0u);
             r->dof_off = pb0 && !dof_be32(pb0 + 0x10) && !dof_be32(pb0 + 0x14) && !dof_be32(pb0 + 0x58) && !dof_be32(pb0 + 0x78);
         }
+        r->not_dof = dof_entry_not_dof(ea);   /* R3_DOF_FAST_TYPECHECK: not a DOF entry -> the original job */
         LARGE_INTEGER t; QueryPerformanceCounter(&t);
         if (s_probe_serial && t.QuadPart - s_probe_t > s_qf / 2) s_probe_serial = 0;   /* job never stored the label */
         if (!s_ads_t0) { s_ads_t0 = t.QuadPart; s_ads_f0 = (long)g_port_frame_no; }
         if (s_fast_state < 0) fast_recover();
-        if (s_fast_state == 0) fast_cache_try_arm(serial, ea);
-        if (s_fast_state == 0) {
+        if (s_fast_state == 0 && !r->not_dof) fast_cache_try_arm(serial, ea, r->dof_off);
+        if (r->not_dof) {
+        } else if (s_fast_state == 0) {
             if (!s_probe_serial && (long)(g_port_frame_no - s_probe_after) >= 0) fast_probe_begin(serial, ea);
         } else if (s_fast_state == 1) {
             uint32_t bs = 0;
@@ -2497,7 +2692,7 @@ static int fast_entry(spu_context* ctx)
             }
         }
     }
-    if (first && s_robust) {
+    if (first && s_robust && !r->not_dof) {
         const uint8_t* pb = hj_mem(ea + 0x90u, 0xC0u);
         if (pb && s_last_pblk_ok && s_fast_state == 0 && s_ramp_hold > 0 && fast_params_ramp(s_last_pblk, pb))
             s_ramp_frame = g_port_frame_no;   /* any frame's ramp, not only probe frames' (R3_DOF_GPU_APPROX_RAMP_HOLD) */
@@ -2507,7 +2702,7 @@ static int fast_entry(spu_context* ctx)
     }
     if (check_ok && g_port_frame_no - s_gramp_frame <= s_gcheck_ramp_hold) check_ok = 0;
     const int mode = r->mode;
-    if (first && !s_ads_logged) {
+    if (first && !s_ads_logged && !r->not_dof) {
         if (mode != 2) {
             s_ads_ps3++;
             s_ads_probes += s_probe_serial == serial;
@@ -2531,6 +2726,15 @@ static int fast_entry(spu_context* ctx)
     }
     if (first && mode != 2 && s_fuse) s_fuse_serial = serial;
     if (mode != 2) { t_in_job = serial; return 0; }
+    if (first && s_trace) {
+        /* R3_DOF_TRACE: the CoC parameters each armed frame used (flicker hunts) */
+        fprintf(stderr, "[dof-fast] armed serial=0x%X frame=%ld blk=%u ea=0x%08X cnt=%u type=%u near a=%g b=%g max=%g split=%g far a=%g b=%g max=%g mask g=%g%c",
+                serial, (long)g_port_frame_no, (unsigned)(check_ok ? 0 : 1), rc.ea,
+                rc.ea >= 0x01345600u ? dof_be32(vm_base + 0x01344D38u + (rc.ea - 0x01345600u) / 0x5000u * 4u) : 999u,
+                rc.ea >= 0x01345600u ? dof_be32(vm_base + rc.ea - 0x880u) : 999u,
+                par.near_a, par.near_b, par.near_max, par.split,
+                par.far_a, par.far_b, par.far_max, par.mask_gain, 10);
+    }
     if (first) fast_frame(&rc, &par, &g, check_ok);
     memset(&ctx->gpr[3], 0, sizeof ctx->gpr[3]);   /* the job's return value */
     ctx->pc = FAST_LINK;
@@ -2576,6 +2780,7 @@ static void ps3g_entry(spu_context* ctx, uint32_t serial)
         const uint8_t* pb0 = hj_mem(ea + 0x90u, 0xC0u);
         r->dof_off = pb0 && !dof_be32(pb0 + 0x10) && !dof_be32(pb0 + 0x14) && !dof_be32(pb0 + 0x58) && !dof_be32(pb0 + 0x78);
     }
+    r->not_dof = dof_entry_not_dof(ea);
     ReleaseSRWLockExclusive(&s_flock);
     guard_begin(serial, 1);
     if (s_fuse) s_fuse_serial = serial;
@@ -2844,6 +3049,8 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
 {
     LARGE_INTEGER q; QueryPerformanceFrequency(&q); s_qf = q.QuadPart;
     s_trace = env_int("R3_DOF_TRACE", 0);
+    s_typecheck = port_native_parse_bool(getenv("R3_DOF_FAST_TYPECHECK"), 1);
+    { const char* e = getenv("R3_DOF_PROBE_DUMP"); s_probe_dump = e ? atoi(e) : 0; }
     s_cap_max = env_int("R3_DOF_CAPTURE", 0);
     s_cap_every = env_int("R3_DOF_CAPTURE_EVERY", 1); if (s_cap_every < 1) s_cap_every = 1;
     s_native = port_native_parse_bool(getenv("R3_NATIVE_DOF"), R3_NATIVE_DOF_DEFAULT);
@@ -2938,12 +3145,14 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
     if (s_fast) {
         const size_t img = FAST_NPX * 4, scr = sizeof(float) * R3DOF_FAST_SCRATCH;
         s_fast_recheck = env_int("R3_DOF_GPU_APPROX_RECHECK", 3600);
+        s_cache_aimwait = port_native_parse_bool(getenv("R3_DOF_FAST_CACHE_AIMWAIT"), 1);
+        s_inconc_row = port_native_parse_bool(getenv("R3_DOF_INCONC_ROW"), 1);
         { const char* e = getenv("R3_DOF_GPU_APPROX_MINPSNR"); if (e && *e) s_fast_minpsnr = (float)atof(e); }
         s_fast_retry = env_int("R3_DOF_GPU_APPROX_RETRY", 60); if (s_fast_retry < 0) s_fast_retry = 0;
         s_fast_maxfail = env_int("R3_DOF_GPU_APPROX_MAXFAIL", 10); if (s_fast_maxfail < 1) s_fast_maxfail = 1;
         s_ramp_hold = env_int("R3_DOF_GPU_APPROX_RAMP_HOLD", 30); if (s_ramp_hold < 0) s_ramp_hold = 0;
         g_r3dof_fast_mask = port_native_parse_bool(getenv("R3_DOF_FAST_MASK"), 1);
-        uint8_t** bufs[] = { &s_pc, &s_pz, &s_ps, &s_po, &s_wc, &s_wz, &s_wo };
+        uint8_t** bufs[] = { &s_pc, &s_pz, &s_ps, &s_po, &s_wc, &s_wz, &s_wo, &s_pv, &s_wv };
         int ok = 1;
         for (unsigned i = 0; i < sizeof bufs / sizeof bufs[0]; i++) ok &= (*bufs[i] = (uint8_t*)_aligned_malloc(img, 64)) != NULL;
         ok &= (s_pscr = (float*)_aligned_malloc(scr, 64)) != NULL;
@@ -2976,6 +3185,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
                     s_fgate, s_fgate_ms, s_bhold, 10);
     s_block_stale = port_native_parse_bool(getenv("R3_DOF_FAST_BLOCK_STALE"), 1);
             s_zrelearn = port_native_parse_bool(getenv("R3_DOF_DEPTH_RELEARN"), 1);
+            s_motion = port_native_parse_bool(getenv("R3_DOF_FAST_MOTION"), 1);
             s_ps3fix = port_native_parse_bool(getenv("R3_DOF_PS3_FALLBACK_FIX"), 1);
             s_recover = port_native_parse_bool(getenv("R3_DOF_FAST_RECOVER"), 1);
             s_ps3gate = port_native_parse_bool(getenv("R3_DOF_PS3_RSX_GATE"), 1);

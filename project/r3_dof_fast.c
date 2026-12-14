@@ -276,3 +276,30 @@ void r3dof_fast_run(const r3dof_fast_geom* g, const uint8_t* C, const uint8_t* Z
         }
     }
 }
+
+/* job 419's motion pass (kernel 624, igpic 0x00E06500; the game appends it while the camera moves): the
+ * velocity plane (bytes 1, 2 of each word, v = byte / 256 * 2.00784326 - 1) widens the CoC byte:
+ * A = max(A, min(255, floor(|v| * 256))). Its RGB smear is at most 1 px (11 taps of v / 11, truncated) and is
+ * not applied. Checked against the PS3 job's output on dumped frames: A identical on every pixel. */
+uint8_t r3dof_fast_motion_len(uint8_t b1, uint8_t b2)
+{
+    volatile float vx = (float)b1 * (1.f / 256.f), vy = (float)b2 * (1.f / 256.f);
+    vx = vx * 2.0078432559967041f; vy = vy * 2.0078432559967041f;
+    vx = vx - 1.f; vy = vy - 1.f;
+    volatile float xx = vx * vx, yy = vy * vy;
+    volatile float d = xx + yy;
+    /* floor(sqrt(d) * 256) exactly (the GLSL port does the same integer check: its sqrt is not correctly rounded) */
+    int l = (int)(sqrtf(d) * 256.f);
+    if ((float)((l + 1) * (l + 1)) * (1.f / 65536.f) <= d) l++;
+    else if (l > 0 && (float)(l * l) * (1.f / 65536.f) > d) l--;
+    return l >= 255 ? 255 : (uint8_t)l;
+}
+
+void r3dof_fast_motion(const r3dof_fast_geom* g, const uint8_t* V, uint8_t* out)
+{
+    const uint32_t n = g->w * g->h;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t l = r3dof_fast_motion_len(V[i * 4u + 1u], V[i * 4u + 2u]);
+        if (l > out[i * 4u]) out[i * 4u] = l;
+    }
+}

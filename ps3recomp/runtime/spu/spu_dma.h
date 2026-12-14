@@ -372,8 +372,8 @@ static inline int mfc_do_transfer_lean(spu_context* spu, uint32_t lsa, uint64_t 
           extern void semlog_note_mem(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
           if (g_semlog_on) semlog_note_mem((uint32_t)ea, size, 1, (uint32_t)spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK); }
         { extern volatile uint32_t g_semfix_base;
-          extern void semfix_note_spu(uint32_t, uint32_t);
-          if (g_semfix_base && (uint32_t)ea - g_semfix_base < 0x1000u) semfix_note_spu((uint32_t)ea, size); }
+          extern void semfix_note_spu_src(uint32_t, uint32_t, const void*);
+          if (g_semfix_base && (uint32_t)ea - g_semfix_base < 0x1000u) semfix_note_spu_src((uint32_t)ea, size, ls_ptr); }
         { const uint32_t e = (uint32_t)ea;
           if (e < 0x40005000u && e + size > 0x40003000u) {
               static int _n = 0;
@@ -505,7 +505,7 @@ static inline uint32_t mfc_list_bulk(spu_context* spu, uint32_t el0, uint32_t nu
         extern volatile int g_semlog_on;
         extern void semlog_note_mem(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
         extern volatile uint32_t g_semfix_base;
-        extern void semfix_note_spu(uint32_t, uint32_t);
+        extern void semfix_note_spu_src(uint32_t, uint32_t, const void*);
         const uint32_t pc = (uint32_t)spu->pc & SPU_LS_MASK;
         uint32_t off = 0;
         for (uint32_t k = 0; k < n; k++) {
@@ -520,7 +520,7 @@ static inline uint32_t mfc_list_bulk(spu_context* spu, uint32_t el0, uint32_t nu
                 ps3_guest_mem_notify_put(e);
                 if (g_spu_put_hook) g_spu_put_hook(e, sz);
                 if (g_semlog_on) semlog_note_mem(e, sz, 1, (uint32_t)spu->image_id, pc);
-                if (g_semfix_base && e - g_semfix_base < 0x1000u) semfix_note_spu(e, sz);
+                if (g_semfix_base && e - g_semfix_base < 0x1000u) semfix_note_spu_src(e, sz, ls_ptr + off);
             }
             off += sz;
         }
@@ -1114,8 +1114,8 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
           extern void semlog_note_mem(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
           if (g_semlog_on) semlog_note_mem((uint32_t)ea, size, 1, (uint32_t)spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK); }
         { extern volatile uint32_t g_semfix_base;   /* R3_SEMFIX: label release/clear order */
-          extern void semfix_note_spu(uint32_t, uint32_t);
-          if (g_semfix_base && (uint32_t)ea - g_semfix_base < 0x1000u) semfix_note_spu((uint32_t)ea, size); }
+          extern void semfix_note_spu_src(uint32_t, uint32_t, const void*);
+          if (g_semfix_base && (uint32_t)ea - g_semfix_base < 0x1000u) semfix_note_spu_src((uint32_t)ea, size, ls_ptr); }
         /* Bink sync-area watch (armed by the PPU barrier probe): log SPU PUTs
          * that touch the per-SPU lane counters. */
         { extern uint32_t g_barrier_sync_watch;

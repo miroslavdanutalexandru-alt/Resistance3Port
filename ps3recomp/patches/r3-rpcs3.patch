@@ -21874,7 +21874,7 @@ index c9bed75..cb4443c 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..5f0310b 100644
+index 4afff84..cfc4b7c 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -22235,6 +22235,24 @@ index 4afff84..5f0310b 100644
  
  	// Resource cleanup.
  	{
+@@ -355,7 +602,7 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+ 
+ 			if (viable)
+ 			{
+-				image_to_flip = section.surface->get_surface(rsx::surface_access::transfer_read);
++				image_to_flip = section.surface->get_surface(rsx::surface_access::transfer_read);
+ 
+ 				std::tie(info->width, info->height) = rsx::apply_resolution_scale<true>(
+ 					RSX(m_ctx)->resolution_scaling_config,
+@@ -369,7 +616,7 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
+ 	{
+ 		// Hack - this should be the first location to check for output
+ 		// The render might have been done offscreen or in software and a blit used to display
+-		image_to_flip = dynamic_cast<vk::viewable_image*>(surface->get_raw_texture());
++		image_to_flip = dynamic_cast<vk::viewable_image*>(surface->get_raw_texture());
+ 	}
+ 
+ 	// The correct output format is determined by the AV configuration set in CellVideoOutConfigure by the game.
 @@ -398,6 +645,7 @@ vk::viewable_image* VKGSRender::get_present_source(/* inout */ vk::present_surfa
  			flush_command_queue();
  		}
@@ -53059,10 +53077,10 @@ index 0000000..b72f402
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
 new file mode 100644
-index 0000000..537fb88
+index 0000000..3462a75
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3DofGpu.cpp
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,564 @@
 +// R3PORT R3_DOF_GPU (default on; host side and env in project\r3_native_dof.c): the "PC fast" aim-down-sights blur on the GPU.
 +//
 +// With R3_DOF_GPU_APPROX=1 the host skips SPU job 419 (the ADS depth of field) and computes a close approximation of its
@@ -53117,7 +53135,11 @@ index 0000000..537fb88
 +// guest-order words; par: the 16 floats) -> out (w x h, bytes A R G B); 0 = not available (no comparison)
 +extern "C" int r3_dof_gpu_cpu_ref(uint32_t w, uint32_t h, const uint8_t* C, const uint8_t* Z, const float* par, uint8_t* out);
 +extern "C" int r3_dof_gpu_cpu_ref_default(uint32_t, uint32_t, const uint8_t*, const uint8_t*, const float*, uint8_t*) { return 0; }
++// the kernel 624 motion pass on the self-check's reference (V: velocity words the GPU read)
++extern "C" void r3_dof_gpu_cpu_motion(uint32_t w, uint32_t h, const uint8_t* V, uint8_t* out);
++extern "C" void r3_dof_gpu_cpu_motion_default(uint32_t, uint32_t, const uint8_t*, uint8_t*) {}
 +#pragma comment(linker, "/alternatename:r3_dof_gpu_cpu_ref=r3_dof_gpu_cpu_ref_default")
++#pragma comment(linker, "/alternatename:r3_dof_gpu_cpu_motion=r3_dof_gpu_cpu_motion_default")
 +// R3_DOF_GUEST_GUARD: restores job 419's output lines in guest memory that were overwritten after its writer finished
 +// (sudo view, size = the 352 x 8192 region, comp = the light buffer's draw tag: one composite); 1 = guest memory holds that output, decode it
 +extern "C" int r3_dof_guest_guard(uint8_t* sudo, uint32_t size, uint64_t comp);
@@ -53250,13 +53272,14 @@ index 0000000..537fb88
 +				const u32 raw = idx < nsrc ? s[idx] : 0u;
 +				return ((raw & 0x00ff00ffu) << 8) | ((raw >> 8) & 0x00ff00ffu);
 +			};
-+			std::vector<u32> C(u64{w} * h), Z(u64{w} * h);
++			std::vector<u32> C(u64{w} * h), Z(u64{w} * h), V(pw[13] != 0xFFFFFFFFu ? u64{w} * h : 0);
 +			for (u32 y = 0; y < h; y++)
 +			{
 +				for (u32 x = 0; x < w; x++)
 +				{
 +					C[u64{y} * w + x] = gword(x, y);
 +					Z[u64{y} * w + x] = gword(pw[2] / 4u + x, y);
++					if (!V.empty()) V[u64{y} * w + x] = gword(pw[13] / 4u + x, y);
 +				}
 +			}
 +			g_dg.rbsrc->unmap();
@@ -53271,6 +53294,7 @@ index 0000000..537fb88
 +				std::vector<u8>().swap(g_dg.check_ref);
 +				return;
 +			}
++			if (!V.empty()) r3_dof_gpu_cpu_motion(w, h, reinterpret_cast<const u8*>(V.data()), g_dg.check_ref.data());
 +		}
 +		const u8* got = static_cast<const u8*>(g_dg.rb->map(0, u64{tw} * h * 4));
 +		const u8* ref = g_dg.check_ref.data();
@@ -53429,8 +53453,9 @@ index 0000000..537fb88
 +			return shown;
 +		}
 +
-+		const u32 w = geom[0], h = geom[1], zx = geom[2];
-+		if (!w || !h || (w & 1) || (h & 1) || w > 512 || h > 512 || (zx & 3) || zx < w * 4 || zx + w * 4 > 8192u)
++		const u32 w = geom[0], h = geom[1], zx = geom[2], chk = geom[3] & 0xFFu, vcol = geom[3] >> 8;
++		if (!w || !h || (w & 1) || (h & 1) || w > 512 || h > 512 || (zx & 3) || zx < w * 4 || zx + w * 4 > 8192u ||
++			(vcol && ((vcol & 3) || vcol < w * 4 || vcol + w * 4 > 8192u)))
 +		{
 +			vk::image_view* const shown = stale("bad image geometry");
 +			dg_fail(serial, DG_FAIL_GEOM, "bad image geometry in the request", shown != nullptr);
@@ -53464,6 +53489,7 @@ index 0000000..537fb88
 +		pw[0] = w; pw[1] = h; pw[2] = zx; pw[3] = tex_w; pw[4] = tex_h;
 +		pw[5] = a_hw; pw[6] = rt->surface_width * 2u; pw[7] = a_hw;
 +		pw[8] = 0xFFFFFFFFu;
++		pw[13] = vcol ? vcol : 0xFFFFFFFFu;   // kernel 624 motion pass (0 = this frame has none)
 +		if (rt2)
 +		{
 +			pw[8] = 0xF00u / 4; pw[9] = rt2->surface_width * 2u; pw[10] = b_hw; pw[11] = b_hw; pw[12] = static_cast<u32>(a_words);
@@ -53555,8 +53581,8 @@ index 0000000..537fb88
 +		vkCmdCopyBufferToImage(cmd, g_dg.out->value, g_dg.img->value, g_dg.img->current_layout, 1, &oc);
 +		g_dg.img->change_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 +
-+		const bool check = geom[3] == 1 && ref && !g_dg.check_pending && w <= tex_w && h <= tex_h;
-+		const bool self = geom[3] == 2 && !g_dg.check_pending && w <= tex_w && h <= tex_h;
++		const bool check = chk == 1 && ref && !g_dg.check_pending && w <= tex_w && h <= tex_h;
++		const bool self = chk == 2 && !g_dg.check_pending && w <= tex_w && h <= tex_h;
 +		if (check || self)
 +		{
 +			dg_ensure_buffer(g_dg.rb, u64{tex_w} * tex_h * 4, mem.host_visible_coherent,
@@ -53588,7 +53614,7 @@ index 0000000..537fb88
 +			g_dg.check_frames = 0;
 +			g_dg.check_eid = vk::current_event_id();
 +		}
-+		else if (geom[3] && !g_dg.check_pending)
++		else if (chk && !g_dg.check_pending)
 +		{
 +			r3_dof_gpu_result(serial, 3, 0, 0);   // no comparison possible: the host must not wait for one
 +		}
@@ -53621,10 +53647,10 @@ index 0000000..537fb88
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3DofGpuGlsl.h b/rpcs3/Emu/RSX/VK/VKR3DofGpuGlsl.h
 new file mode 100644
-index 0000000..18b8af1
+index 0000000..15be971
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3DofGpuGlsl.h
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,194 @@
 +// R3PORT R3_DOF_GPU: compute shader of the GPU aim-down-sights blur (VKR3DofGpu.cpp). Port of r3dof_fast_run
 +// (project\r3_dof_fast.c, the "PC fast" CPU approximation of SPU job 419) and of scratch\gpu_dof\r3_dof_gpu_glsl.h, which
 +// was checked bit-exact against it offline. Instead of the tiled guest region it reads the job's inputs straight from the
@@ -53636,7 +53662,7 @@ index 0000000..18b8af1
 +// Bindings (set 0): 0 src (raw surface rows), 1 out (texture texels, B8G8R8A8 byte order), 2 scratch floats, 3 par (uints):
 +//   0 w, 1 h, 2 depth byte column, 3 texture w, 4 texture h, 5 A row words, 6 A guest words, 7 A host words,
 +//   8 B first guest word (0xFFFFFFFF = no B), 9 B guest words, 10 B host words, 11 B row words, 12 B buffer word offset,
-+//   13 -, 14..29 the 16 r3dof_fast_params floats in struct order (12..15: R3_DOF_FAST_MASK near-field mask, gain 0 = off).
++//   13 velocity byte column (job 419 kernel 624 motion pass; 0xFFFFFFFF = none), 14..29 the 16 r3dof_fast_params floats in struct order (12..15: R3_DOF_FAST_MASK near-field mask, gain 0 = off).
 +// Push constant: pass (0 downsample (+ mask), 1 horizontal blur, 2 vertical blur, 3 CoC + composite + pass-through).
 +// Scratch: two colour planes (HW x HH x 3 floats each), then two mask planes (HW x HH floats each).
 +#pragma once
@@ -53802,6 +53828,18 @@ index 0000000..18b8af1
 +				uint ob = v >= 255.0 ? 255u : uint(int(v));
 +				o |= ob << uint(8 * (ch + 1));
 +			}
++		}
++		if (par[13] != 0xffffffffu) {
++			// kernel 624: A = max(A, floor(|v| * 256)), v = byte / 256 * 2.00784326 - 1 (r3dof_fast_motion_len)
++			uint vw = guest_word(par[13] / 4u + uint(x), uint(y));
++			precise float vx = float((vw >> 8) & 0xffu) * 0.00390625; vx = vx * 2.0078432559967041; vx = vx - 1.0;
++			precise float vy = float((vw >> 16) & 0xffu) * 0.00390625; vy = vy * 2.0078432559967041; vy = vy - 1.0;
++			precise float xx = vx * vx; precise float yy = vy * vy; precise float d = xx + yy;
++			int l = int(sqrt(d) * 256.0);
++			if (float((l + 1) * (l + 1)) * (1.0 / 65536.0) <= d) l++;
++			else if (l > 0 && float(l * l) * (1.0 / 65536.0) > d) l--;
++			uint lb = uint(min(l, 255));
++			if (lb > (o & 0xffu)) o = (o & 0xffffff00u) | lb;
 +		}
 +		outw[y * TW + x] = bswap(o);
 +	}

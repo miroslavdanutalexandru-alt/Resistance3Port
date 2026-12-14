@@ -73,6 +73,11 @@ void r3dof_fast_encode(const r3dof_fast_geom* g, uint8_t* region, const uint8_t*
  * (1 6 15 20 15 6 1)/64 blurred copy by the CoC. */
 void r3dof_fast_run(const r3dof_fast_geom* g, const uint8_t* C, const uint8_t* Z, uint8_t* out, const r3dof_fast_params* p, float* scratch);
 
+/* job 419 kernel 624 (motion pass, only on frames whose op list has it): V = velocity plane, linear w x h words;
+ * out A = max(A, |v| byte). r3dof_fast_motion_len: one pixel (bytes 1, 2 of the word). */
+uint8_t r3dof_fast_motion_len(uint8_t b1, uint8_t b2);
+void r3dof_fast_motion(const r3dof_fast_geom* g, const uint8_t* V, uint8_t* out);
+
 /* per-pixel pieces (exposed for the tests) */
 float r3dof_fast_lin(const r3dof_fast_params* p, uint32_t zword);
 float r3dof_fast_coc(const r3dof_fast_params* p, float x);

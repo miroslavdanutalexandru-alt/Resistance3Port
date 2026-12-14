@@ -70,6 +70,7 @@ void semlog_note_read(uint32_t a,uint32_t b,uint32_t c,uint32_t d,uint32_t e)
 { (void)c;(void)d;(void)e; note(6,a,b); }
 volatile uint32_t g_semfix_base;
 void semfix_note_spu(uint32_t a,uint32_t b) { note(7,a,b); }
+void semfix_note_spu_src(uint32_t a,uint32_t b,const void* s) { (void)s; note(7,a,b); }
 void semfix_pre_spu(uint32_t a,uint32_t b) { (void)a;(void)b; }
 volatile long g_cpurep_spu_live;
 void cpurep_spu_dma(spu_context* s,uint32_t lsa,uint64_t ea,uint32_t size,uint32_t cmd)
