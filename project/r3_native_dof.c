@@ -1625,6 +1625,7 @@ typedef struct {
 } guard_copy;
 static int s_dlog = 1;   /* [dof-guard] / first-use log lines; with R3_DOF_PS3_GUARDS only under PORT_DIAG / R3_DIAG */
 static int s_guard = 0, s_guard_wait_ms = 10, s_guard_max_ms = 100;
+static int s_guard_prestore = 1;
 static guard_copy s_gc[2];
 static SRWLOCK s_gslock = SRWLOCK_INIT;
 static volatile uint32_t s_gpend_serial;
@@ -2592,7 +2593,9 @@ static uint32_t dof_store_tag(uint32_t word)
     /* R3_DOF_PS3_GUARDS: the job's output is complete at its label-77 store (semfix_pre_spu, before the RSX can see
      * it): keep the copy here. The semfix hook after the store is skipped when the RSX acquire already consumed this
      * cycle in flight (semfix_note_spu's "already consumed" path), which left the composite without this frame's copy. */
-    if (s_ps3g && word == FAST_LABEL && t_job_tag && t_job_tag == s_gpend_serial) guard_take(t_job_tag, 1);
+    /* R3_DOF_GUARD_PRESTORE (default 1): also with PC fast on (s_ps3g off), where only the after-store hook took the
+     * copy: an in-flight consumed store then left the guard waiting 10 ms and restoring the previous frame (#33 jumps) */
+    if ((s_ps3g || s_guard_prestore) && word == FAST_LABEL && t_job_tag && t_job_tag == s_gpend_serial) guard_take(t_job_tag, 1);
     return word == FAST_LABEL ? t_job_tag : 0u;
 }
 
@@ -3005,6 +3008,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
             }
         }
     }
+    s_guard_prestore = port_native_parse_bool(getenv("R3_DOF_GUARD_PRESTORE"), 1);
     s_ps3g = !s_fast && port_native_parse_bool(getenv("R3_DOF_PS3_GUARDS"), 1);
     if (s_ps3g) {
         /* R3_DOF_PS3_GUARDS: the PS3-path defences without PC fast (see ps3g_entry) */
