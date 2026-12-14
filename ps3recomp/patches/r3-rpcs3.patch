@@ -17150,7 +17150,7 @@ index ea9144b..9005db1 100644
  	} binding_table;
  
 diff --git a/rpcs3/Emu/RSX/VK/VKGSRender.cpp b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
-index b101a27..67270d7 100644
+index b101a27..69fbb0e 100644
 --- a/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKGSRender.cpp
 @@ -21,10 +21,34 @@
@@ -18156,7 +18156,7 @@ index b101a27..67270d7 100644
 +				total_ms, dlg.limit[0], m_shaders_cache->r2_boot_linked, dlg.limit[1],
 +				m_shaders_cache->r2_background_running() ? "on background threads" : "on demand");
 +		else
-+			std::printf("[r2rsx] shader preload: %s in %.0f ms (loaded %u, compiled %u)\n", (bg && boot >= 0) || r3_recent ? "boot set done" : "done, every cached pipeline is ready",
++			std::printf("[r2rsx] shader preload: %s in %.0f ms (loaded %u, compiled %u)\n", r2preload::faulted() ? "stopped after a driver fault (the rest on demand)" : (bg && boot >= 0) || r3_recent ? "boot set done" : "done, every cached pipeline is ready",
 +				total_ms, dlg.limit[0], dlg.limit[1]);
 +		// R2PORT: the same line in all three ports (PORT_SHADER_PRELOAD)
 +		std::printf("[shaders] loaded %u cached pipelines in %.0f ms (%s)\n",
@@ -36990,10 +36990,10 @@ index 0000000..7af2e47
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Preload.cpp b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
 new file mode 100644
-index 0000000..e2bf0f3
+index 0000000..970fe30
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Preload.cpp
-@@ -0,0 +1,1084 @@
+@@ -0,0 +1,1096 @@
 +// R2PORT (GitHub issue #10): breadcrumb, quarantine and SEH guard of the shader preload (see port_r2preload.h).
 +
 +#include "Emu/RSX/port_r2preload.h"
@@ -37036,7 +37036,8 @@ index 0000000..e2bf0f3
 +		std::atomic<bool> g_serial{ false }; // can be switched on mid-session by a driver fault (serial_after_fault)
 +		std::atomic<bool> g_serial_fault{ false }; // g_serial forced on by a driver fault (this run, or the marker file)
 +		std::string g_fault_marker_path;     // <shaders_cache>\driver_fault_serial.txt (issue #33)
-+		std::atomic<bool> g_faulted{ false };
++		std::atomic<bool> g_faulted{ false }; // the preload / replay stop (PORT_PRELOAD_FAULT_LIMIT faults, or one without the serial gate)
++		std::atomic<int> g_fault_count{ 0 };
 +
 +		// PORT_PIPE_SERIAL: the driver lock. Background creations yield to the others (port_r2pipe.h serial_policy).
 +		::r2pipe::serial_policy g_policy;
@@ -37460,7 +37461,6 @@ index 0000000..e2bf0f3
 +		fault_info fi{};
 +		if (seh_call(fn, ctx, result, &fi)) return true;
 +
-+		g_faulted = true;
 +		char where[MAX_PATH + 64] = "?";
 +		HMODULE mod = nullptr;
 +		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -37481,10 +37481,22 @@ index 0000000..e2bf0f3
 +			static_cast<unsigned long>(fi.code), where, static_cast<unsigned long long>(fi.fault_address),
 +			t_name ? "preload" : "pipeline compiler", static_cast<unsigned long>(GetCurrentThreadId()));
 +		const std::string name = t_name ? *t_name : std::string(t_stage ? t_stage : "a pipeline for the current draw");
-+		log_line("[r2rsx] shader preload: the driver faulted while linking %s: %s; pipeline skipped, preload stopped "
-+			"(PORT_PRELOAD_SEH=0 disables this guard)\n", name, what);
-+		if (t_name && !t_name->empty()) add_quarantine(name, "the driver faulted while a preload thread linked it");
++		// Report 204896 (GTX 1080, nvoglv64.dll+0x11E0C26 as issue #33): one fault on a parallel preload thread stopped
++		// the preload at 1695/13139 and the session hitched on ~250 on-demand links, while the rest of the session
++		// (now one creation at a time, serial_after_fault) created pipelines without another fault. So once the serial
++		// gate is on the preload goes on, one pipeline at a time, until PORT_PRELOAD_FAULT_LIMIT faults (default 3;
++		// 1 = old: stop at the first fault). Without the gate (explicit PORT_PIPE_SERIAL=0 or
++		// PORT_PIPE_SERIAL_AFTER_FAULT=0) the first fault still stops it.
 +		serial_after_fault();
++		static const int s_fault_limit = std::max(1, static_cast<int>(::r2pipe::env_int("PORT_PRELOAD_FAULT_LIMIT", 3)));
++		const int n_faults = ++g_fault_count;
++		const bool go_on = g_serial.load() && n_faults < s_fault_limit;
++		if (!go_on) g_faulted = true;
++		log_line(go_on ? "[r2rsx] shader preload: the driver faulted while linking %s: %s; pipeline skipped, the preload goes on "
++				"one pipeline at a time (PORT_PRELOAD_FAULT_LIMIT; PORT_PRELOAD_SEH=0 disables this guard)\n"
++			: "[r2rsx] shader preload: the driver faulted while linking %s: %s; pipeline skipped, preload stopped "
++				"(PORT_PRELOAD_SEH=0 disables this guard)\n", name, what);
++		if (t_name && !t_name->empty()) add_quarantine(name, "the driver faulted while a preload thread linked it");
 +		return false;
 +#else
 +		*result = fn(ctx);
@@ -70251,10 +70263,10 @@ index 0000000..9e31d58
 +}
 diff --git a/rpcs3/Emu/RSX/port_r2preload.h b/rpcs3/Emu/RSX/port_r2preload.h
 new file mode 100644
-index 0000000..44adbd4
+index 0000000..cdc7581
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/port_r2preload.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,106 @@
 +#pragma once
 +
 +// R2PORT (GitHub issue #10): crash safety of the start-up / background shader preload (VK/VKR2Preload.cpp).
@@ -70266,7 +70278,8 @@ index 0000000..44adbd4
 +//  - SEH guard (PORT_PRELOAD_SEH, default on, Windows): a fault inside vkCreate*Pipelines of the boot and
 +//    background preload, the Fossilize replay and the game's own pipelines built during play (render thread and
 +//    compiler threads) is caught, logged and the pipeline skipped (the draw that needs it is skipped); the preload
-+//    and the replay then stop for the session. Issue #16: a pipeline that faulted on a preload thread is not kept
++//    and the replay then stop (after PORT_PRELOAD_FAULT_LIMIT faults, default 3, while creations run one at a time;
++//    otherwise at the first fault). Issue #16: a pipeline that faulted on a preload thread is not kept
 +//    as failed (PORT_PRELOAD_FAULT_RELINK, default on): its draw links it during play, guarded the same way;
 +//  - AMD serialisation (PORT_PIPE_SERIAL, default on AMD): those pipeline creations run one at a time, and so do
 +//    the upscaler / frame generation SDK context creations (stage_scope); background ones (background_scope,
