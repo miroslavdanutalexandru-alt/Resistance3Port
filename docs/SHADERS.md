@@ -18,7 +18,8 @@ into the shader cache. A progress panel shows; **Skip for now** (or Esc) skips i
 
 Some pipelines only appear while you play, so shaderscan can't find them from the files alone. Testers played through
 every chapter with recording turned on, and those pipelines were collected into a **shared shader list**,
-`tools\pipeline_seed.bin` (about 1,500 pipelines in 0.4.0-beta, from several full nine-level runs).
+`tools\pipeline_seed.bin` (about 1,500 pipelines in 0.4.0-beta; 1,782 after a run from every checkpoint of all 11
+campaign levels).
 
 - It holds **only identifiers and render settings**: no shader code and no game data. The shaders themselves always come
   from your own game files through shaderscan; an entry whose shaders are missing is just skipped.
