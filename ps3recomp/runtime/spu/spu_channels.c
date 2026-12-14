@@ -529,19 +529,24 @@ static void semfix_wait_done(uint32_t w)
     s_semfix_ok_max[w] = d > m ? d : m;
     if (s_semfix_ok_n[w] < 255u) s_semfix_ok_n[w]++;
 }
-/* R3_SEMFIX_CIRC_SEED=<label> (default 77, R3 job 419's aim-blur label; 0 = off): that label
+/* R3_SEMFIX_CIRC_SEED=<label> (default 0 = off since #33; 77 = R3 job 419's aim-blur label): that label
  * gets the circular-wait short cap once SEMFIX_SEED_WAITS of its SPU-signalled waits were
  * satisfied, instead of only after the first long cap proved it circular. Every R3 session
  * reaches that state at some aim (r3_run2: the boat, 20:23:12, a 200 ms freeze -- the first
  * circular wait of the session paid the full R3_SEMFIX_MS cap); the short cap is never below
- * 1.25 x the longest recent satisfied wait + 1 ms, so a normal job store still lands first. */
+ * 1.25 x the longest recent satisfied wait + 1 ms, so a normal job store still lands first.
+ * #33 (2026-12-14, new_york_terraformer, NPC in view = DOF on): the job was only slow, not
+ * circular (no cap at all with the seed off), and the 8 ms seeded cap let the RSX run one
+ * cycle ahead of job 419: the composite read 0x30030000 while it still held FP16 lighting
+ * (magenta / green frames, from the first cap on). Off by default: a real circular wait still
+ * gets the short cap once a long cap proved it (semfix_circ_note_spu). */
 #define SEMFIX_SEED_WAITS 16u
 static int semfix_seed_label(void)
 {
     static int v = -2;
     if (v == -2) {
         const char* e = getenv("R3_SEMFIX_CIRC_SEED");
-        v = (e && *e) ? atoi(e) : 77;
+        v = (e && *e) ? atoi(e) : 0;
         if (v <= 0 || v > 255) v = -1;
         if (v > 0) fprintf(stderr, "[semfix] R3_SEMFIX_CIRC_SEED=%d: label %d gets the circular-wait short cap after %u satisfied waits (0 = only after a long cap proved it)\n", v, v, SEMFIX_SEED_WAITS);
     }
@@ -797,6 +802,42 @@ uint64_t semfix_wait_cap_us(uint32_t ea, uint32_t expect)
                 w, (unsigned)s_semfix_ok_n[w], (double)s_semfix_ok_max[w] / 1000.0, semfix_stamp(st, sizeof st));
     }
     return semfix_heal_pick_cap(cap, s_semfix_circ[w] || s_semfix_heal[w].healed, s_semfix_ok_max[w], mn);
+}
+
+/* R3_SEMFIX_BUSY_WAIT (default 1; 0 = off; #33): the short cap (R3_SEMFIX_CIRC_SEED / heal)
+ * is for an acquire whose SPU job cannot run before the RSX moves on. When the job that
+ * stores the label is already running (g_semfix_job_busy_hook, project r3_native_dof.c:
+ * job 419 entered and has not stored label 77 yet) the wait is not circular, only slow
+ * (DOF on while an NPC is in view): the RSX keeps waiting, up to R3_SEMFIX_MS. Giving up
+ * there let the composite read 0x30030000 before job 419 wrote it, and every later acquire
+ * was satisfied by the previous cycle's restored store: one cycle out of phase, the FP16
+ * lighting read as the ARGB8 blur output -> magenta / green frames. 1 = keep waiting. */
+int (*volatile g_semfix_job_busy_hook)(uint32_t word) = 0;
+static uint64_t s_semfix_defer_t0[256];
+static volatile long s_semfix_defers;
+int semfix_cap_defer(uint32_t ea, uint64_t waited_us)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char* e = getenv("R3_SEMFIX_BUSY_WAIT");
+        on = !(e && atoi(e) == 0);
+        fprintf(stderr, "[semfix] R3_SEMFIX_BUSY_WAIT=%d: a short-capped wait continues while the label's SPU job is running (up to R3_SEMFIX_MS)\n", on);
+    }
+    const uint32_t base = g_semfix_base;
+    const uint32_t off = ea - base;
+    const long ms = s_semfix_ms;
+    if (!on || !base || off >= 0x1000u || (off & 15u) || ms <= 0 || !g_semfix_job_busy_hook) return 0;
+    if (waited_us >= (uint64_t)ms * 1000u || !g_semfix_job_busy_hook(off >> 4)) return 0;
+    const uint32_t w = off >> 4;
+    if (s_semfix_defer_t0[w] != s_semfix_wait_t0[w]) {
+        s_semfix_defer_t0[w] = s_semfix_wait_t0[w];
+        const long n = __atomic_add_fetch(&s_semfix_defers, 1, __ATOMIC_RELAXED);
+        char st[48];
+        if (n <= 16 || (n & (n - 1)) == 0)
+            fprintf(stderr, "[semfix] label %u: short cap reached after %llu ms but its SPU job is running -> RSX keeps waiting (R3_SEMFIX_BUSY_WAIT, %ld times, %s)\n",
+                    w, (unsigned long long)(waited_us / 1000u), n, semfix_stamp(st, sizeof st));
+    }
+    return 1;
 }
 
 /* The capped wait gave up (counts; the caller's semlog_report has the detail). */

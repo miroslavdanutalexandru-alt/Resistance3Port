@@ -7325,7 +7325,7 @@ index 8452579..6a46cc6 100644
  
  				auto convert = [](u32 input) -> u16
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
-index 7cb1137..4d1a1c5 100644
+index 7cb1137..fd4dccc 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv406e.cpp
 @@ -3,22 +3,111 @@
@@ -7538,7 +7538,7 @@ index 7cb1137..4d1a1c5 100644
 +					r3_semwait_zcull(ctx, addr, r3_waited, r3_now, r3_next_zsync);
 +
 +					// The short circular-wait cap only applies once no report the guest may be polling is still queued
-+					if (r3_cap && r3_waited > r3_cap &&
++					if (r3_cap && r3_waited > r3_cap && !semfix_cap_defer(addr, r3_waited) &&
 +						(r3_waited > r3_cap + 50'000 || r3_semwait_zcull_us() == ~0u || !RSX(ctx)->zcull().has_pending()))
 +					{
 +						semfix_cap_taken(addr, arg, sema, r3_waited);
@@ -7756,10 +7756,10 @@ index e6f0a4b..b40b2eb 100644
  				util::write_gcm_label<true, true>(ctx, reg, addr, arg);
  			}
 diff --git a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-index 11910b8..b5d84f9 100644
+index 11910b8..13f9ad6 100644
 --- a/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
 +++ b/rpcs3/Emu/RSX/NV47/HW/nv47_sync.hpp
-@@ -3,27 +3,94 @@
+@@ -3,27 +3,95 @@
  #include "util/types.hpp"
  #include "Emu/RSX/RSXThread.h"
  #include "Emu/RSX/Host/MM.h"
@@ -7783,6 +7783,7 @@ index 11910b8..b5d84f9 100644
 +extern "C" void semfix_acquired(u32 ea);
 +extern "C" u64 semfix_wait_cap_us(u32 ea, u32 expect);
 +extern "C" void semfix_cap_taken(u32 ea, u32 expect, u32 cur, u64 waited_us);
++extern "C" int semfix_cap_defer(u32 ea, u64 waited_us); // R3_SEMFIX_BUSY_WAIT (spu_channels.c)
 +extern "C" void semlog_wait_progress(u32 addr, u32 expect, u32 cur, u64 waited_us, int first);
 +// R3_SEMWAKE: wakes SPURS (set by cellSpurs.c, null when off)
 +extern "C" void (*volatile g_rsx_label_wake_hook)(u32 ea);
@@ -7855,7 +7856,7 @@ index 11910b8..b5d84f9 100644
  					// It's a no-op to write the same value (although there is a delay in real-hw so it's more accurate to allow GPU label in this case)
  					// There is no possible way for the guest to know that the label has been processed so we can skip MM sync here.
  					return;
-@@ -41,6 +108,20 @@ namespace rsx
+@@ -41,6 +109,20 @@ namespace rsx
  						g_fxo->get<rsx::dma_manager>().sync();
  					}
  
@@ -7876,7 +7877,7 @@ index 11910b8..b5d84f9 100644
  					if constexpr (FlushPipe)
  					{
  						// Syncronization point, may be associated with memory changes without actually changing addresses
-@@ -58,8 +139,21 @@ namespace rsx
+@@ -58,8 +140,21 @@ namespace rsx
  					return;
  				}
  			}
@@ -55332,10 +55333,10 @@ index 0000000..a676c6d
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR3Rdoc.h b/rpcs3/Emu/RSX/VK/VKR3Rdoc.h
 new file mode 100644
-index 0000000..d6cd756
+index 0000000..c82ab1a
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR3Rdoc.h
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,253 @@
 +#pragma once
 +
 +// R3PORT RSX_RDOC_FRAMES=N (default 0 = off): RenderDoc captures of whole guest frames.
@@ -55348,6 +55349,8 @@ index 0000000..d6cd756
 +// previous frame's present. The hook is at the top of present_frame: the DLSS / frame-generation present paths
 +// return before its end (r13: a hook there never fired).
 +// RSX_RDOC_AT=K additionally starts one capture automatically at guest flip K (counted from renderer start).
++// RSX_RDOC_MAGENTA=P (debug, #33): from guest flip RSX_RDOC_AT on, the game window is sampled every flip (GDI, 160x90)
++// and a capture starts as soon as more than P% of it is magenta (R and B > G+25); at most RSX_RDOC_MAX (default 2).
 +// Only active when the process runs under RenderDoc (renderdoc.bat); [rdoc] lines on stderr.
 +
 +#ifdef _WIN32
@@ -55359,6 +55362,8 @@ index 0000000..d6cd756
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++
++extern "C" volatile long* volatile g_semfix_frame_ptr; // spu_channels.c: the game's frame counter
 +
 +namespace r3rdoc
 +{
@@ -55373,6 +55378,9 @@ index 0000000..d6cd756
 +		bool capturing = false;
 +		bool key_was = false;
 +		bool init = false;
++		int magenta = 0;
++		u32 max_caps = 2;
++		u32 caps = 0;
 +	};
 +
 +	static inline state_t& st()
@@ -55403,6 +55411,8 @@ index 0000000..d6cd756
 +			}
 +		}
 +		if (const char* e = std::getenv("RSX_RDOC_AT"); e && *e) s.at = std::strtoull(e, nullptr, 0);
++		if (const char* e = std::getenv("RSX_RDOC_MAGENTA"); e && *e) s.magenta = std::atoi(e);
++		if (const char* e = std::getenv("RSX_RDOC_MAX"); e && *e) s.max_caps = static_cast<u32>(std::strtoul(e, nullptr, 0));
 +
 +#ifdef _WIN32
 +		if (HMODULE mod = GetModuleHandleA("renderdoc.dll"))
@@ -55442,6 +55452,94 @@ index 0000000..d6cd756
 +#endif
 +	}
 +
++	// Percent of the game window (foreground only) that is magenta; -1 if it cannot be sampled
++	static inline int magenta_pct()
++	{
++#ifdef _WIN32
++		HWND w = GetForegroundWindow();
++		DWORD pid = 0;
++		GetWindowThreadProcessId(w, &pid);
++		if (!w || pid != GetCurrentProcessId()) return -1;
++		RECT rc{};
++		if (!GetClientRect(w, &rc) || rc.right <= 0 || rc.bottom <= 0) return -1;
++		POINT o{0, 0};
++		ClientToScreen(w, &o);
++		constexpr int W = 160, H = 90;
++		HDC scr = GetDC(nullptr);
++		HDC mem = CreateCompatibleDC(scr);
++		BITMAPINFO bi{};
++		bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
++		bi.bmiHeader.biWidth = W;
++		bi.bmiHeader.biHeight = -H;
++		bi.bmiHeader.biPlanes = 1;
++		bi.bmiHeader.biBitCount = 32;
++		void* bits = nullptr;
++		HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
++		int pct = -1;
++		if (bmp && bits)
++		{
++			HGDIOBJ old = SelectObject(mem, bmp);
++			SetStretchBltMode(mem, COLORONCOLOR);
++			if (StretchBlt(mem, 0, 0, W, H, scr, o.x, o.y, rc.right, rc.bottom, SRCCOPY))
++			{
++				GdiFlush();
++				const unsigned char* p = static_cast<const unsigned char*>(bits);
++				int n = 0;
++				for (int i = 0; i < W * H; i++, p += 4)
++				{
++					const int b = p[0], g = p[1], r = p[2];
++					n += (r > g + 25 && b > g + 25);
++				}
++				pct = n * 100 / (W * H);
++			}
++			SelectObject(mem, old);
++			DeleteObject(bmp);
++		}
++		DeleteDC(mem);
++		ReleaseDC(nullptr, scr);
++		return pct;
++#else
++		return -1;
++#endif
++	}
++
++	// RSX_MAGENTA_LOG=P (debug, #33; works without RenderDoc): every guest flip, log "[mag]" when more than P% of
++	// the game window is magenta, with the game frame number the [semfix] / [dof-guard] lines use.
++	static inline void magenta_log()
++	{
++		static int thr = -2;
++		if (thr == -2)
++		{
++			const char* e = std::getenv("RSX_MAGENTA_LOG");
++			thr = (e && *e) ? std::atoi(e) : -1;
++		}
++		if (thr < 0) [[likely]]
++		{
++			return;
++		}
++		// sampled on its own thread (~every 15 ms) so the present is not slowed: the flashes depend on timing
++		static bool started = false;
++		if (started) return;
++		started = true;
++		CreateThread(nullptr, 0, [](LPVOID p) -> DWORD
++		{
++			const int t0 = static_cast<int>(reinterpret_cast<intptr_t>(p));
++			for (;;)
++			{
++				const int pct = magenta_pct();
++				volatile long* fp = g_semfix_frame_ptr;
++				if (pct > t0)
++				{
++					SYSTEMTIME t;
++					GetLocalTime(&t);
++					std::fprintf(stderr, "[mag] %d%% magenta, frame %ld %02d:%02d:%02d.%03d\n", pct, fp ? *fp : -1L,
++						t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
++				}
++				Sleep(15);
++			}
++		}, reinterpret_cast<LPVOID>(static_cast<intptr_t>(thr)), 0, nullptr);
++	}
++
 +	// Call at the start of every guest (emu) flip's present_frame
 +	static inline void on_guest_flip()
 +	{
@@ -55450,6 +55548,7 @@ index 0000000..d6cd756
 +		{
 +			init(s);
 +		}
++		magenta_log();
 +		if (!s.api) [[likely]]
 +		{
 +			return;
@@ -55471,7 +55570,18 @@ index 0000000..d6cd756
 +		const bool down = key_pressed(s);
 +		const bool edge = down && !s.key_was;
 +		s.key_was = down;
-+		if (edge || (s.at && s.flip == s.at))
++		bool trig = edge || (!s.magenta && s.at && s.flip == s.at);
++		if (!trig && s.magenta > 0 && s.caps < s.max_caps && s.flip >= s.at)
++		{
++			const int pct = magenta_pct();
++			if (pct > s.magenta)
++			{
++				std::fprintf(stderr, "[rdoc] magenta %d%% at guest flip %llu\n", pct, s.flip);
++				trig = true;
++				s.caps++;
++			}
++		}
++		if (trig)
 +		{
 +			s.api->StartFrameCapture(nullptr, nullptr);
 +			s.capturing = true;

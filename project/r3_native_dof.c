@@ -2596,6 +2596,12 @@ static uint32_t dof_store_tag(uint32_t word)
     return word == FAST_LABEL ? t_job_tag : 0u;
 }
 
+/* R3_SEMFIX_BUSY_WAIT (spu_channels.c): 1 = job 419 entered (PS3 path) and has not stored label 77 yet */
+static int dof_job_busy(uint32_t word)
+{
+    return word == FAST_LABEL && s_gpend_serial != 0;
+}
+
 /* job 419's serial when ctx branches to the job's entry, else 0 */
 static uint32_t dof_job_entry(spu_context* ctx)
 {
@@ -3025,6 +3031,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
                     s_guard, s_guard_wait_ms, s_guard_max_ms, s_fuse, s_ps3fix, s_ps3gate, s_fgate_ms, 10);
     }
     { extern volatile long* volatile g_semfix_frame_ptr; g_semfix_frame_ptr = &g_port_frame_no; }
+    { extern int (*volatile g_semfix_job_busy_hook)(uint32_t); g_semfix_job_busy_hook = dof_job_busy; }
     s_rsxgate = port_native_parse_bool(getenv("R3_DOF_WAIT_RSX"), 0);
     {
         const char* e = getenv("R3_SEMFIX_CYCLE");
