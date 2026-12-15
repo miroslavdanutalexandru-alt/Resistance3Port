@@ -5,6 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
+- **Build no longer stops with "\Microsoft was unexpected at this time."** (issue #57 in the R1 repo): a folder in the Windows PATH written with quotes around it (e.g. `"C:\Program Files (x86)\..."`) broke the build-tools setup before anything compiled. The quotes are now removed for the build (Windows doesn't need them).
 - **Updates through RecompLauncher now rebuild the game**: RecompLauncher installs the new files but only runs Setup on the first install, so after an update the old build kept running (e.g. 5.1 / 7.1 audio missing). Playing from RecompLauncher now checks the build against the version and, when they differ, builds the update first in a window (a few minutes, once per update; log: `logs\setup_script.log`).
 - **No more weapon ghosting when turning (DLSS / FSR / XeSS and Frame Generation)**: the gun in your hands was given the world's camera motion, so every turn smeared it. It now counts as moving with the camera; `R3_DLSS_WEAPON_MV=0` = old.
 - **Fewer motion holes on characters' boots and hands (Frame Generation)**: a re-skinned mesh whose vertex count changed between frames got only camera motion (small blue patches in the motion view, slight FG smearing on feet). When it stays in the same buffer, last frame's vertices are now read at the right offset; `RSX_DLSS_OBJMV_DEFORM_SUBRANGE=0` turns it off.
