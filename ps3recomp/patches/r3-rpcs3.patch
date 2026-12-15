@@ -38668,10 +38668,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..ee90935
+index 0000000..dd756d5
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13847 @@
+@@ -0,0 +1,13855 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -39268,6 +39268,11 @@ index 0000000..ee90935
 +		bool om_sway = true;
 +		// RSX_DLSS_OBJMV_LOCKED (default 1; 0 = old): see om_locked (camera-locked first-person meshes got camera motion)
 +		bool om_locked = true;
++		// R3_DLSS_WEAPON_MV=D (default 0.2; 0 = old): the game draws the first-person weapon / arms with depth range 0..D,
++		// the world beyond it. The camera reprojection gave those pixels the world camera's motion, so on turns DLSS / FSR
++		// and frame generation smeared the weapon (it moves with the camera). Now they get zero camera motion (their own
++		// object velocity still applies with RSX_DLSS_OBJMV=1). Same threshold as PORT_MBLUR_WEAPON_DEPTH.
++		float weapon_mv0 = 0.2f;
 +		// RSX_DLSS_OBJMV_MULTI (default 1; 0 = old): onepass also covers multi-range draws (one clause drawn as several index
 +		// ranges) and trivially instanced draws: they are issued right after the velocity variant is bound, all with it, so
 +		// they get their own velocity too (they were skipped: camera motion only). Instanced constants stay skipped (one
@@ -39666,6 +39671,7 @@ index 0000000..ee90935
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_NONAFFINE")) r.om_nonaffine = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_SWAY"); e && *e) r.om_sway = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_LOCKED"); e && *e) r.om_locked = std::atoi(e) != 0;
++		if (const char* e = std::getenv("R3_DLSS_WEAPON_MV"); e && *e) r.weapon_mv0 = std::clamp(static_cast<float>(std::atof(e)), 0.f, 0.9f);
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_MULTI"); e && *e) r.om_multi = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_DEFORM_REBASE"); e && *e) r.om_rebase = std::atoi(e) != 0;
 +		if (const char* e = std::getenv("RSX_DLSS_OBJMV_PAIR_NEAREST"); e && *e) r.om_pair_near = static_cast<u32>(std::clamp(std::atoi(e), 0, 64));
@@ -40742,7 +40748,9 @@ index 0000000..ee90935
 +				"				if (m > 0.0 && opts2.w > 0.0) m *= smoothstep(opts2.w, 2.0 * opts2.w, lin(d));\n"
 +				"			}\n"
 +				"		}\n"
-+				"	}\n"
++				"	}\n" +
++				// R3_DLSS_WEAPON_MV: first-person weapon pixels (depth range 0..D) move with the camera
++				(r2cfg().weapon_mv0 > 0.f ? "	if ((opts2.y > 0.5 ? 1.0 - d : d) < " + std::to_string(r2cfg().weapon_mv0) + ") { mv = vec2(0.0); m = 0.0; }\n" : std::string()) +
 +				// RSX_DLSS_OBJMV=1: velocity target (current - previous NDC, z/w = its depth: 1 - z, z; written = z + w ~ 1)
 +				// R3: only where that redraw is still the visible surface (opts3.z = relative depth tolerance)
 +				"	if (opts3.x > 1.5 && opts3.x < 2.5)\n"
