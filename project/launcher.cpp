@@ -459,7 +459,7 @@ static void register_pc_options()
                              {"French", "fr"}, {"Spanish", "es"}, {"German", "de"}, {"Italian", "it"},
                              {"Portuguese (Brazil)", "pt-br"}, {"Portuguese", "pt"}, {"Dutch", "nl"},
                              {"Russian", "ru"}, {"Polish", "pl"}, {"Danish", "da"}, {"Finnish", "fi"},
-                             {"Norwegian", "no"}, {"Swedish", "sv"} }, 0);
+                             {"Norwegian", "no"}, {"Swedish", "sv"}, {"Japanese", "ja"}, {"Korean", "ko"} }, 0);
 }
 // Advanced > TESTING pages (launcher_cats.inc): the switches of fixes that are new and not yet tested in game, and the
 // diagnostic logs used to check them. On = the fix (the game's own default unless noted); Off = the behaviour before it.
