@@ -5,6 +5,8 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
+- **Dynamic resolution stays down on loading screens and menus**: the light loading and menu frames made it step back up to full resolution, then drop again as soon as play resumed (hitches and slow-motion feel). Only in-game frames count now; `RSX_DYN_RES_SCENE_ONLY=0` = old.
+
 ## 0.4.3-beta
 
 Aim blur and flash fixes, the river boat crash fixed and fewer shader hitches.

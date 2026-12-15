@@ -21874,7 +21874,7 @@ index c9bed75..cb4443c 100644
  }
  
 diff --git a/rpcs3/Emu/RSX/VK/VKPresent.cpp b/rpcs3/Emu/RSX/VK/VKPresent.cpp
-index 4afff84..cfc4b7c 100644
+index 4afff84..678fc0a 100644
 --- a/rpcs3/Emu/RSX/VK/VKPresent.cpp
 +++ b/rpcs3/Emu/RSX/VK/VKPresent.cpp
 @@ -1,10 +1,12 @@
@@ -22471,12 +22471,13 @@ index 4afff84..cfc4b7c 100644
  	if (target_layout != present_layout)
  	{
  		vk::change_image_layout(*m_current_command_buffer, target_image, target_layout, present_layout, subresource_range);
-@@ -1010,8 +1343,226 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
+@@ -1010,8 +1343,236 @@ bool VKGSRender::present_frame(const rsx::display_flip_info_t& info)
  	return true;
  }
  
 +namespace vk
 +{
++	u32 r2aa_scene_flips();                                               // VKR2Upscaler.cpp
 +	bool r2aa_dynres_busy();                                              // VKR2Upscaler.cpp
 +	void r2aa_dynres_changed(const rsx::surface_scaling_config_t& cfg);   // VKR2Upscaler.cpp
 +	bool r2gx_scale_override_active();                                    // VKR2Gfx.cpp
@@ -22516,6 +22517,7 @@ index 4afff84..cfc4b7c 100644
 +		u32 pending = 0;         // level index + 1 waiting for a safe flip
 +		clock::time_point t0{}, last_change{}, last_up{}, prev{};
 +		u32 frames = 0, down_votes = 0, up_votes = 0, up_need = 3;
++		u32 scene0 = 0;          // r2aa_scene_flips() at the window start
 +	};
 +	static dyn_state s;
 +	const auto now = clock::now();
@@ -22616,6 +22618,9 @@ index 4afff84..cfc4b7c 100644
 +	const u32 frames = s.frames;
 +	s.frames = 0;
 +	s.t0 = now;
++	const u32 scene_now = vk::r2aa_scene_flips();
++	const u32 scene_flips = scene_now - s.scene0;
++	s.scene0 = scene_now;
 +	if (s.skip || frames < 10)
 +	{
 +		// the window with the last switch in it, or a loading stretch with few flips: no vote
@@ -22658,6 +22663,11 @@ index 4afff84..cfc4b7c 100644
 +		const double r = s.levels[s.idx - 1] == s.levels[s.idx] ? std::sqrt(1.15) :
 +			static_cast<double>(s.levels[s.idx - 1]) / static_cast<double>(s.levels[s.idx]);
 +		headroom = gpu < 0.7 * budget && gpu * r * r < 0.9 * budget;
++		// RSX_DYN_RES_SCENE_ONLY (default 1, 0 = off): no step up unless most flips in the window upscaled a 3D scene; a
++		// loading screen or menu is light (R2 log: 0.3 ms/f) and stepped the scale up only for the next level to step it
++		// back down, two render-target re-creations (hitches) per load
++		static const bool scene_only = [] { const char* e = std::getenv("RSX_DYN_RES_SCENE_ONLY"); return !e || *e != '0'; }();
++		if (scene_only && vk::r2aa_active() && scene_flips * 2 < frames) headroom = false;
 +	}
 +	s.down_votes = gpu_bound ? s.down_votes + 1 : 0;
 +	s.up_votes = headroom ? s.up_votes + 1 : 0;
@@ -22698,7 +22708,7 @@ index 4afff84..cfc4b7c 100644
  	// Data sync
  	const rsx::surface_scaling_config_t active_res_scaling_config =
  	{
-@@ -1032,6 +1583,27 @@ void VKGSRender::post_present()
+@@ -1032,6 +1593,27 @@ void VKGSRender::post_present()
  		res()->surface_cache.sync_scaling_config(*m_current_command_buffer, active_res_scaling_config);
  		RSX(m_ctx)->resolution_scaling_config = active_res_scaling_config;
  
@@ -38658,10 +38668,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..3166f25
+index 0000000..f8461c2
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,13665 @@
+@@ -0,0 +1,13669 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -38738,6 +38748,8 @@ index 0000000..3166f25
 +extern "C" volatile long g_port_pause_gen;
 +extern "C" int ps3_host_prio_boost(); // sys_ppu_thread.c: 0 = low core count (RSX_LANE_PRIO stays off)
 +volatile long g_port_pause_gen = 0;
++// R3PORT RSX_DYN_RES: flips on which the upscaler ran on a 3D scene (r2aa_scene_flips; loading screens and menus do not count)
++static std::atomic<u32> g_r2_scene_flips{0};
 +
 +extern bool g_r2_trace_now;
 +
@@ -47488,6 +47500,7 @@ index 0000000..3166f25
 +		// Otherwise (menus, loading screens, the first frame of a new scene, a failed pass) draw without jitter.
 +		if (st.jitter_cooldown) st.jitter_cooldown--;
 +		const bool jitter_on = st.ran_ok && st.scene_valid && !st.scene_changed && !st.jitter_cooldown && r2cfg().jitter;
++		if (st.ran_ok) g_r2_scene_flips.fetch_add(1, std::memory_order_relaxed);
 +		st.ran_ok = false;
 +		st.scene_draws_last = st.scene_draws;
 +		st.scene_draws = 0;
@@ -52312,6 +52325,7 @@ index 0000000..3166f25
 +	// R3PORT RSX_DYN_RES (VKGSRender::r3_dynres_tick): the reduced-scale scene section is active right now (the global scale
 +	// must not change: the section restores st.full_cfg when it ends)
 +	bool r2aa_dynres_busy() { return g_r2.section; }
++	u32 r2aa_scene_flips() { return g_r2_scene_flips.load(std::memory_order_relaxed); }
 +
 +	// R3PORT RSX_DYN_RES: the global render scale changed at a flip (VKGSRender::post_present). A scene window that straddles
 +	// the flip (RSX_AA_SPLIT: the next frame's pre-pass) restores the new full scale when it ends, and the input lock starts
