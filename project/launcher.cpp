@@ -284,11 +284,6 @@ static void register_options()
                "Draws objects whose shaders are still compiling with a slower method so nothing goes "
                "invisible. Rarely needed; Off is recommended.",
                "R2_SHADER_INTERP", { {"Off", ""}, {"On", "1"} }, 0, {}, "rpcs3");
-    // VKR2Preload.cpp r2seed (port_r2seed.h): tools\pipeline_seed.bin joins the preload (identifiers only, no shader code)
-    add_option(SEC_SHADERS, "shaderseed", "Shared shader list",
-               "Also builds shaders recorded by other players, so new areas do not stutter the first time. "
-               "Recommended: On.",
-               "PORT_SHADER_SEED", { {"On", ""}, {"Off", "0"} }, 0, {}, "rpcs3");
     // r2rsx_bridge.cpp: g_cfg.video.texture_lod_bias, added to every texture's own bias (on top of the upscaler's)
     add_option(SEC_RENDER_QUALITY, "lodbias", "Texture detail (LOD bias)",
                "Makes distant textures sharper or softer. Sharper settings can shimmer in motion.",
@@ -2586,7 +2581,7 @@ static void play();
 #include "launcher_share.inc"               // Extras: settings share code
 
 // ---- Home page: key art banner, title, version, Play, status, what's new, this PC ----------------------------
-#define PORT_RELEASE_VERSION "0.4.2-beta"
+#define PORT_RELEASE_VERSION "0.4.3-beta"
 // the version shown in the launcher: this build's release, or the VERSION file when an update made it newer
 static const std::string& port_version()
 {
@@ -2598,11 +2593,10 @@ static const std::string& port_version()
     return v;
 }
 static const char* const g_whats_new[] = {
-    "Every game language now works on every disc.",
-    "Steadier DLSS at reduced render scale.",
-    "No slow motion at high frame-rate targets.",
-    "New: Last weapon key, Dynamic resolution, Add to Steam.",
-    "Fewer antivirus false alarms.",
+    "No more magenta flashes or jumping frames (#33).",
+    "Aim blur fast while moving and scoping (#61).",
+    "River boat crash at high resolution fixed (#62).",
+    "Fewer shader hitches: shared list 1782.",
 };
 static std::string game_files_missing();
 static const std::string& home_missing()     // game_files_missing(), re-checked at most every 2 s (layout runs often)

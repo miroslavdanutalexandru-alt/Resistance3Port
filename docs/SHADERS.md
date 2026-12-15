@@ -52,6 +52,6 @@ shared list)* writes every new pipeline to `shadercache\recorded_pipelines.txt`,
 - `scripts\make_shader_seed.ps1 -Recorded <files or folders>` merges recordings into `tools\pipeline_seed.bin`.
 - `scripts\export_pipeline_seed.ps1 [-Cache <shaders_cache>] [-Out <file>] [-Merge] [-ScanManifest <manifest>]` exports
   a whole played cache; `-ScanManifest` takes the manifest of a full shaderscan run so only play-only pipelines go in.
-- The switches (`PORT_SHADER_PRELOAD`, `PORT_SHADER_SEED`, `PORT_SHADER_SEED_FILE`, `PORT_SHADER_RECORD`, ...) and the
+- The switches (`PORT_SHADER_PRELOAD`, `PORT_SHADER_SEED_DISABLE`, `PORT_SHADER_SEED_FILE`, `PORT_SHADER_RECORD`, ...) and the
   cache files are described in [TECHNICAL.md](TECHNICAL.md#shader-precompile-and-rebuilding-the-shader-cache); shaderscan
   in this port in [ps3recomp/docs/SHADERSCAN.md](../ps3recomp/docs/SHADERSCAN.md).
