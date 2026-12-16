@@ -1,4 +1,4 @@
-﻿# PC features and extras (Resistance 3 PC port)
+# PC features and extras (Resistance 3 PC port)
 
 Everything the port adds on top of the PS3 game: the PC menu, the game's Options tabs, screenshots, crash reports, trophies, mods, ultrawide and the PC extras, with the switch behind each one. The short list is in the [README](../README.md#features).
 
