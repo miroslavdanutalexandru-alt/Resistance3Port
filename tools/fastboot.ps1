@@ -15,12 +15,13 @@
 #           disclaimer / install plates (PORT_FAST_BOOT_PLATES=0 shows them).
 # -Bench N  benchmark: R3_BENCH=1 measures N s once gameplay has run -Settle s (default 10), story movies skipped,
 #           runs in the background, quits; waits for it and prints the logs\bench\bench_history.csv row (no menu script).
+# -DefaultSettings  ignore the launcher's settings.bat (except PORT_GAMEFILES): benchmarks of the default config.
 # -Env      @{NAME='value'} set after settings.bat and the fast boot switches ('' = unset), for A/B tests.
 # Saves: the savedata folder is copied first and put back by a watcher when the game exits (-KeepSaves: not).
 # Prints the game's PID. The game keeps running; close only that PID.
 # Env: PORT_FAST_BOOT=1, PORT_BOOT_LEVEL=<level>, PORT_CHEAT_UNLOCK=1 (every location selectable, nothing saved).
 param([string]$Level = '', [string]$Exe = '', [int]$Seconds = 0, [string]$GameDir = '', [string]$Log = '',
-      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [hashtable]$Env = @{})
+      [switch]$Cutscenes, [switch]$KeepSaves, [switch]$List, [int]$Bench = 0, [int]$Settle = 10, [hashtable]$Env = @{}, [switch]$DefaultSettings)
 
 $ErrorActionPreference = 'Stop'
 $ExeName = 'Resistance3.exe'
@@ -80,7 +81,7 @@ foreach ($p in Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Nam
 # run.bat's fixed settings, then the user's settings.bat, then the fast boot switches
 $envs = [ordered]@{}
 foreach ($k in $RunEnv.Keys) { $envs[$k] = $RunEnv[$k] }
-foreach ($k in $cfg.Keys) { $envs[$k] = $cfg[$k] }
+foreach ($k in $cfg.Keys) { if (-not $DefaultSettings -or $k -eq 'PORT_GAMEFILES') { $envs[$k] = $cfg[$k] } }   # -DefaultSettings: the defaults a new player gets
 $envs['PS3_VFS_ROOT'] = $vfs
 $envs['PORT_FAST_BOOT'] = '1'
 $envs['PORT_BOOT_LEVEL'] = $name
