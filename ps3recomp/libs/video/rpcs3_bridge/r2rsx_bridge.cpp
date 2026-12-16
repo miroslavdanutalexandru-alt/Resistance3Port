@@ -865,9 +865,10 @@ namespace
 				dx(r2prof::zc_batch_calls) / fr, dx(r2prof::zc_batch_slots) / std::max(dx(r2prof::zc_batch_calls), 1.0),
 				dx(r2prof::zc_poll_loops) / zr, dx(r2prof::zc_flush_serviced) / secs);
 			bp("[r2rsx-prof]   zcull hint flushes by caller /f: idle FIFO %.1f, crit timer %.1f, precise kick %.1f, guest wait %.1f, "
-				"label %.1f, other %.1f | submits that marked claimed queries submitted %.1f/f (RSX_ZCULL_HINT_COALESCE)\n",
+				"label %.1f, other %.1f (sync %.1f, update queue/hint %.1f, update late %.1f, read barrier %.1f) | submits that marked claimed queries submitted %.1f/f (RSX_ZCULL_HINT_COALESCE)\n",
 				dx(r2prof::zh_idle) / fr, dx(r2prof::zh_crit) / fr, dx(r2prof::zh_precise) / fr, dx(r2prof::zh_gw) / fr,
-				dx(r2prof::zh_label) / fr, dx(r2prof::zh_other) / fr, dx(r2prof::zh_tag_adv) / fr);
+				dx(r2prof::zh_label) / fr, dx(r2prof::zh_other) / fr + dx(r2prof::zh_sync) / fr + dx(r2prof::zh_upd_q) / fr + dx(r2prof::zh_upd_late) / fr + dx(r2prof::zh_rbar) / fr,
+				dx(r2prof::zh_sync) / fr, dx(r2prof::zh_upd_q) / fr, dx(r2prof::zh_upd_late) / fr, dx(r2prof::zh_rbar) / fr, dx(r2prof::zh_tag_adv) / fr);
 			bp("[r2rsx-prof]   readback faults: wait for rsx::thread %.0f us + copy/GPU wait %.0f us avg, worst %.0f us | "
 				"vertex uploads uncacheable %.0f%% | program slow-path loads %.1f/f\n",
 				dx(r2prof::av_wait_ns) / 1000.0 / avfl, dx(r2prof::av_flush_ns) / 1000.0 / avfl, static_cast<double>(p1.x[r2prof::av_max_ns]) / 1000.0,
