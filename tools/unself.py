@@ -35,12 +35,16 @@ def unself(data, keys, verbose=True):
     if verbose:
         print(f'  keyrev={keyrev:#x} self_type={self_type} authid={authid:#018x} fw_version={version:#018x}')
     assert self_type == 4, f'self_type {self_type} (only APP handled)'
-    erk, riv = keys[keyrev]
+    debug = keyrev == 0x8000  # fake-signed / debug SELF: metadata and segments are stored in the clear
     mi_off = meta + 0x20
-    mi = AES.new(erk, AES.MODE_CBC, riv).decrypt(data[mi_off:mi_off + 0x40])
-    mkey, miv = mi[0:16], mi[32:48]
-    assert mi[16:32] == b'\0' * 16 and mi[48:64] == b'\0' * 16, 'metadata info decrypt failed (wrong key?)'
-    rest = ctr(mkey, miv).decrypt(data[mi_off + 0x40:hsize])
+    if debug:
+        rest = data[mi_off + 0x40:hsize]
+    else:
+        erk, riv = keys[keyrev]
+        mi = AES.new(erk, AES.MODE_CBC, riv).decrypt(data[mi_off:mi_off + 0x40])
+        mkey, miv = mi[0:16], mi[32:48]
+        assert mi[16:32] == b'\0' * 16 and mi[48:64] == b'\0' * 16, 'metadata info decrypt failed (wrong key?)'
+        rest = ctr(mkey, miv).decrypt(data[mi_off + 0x40:hsize])
     _, _, nsec, nkey, _, _, _ = u('QIIIIII', rest, 0)
     secs = [u('QQIIIIIIII', rest, 0x20 + i * 0x30) for i in range(nsec)]
     kb = rest[0x20 + nsec * 0x30:]
@@ -57,11 +61,18 @@ def unself(data, keys, verbose=True):
         out[off:off + len(b)] = b
     put(0, ehdr)
     for i, p in enumerate(phdrs): put(e_phoff + i * 0x38, p)
+    if debug and nsec == 0:
+        # make_fself-style SELF: no metadata sections; the segment extended table lists the plain segments
+        secs = []
+        for i in range(e_phnum):
+            soff, ssize, scomp, _, _, _ = u('QQIIII', data, segext_off + i * 0x20)
+            if ssize:
+                secs.append((soff, ssize, 2, i, 0, 0, 1, 0, 0, scomp))
     for (doff, dsize, typ, pidx, hashed, sha1, enc, kidx, ividx, comp) in secs:
         if typ != 2:  # 2 = program segment
             continue
         blob = data[doff:doff + dsize]
-        if enc == 3:
+        if enc == 3 and not debug:
             blob = ctr(dkeys[kidx], dkeys[ividx]).decrypt(blob)
         if comp == 2:
             blob = zlib.decompress(blob)
