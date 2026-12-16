@@ -1581,6 +1581,23 @@ static DWORD WINAPI debug_console(LPVOID param)
             dbg_printf("  render tid %lu, FIFO tid %lu%c", rt, ft, 10);
             if (rt) dbg_prof((DWORD)rt, a);
             if (ft) dbg_prof((DWORD)ft, a);
+        } else if (!strcmp(verb, "profthr")) {
+            /* profthr <host thread name, e.g. rsx::thread> [s]: by thread description */
+            char nm[64] = {0}; unsigned sec = 5;
+            sscanf(cmd, "%*s %63s %u", nm, &sec);
+            DWORD ht = 0;
+            HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            THREADENTRY32 te; te.dwSize = sizeof te;
+            if (sn != INVALID_HANDLE_VALUE) {
+                for (BOOL ok = Thread32First(sn, &te); ok && !ht; ok = Thread32Next(sn, &te)) {
+                    if (te.th32OwnerProcessID != GetCurrentProcessId()) continue;
+                    char tn[128]; thr_name(te.th32ThreadID, tn, sizeof tn);
+                    if (!strcmp(tn, nm)) ht = te.th32ThreadID;
+                }
+                CloseHandle(sn);
+            }
+            dbg_printf("  '%s' -> host tid %lu%c", nm, (unsigned long)ht, 10);
+            if (ht) dbg_prof(ht, sec ? sec : 5);
         } else if (!strcmp(verb, "proflane") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
             /* proflane <SPURS lane> [s]: 0-2 = SPU 0-2, 3+ = extra lanes */
             const unsigned long ht = spurs_lane_host_tid(a);

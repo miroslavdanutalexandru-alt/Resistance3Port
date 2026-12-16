@@ -12542,7 +12542,7 @@ index 0de96bb..e600356 100644
  
  	template<typename T>
 diff --git a/rpcs3/Emu/RSX/RSXThread.cpp b/rpcs3/Emu/RSX/RSXThread.cpp
-index a572df4..9b77041 100644
+index a572df4..b48969e 100644
 --- a/rpcs3/Emu/RSX/RSXThread.cpp
 +++ b/rpcs3/Emu/RSX/RSXThread.cpp
 @@ -1,6 +1,10 @@
@@ -13411,17 +13411,18 @@ index a572df4..9b77041 100644
  		{
  			// NOTE: This is a workaround for buggy games.
  			// Some applications leave the zpass/stats gathering active but don't use the information.
-@@ -2277,9 +2876,29 @@ namespace rsx
+@@ -2277,9 +2876,30 @@ namespace rsx
  			thread_ctrl::wait_for(30'000);
  		}
  
++		// PORT: frames and draws always (the benchmark's draws/frame without the R2_RSX_PROF timers)
++		r2prof::add(r2prof::g.frames, 1);
++		r2prof::add(r2prof::g.draws, ctx->stats.draw_calls);
 +		// R2PORT: fold this frame into the R2_RSX_PROF totals
 +		if (r2prof::enabled)
 +		{
 +			const auto& s = ctx->stats;
 +			auto& g = r2prof::g;
-+			r2prof::add(g.frames, 1);
-+			r2prof::add(g.draws, s.draw_calls);
 +			r2prof::add(g.submits, s.submit_count);
 +			r2prof::add(g.setup_us, static_cast<u64>(std::max<s64>(s.setup_time, 0)));
 +			r2prof::add(g.program_us, static_cast<u64>(std::max<s64>(s.program_time, 0)));
@@ -38733,10 +38734,10 @@ index 0000000..daeaeb3
 +}
 diff --git a/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
 new file mode 100644
-index 0000000..48d4b74
+index 0000000..5ae40f4
 --- /dev/null
 +++ b/rpcs3/Emu/RSX/VK/VKR2Upscaler.cpp
-@@ -0,0 +1,14011 @@
+@@ -0,0 +1,14017 @@
 +// R2PORT: Resistance 2 port addition (not upstream RPCS3). See VKR2Upscaler.h.
 +//
 +// How it works (all inert unless RSX_FSR=1/2/4; 4 = Intel XeSS, VKR2XeSS.cpp, FSR 3.1 fallback):
@@ -39103,6 +39104,11 @@ index 0000000..48d4b74
 +		// unshifted volumes against the jittered copy flip the mark along surfaces the volume face crosses at a grazing
 +		// angle on some jitter phases: a one-frame hatched light leak on a static sun patch.
 +		bool occ_jit_stencil = true;
++		// RSX_AA_OCC_JITTER_PROBE (default 0 since 12-16, 1 = old): also shift the plain probes (no stencil). Shifted, a
++		// probe box of a few pixels covers different pixel centres on each jitter phase; drawables and light records
++		// are averaged over the jitter cycle (r3_hot R3_OCC_FLARE_AVG / _RATIO), but other readers are not: the Chimera
++		// tower glare in Haven (Junkyard Defense) vanished on 2 of 18 DLSS phases (~20 one-frame dips per 8 s; unshifted 0).
++		bool occ_jit_probe = false;
 +		// RSX_AA_LIGHT_JITTER (default 1 since r10, 0 = off): the light quad that adds each marked light (capture 7467 EIDs
 +		// 468/501/566: 6 indices, stencil on, colour into the 300% RGBA16F light buffer, depth-stencil c1380000 holding
 +		// the jittered marks) gets the same shift. Its vertex program interpolates the view ray (tc0.xy) and the depth
@@ -39687,6 +39693,7 @@ index 0000000..48d4b74
 +			if (const char* e = std::getenv("RSX_AA_POST_JITTER")) r.post_jit = std::max(0, std::min(2, std::atoi(e)));
 +			r.occ_jit = pdq_env_int("RSX_AA_OCC_JITTER", 1) != 0;
 +		r.occ_jit_stencil = pdq_env_int("RSX_AA_OCC_JITTER_STENCIL", 1) != 0;
++		r.occ_jit_probe = pdq_env_int("RSX_AA_OCC_JITTER_PROBE", 0) != 0;
 +			r.light_jit = pdq_env_int("RSX_AA_LIGHT_JITTER", 1) != 0;
 +			r.light_smap = pdq_env_int("RSX_AA_LIGHT_SMAP", 1) != 0;
 +			r.capture_reuse = pdq_env_int("RSX_AA_CAPTURE_REUSE", 1) != 0;
@@ -45965,7 +45972,7 @@ index 0000000..48d4b74
 +			st.lat_full_scene = true;
 +	}
 +	if (!st.cur_jit && r2cfg().occ_jit && st.scene_valid && !st.aa_done && dtest && !dwrite && nocolor && ds_addr &&
-+		(st.jx != 0.f || st.jy != 0.f) && (r2cfg().occ_jit_stencil || !regs->stencil_test_enabled()) && jd_has(st, ds_addr))
++		(st.jx != 0.f || st.jy != 0.f) && (regs->stencil_test_enabled() ? r2cfg().occ_jit_stencil : r2cfg().occ_jit_probe) && jd_has(st, ds_addr))
 +	{
 +		// RSX_AA_OCC_JITTER: an occlusion probe against a copy of the jittered depth gets the shift that copy holds
 +		const auto si = st.jd_shift.find(ds_addr);

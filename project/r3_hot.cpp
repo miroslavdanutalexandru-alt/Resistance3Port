@@ -50,6 +50,7 @@
 #include <intrin.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <cstdint>
 #include <atomic>
@@ -835,6 +836,61 @@ long long fr_average(int32_t b, uint32_t cap, uint32_t gen, uint32_t frame, uint
     return pairs;
 }
 
+/* ---- R3_OCC_FLARE_TRACE=1 (opt-in diagnostic, default 0) -----------------------------------------------------------
+   Measures flare / light-glow flicker from the values the game actually reads: per drawable, frame-to-frame
+   visible <-> hidden toggles of its final flag, and per lit light record big jumps (> 0.25) of the flare brightness
+   clamp(vis / (ref + 1) - 0.15, 0, 0.85) * 1.17647 (func_0075F370). [occ] flare trace every 5 s. */
+int g_ft_on = -1;
+struct FtRec { uint32_t frame, val, tog; float br; };
+FtRec g_ft_d[2][kNwEnt], g_ft_l[kNwEnt];
+long long g_ft_reads = 0, g_ft_vis = 0, g_ft_tog = 0, g_ft_rapid = 0, g_ft_lights = 0, g_ft_jump = 0, g_ft_lit = 0;
+unsigned long long g_ft_next = 0;
+
+void ft_trace(int32_t b, uint32_t cap, uint32_t gen, uint32_t frame, uint32_t flags)
+{
+    nw_tables(b, cap, [&](int t, uint32_t i, uint32_t idx, uint32_t) {
+        if (g_nw_mgen[idx] != gen) return;
+        const uint32_t v = ld_be32(flags + (idx << 2));
+        FtRec& r = g_ft_d[t][i];
+        g_ft_reads++; if (v) g_ft_vis++;
+        if (r.frame && frame - r.frame <= 2 && ((r.val != 0) != (v != 0))) {
+            g_ft_tog++;
+            if (r.tog && frame - r.tog <= 3) g_ft_rapid++;   /* flipped back within 3 frames: flicker */
+            r.tog = frame;
+        }
+        r.frame = frame; r.val = v;
+    });
+    if (b >= 4 || !span_ok(kNwTabA, 0x48)) return;
+    const uint32_t na = ld_be32(kNwTabA + 0x34), ba = ld_be32(kNwTabA + 0x0), lb = ld_be32(kNwTabA + 0xC);
+    if ((int32_t)na <= 0 || na > kNwEnt || !span_ok(kNwTabA + 0x48, 8 * (uint64_t)((na + 63) / 64)) ||
+        !span_ok(ba, 0x80 * (uint64_t)na))
+        return;
+    for (uint32_t i = 0; i < na; i++) {
+        if (!(ld_be64(kNwTabA + 0x48 + 8 * (i >> 6)) & (1ull << (i & 63)))) continue;
+        const uint32_t e = ba + 0x80 * i, slot = vm_base[e + 1];
+        if (!(ld_be16(e + 4) & 0xC0) || slot == 0xFF) continue;
+        const uint32_t L = lb + slot * 0x1C0;
+        if (!span_ok(L + 0x180, 0x10)) continue;
+        const uint32_t iv = ld_be16(L + 0x180 + 2 * b), ir = ld_be16(L + 0x188 + 2 * b);
+        if (iv >= cap || ir >= cap || g_nw_mgen[iv] != gen || g_nw_mgen[ir] != gen) continue;
+        float br = (float)ld_be32(flags + (iv << 2)) / ((float)ld_be32(flags + (ir << 2)) + 1.0f) - 0.15f;
+        br = (br < 0 ? 0 : br > 0.85f ? 0.85f : br) * 1.17647f;
+        FtRec& r = g_ft_l[i];
+        g_ft_lights++; if (br > 0) g_ft_lit++;
+        if (r.frame && frame - r.frame <= 2 && fabsf(br - r.br) > 0.25f) g_ft_jump++;
+        r.frame = frame; r.br = br;
+    }
+    const unsigned long long now = GetTickCount64();
+    if (now >= g_ft_next) {
+        if (g_ft_next)
+            fprintf(stderr, "[occ] flare trace 5s: drawable reads %lld (visible %lld), visible<->hidden toggles %lld (flipped back within 3 frames %lld); "
+                            "light flare reads %lld (lit %lld), brightness jumps > 0.25: %lld (R3_OCC_FLARE_TRACE)\n",
+                    g_ft_reads, g_ft_vis, g_ft_tog, g_ft_rapid, g_ft_lights, g_ft_lit, g_ft_jump);
+        g_ft_next = now + 5000;
+        g_ft_reads = g_ft_vis = g_ft_tog = g_ft_rapid = g_ft_lights = g_ft_jump = g_ft_lit = 0;
+    }
+}
+
 /* 1: set b evaluated and marked read (or the report wait timed out: nothing written, as the lifted timeout);
    0: layout unexpected, run the lifted body */
 int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint64_t* ts, uint32_t rep)
@@ -894,6 +950,8 @@ int occ_flare_hold(uint32_t obj, int32_t b, uint32_t frame, const volatile uint6
     });
     st_be16(obj + 0x6, (uint16_t)(ld_be16(obj + 0x6) | (1u << b)));   /* marked read: func_0074EAB0 loc_0074EB24 */
     if (fa_n && g_fr_on) g_fr_pairs.fetch_add(fr_average(b, cap, gen, frame, flags, fa_n), std::memory_order_relaxed);
+    if (g_ft_on < 0) g_ft_on = env_int("R3_OCC_FLARE_TRACE", 0) != 0;
+    if (g_ft_on) ft_trace(b, cap, gen, frame, flags);
     g_fh_sets.fetch_add(1, std::memory_order_relaxed);
     g_fh_held.fetch_add(held, std::memory_order_relaxed);
     g_fh_vis.fetch_add(vis, std::memory_order_relaxed);
