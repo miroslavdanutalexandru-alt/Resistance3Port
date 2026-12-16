@@ -5,7 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
-- AI world textures: `python tools\hd_ui_pack.py --world` upscales the textures you dumped while playing into `textures_hd\` (turn on HD texture pack). `--limit N` for a quick test.
+- AI world textures: `HDUIPack.exe --world [--level <name>]` upscales every level texture straight from the game files into `textures_hd\world\` (no playing needed; about 8 min per level on a modern GPU with `--model fast`). Turn on HD texture pack to use them.
 - **Updates and rebuilds show a progress window instead of a console window** (Resistance3Port#54): *Update now* / Auto-install and the rebuild after a RecompLauncher update now run hidden behind one small window with a progress bar, the current step and the time left (download, install, then the build's own estimate). If something fails it says why, with *Open log*. `PORT_UPDATE_CONSOLE=1` = the old console window.
 - **Japanese and Korean in Game language** (issue #25): the launcher list now offers Japanese (full Japanese voice-over and text from the disc) and Korean (Korean text, English speech).
 - **Build no longer stops with "\Microsoft was unexpected at this time."** (issue #57 in the R1 repo): a folder in the Windows PATH written with quotes around it (e.g. `"C:\Program Files (x86)\..."`) broke the build-tools setup before anything compiled. The quotes are now removed for the build (Windows doesn't need them).
