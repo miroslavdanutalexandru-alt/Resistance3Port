@@ -1,4 +1,4 @@
-# PC features and extras (Resistance 3 PC port)
+﻿# PC features and extras (Resistance 3 PC port)
 
 Everything the port adds on top of the PS3 game: the PC menu, the game's Options tabs, screenshots, crash reports, trophies, mods, ultrawide and the PC extras, with the switch behind each one. The short list is in the [README](../README.md#features).
 
@@ -26,6 +26,7 @@ The launcher's **Extras** page has an **Add to Steam** button. It adds `Launcher
 - **Alt+Enter** switches between borderless fullscreen and windowed. **Alt+Tab** is safe in borderless and windowed mode.
 - **Monitor** (launcher, Display › Screen): which screen the window opens on (`RSX_MONITOR=<n>`, 1-based in Windows' order; empty = primary).
 - **Remember window position** (launcher, Display › Screen, F9; `RSX_WINDOW_REMEMBER`, default on, `0` = always centred): a windowed game reopens where you last left it, at that size (`window_pos.txt` in the game folder, written when a move / resize ends and on close, never in fullscreen). It is ignored when the window size or monitor setting changed, or when the spot is no longer on any screen.
+- **Start in the background** (`RSX_START_BACKGROUND=1`, default off; for scripted test runs and benchmarks): the game opens windowed behind every other window and is never activated, so a run started from a script doesn't take your keyboard focus. Pair it with `R2_BACKGROUND=mute` (or `run`) so the unfocused game keeps running instead of pausing.
 - **When the game is in the background** (launcher): *Pause and mute* (default) freezes the game and silences it when the window loses focus; *Mute only*; *Keep running* (`R2_BACKGROUND=pause|mute|run`). On focus loss the cursor is always released and shown; it is also shown while the quit box is up or the game is paused this way, and captured/hidden again when you click back in.
 - **Skip intro movies** (launcher, default on): the studio logo video and the opening movie are skipped, so the game starts at the title screen (`SKIP_INTRO=1`, set by `run.bat`; `SKIP_INTRO=0` to watch them).
 - **Frame rate in menus** (launcher): caps the frame rate at 60 or 30 fps whenever you are not controlling your character (menus, loading screens, cutscenes); gameplay keeps the normal frame rate (`PORT_MENU_FPS=<fps>`, minimum 30; empty/0 = off, the default).
