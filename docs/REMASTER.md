@@ -18,6 +18,7 @@ The port plays like the PS3 game by default. The **PC remaster** options add thi
 | **Free camera in photo mode** (new) | `R3_FREECAM` | In photo mode (F7) the game freezes and the camera flies freely: WASD move, Q / E down / up, right mouse button + mouse (or arrow keys) look, Shift fast, Ctrl slow. The game's own camera is moved, so culling, level of detail and lighting follow it. Your gun stays where the player stands. |
 | **Longer-lasting bullet holes** (new) | `R3_DECALS` | Bullet holes and scorch marks stay 2-8x longer (PS3: about 80 s) and 2-8x more of them are kept (PS3: 512). The pool only grows when the level has the memory to spare. |
 | Discord status (now with difficulty) | `R3_DISCORD` | Shows the level and the campaign difficulty, e.g. "Haven Town Ridge - Hard". |
+| **Custom difficulty** (new, Advanced › Custom difficulty) | `R3_DIFF_DAMAGE`, `R3_DIFF_HEALTHDROPS`, `R3_DIFF_AMMO` | Enemy damage x0.5-x3, health pickups and ammo pickups x0.5-x2, on top of the difficulty picked in the game (scales the game's own difficulty tables). |
 
 ## Looked at, not possible yet
 

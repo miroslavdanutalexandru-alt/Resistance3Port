@@ -417,6 +417,16 @@ static void register_pc_options()
                "PORT_UI_SCALE", { {"Auto", ""}, {"75%", "75"}, {"100%", "100"}, {"125%", "125"}, {"150%", "150"},
                                   {"175%", "175"}, {"200%", "200"} }, 0);
     // r3_cheats.cpp: optional single-player cheats (also F9 rows; never online or in a benchmark run)
+    add_option(SEC_PC, "diff_dmg", "Enemy damage",
+               "Custom difficulty: multiplies the damage enemies deal on every difficulty (on top of the difficulty "
+               "you pick in the game). Off is the PS3 game.",
+               "R3_DIFF_DAMAGE", { {"Off  (PS3 original)", ""}, {"x0.5", "0.5"}, {"x0.75", "0.75"}, {"x1.5", "1.5"}, {"x2", "2"}, {"x3", "3"} }, 0);
+    add_option(SEC_PC, "diff_health", "Health pickups",
+               "Custom difficulty: how often enemies drop health. Off is the PS3 game.",
+               "R3_DIFF_HEALTHDROPS", { {"Off  (PS3 original)", ""}, {"x0.5", "0.5"}, {"x1.5", "1.5"}, {"x2", "2"} }, 0);
+    add_option(SEC_PC, "diff_ammo", "Ammo pickups",
+               "Custom difficulty: how much ammo pickups give. Off is the PS3 game.",
+               "R3_DIFF_AMMO", { {"Off  (PS3 original)", ""}, {"x0.5", "0.5"}, {"x1.5", "1.5"}, {"x2", "2"} }, 0);
     add_option(SEC_PC, "cheat_god", "God mode",
                "Single-player cheat: enemies cannot hurt you. Trophies are off until the game restarts.",
                "PORT_CHEAT_GODMODE", { {"Off", ""}, {"On", "1"} }, 0);

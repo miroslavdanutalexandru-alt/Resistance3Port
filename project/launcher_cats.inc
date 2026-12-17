@@ -35,6 +35,7 @@ static const CatGroup g_cat[] = {
     { P_UI,       "OVERLAYS",                      "overlay ovgraph uiscale benchkey" },
     { P_UI,       "PHOTO MODE AND DISCORD",        "photo freecam discord" },
     { P_ADVANCED, "START-UP",                      "skipintro language" },
+    { P_ADVANCED, "CUSTOM DIFFICULTY",             "diff_dmg diff_health diff_ammo" },
     { P_ADVANCED, "CHEATS (SINGLE PLAYER)",        "cheat_god cheat_ammo cheat_grenades cheat_keys unlock_all" },
     { P_ADVANCED, "MODS AND TEXTURES",             "mods texpack hdui" },
     { P_ADVANCED, "SAVES",                         "savedir savebackup" },

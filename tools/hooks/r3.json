@@ -1,5 +1,23 @@
 {
  "funcs": {
+  "func_001B78B8": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_001B78B8(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" uint64_t r3_diff_table(uint64_t r3);   /* R3: custom difficulty / table dump (r3_patches.cpp) */",
+     "static void func_001B78B8_body(ppu_context* ctx);",
+     "void func_001B78B8(ppu_context* ctx) {",
+     "        func_001B78B8_body(ctx);",
+     "        ctx->gpr[3] = r3_diff_table(ctx->gpr[3]);",
+     "}",
+     "static void func_001B78B8_body(ppu_context* ctx) {"
+    ]
+   }
+  ],
   "func_006CAB6C": [
    {
     "at": 0,

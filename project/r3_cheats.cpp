@@ -398,6 +398,17 @@ extern "C" void r3_cheats_hero(uint32_t hero, int local)
     hold_was = hold;
     if (god_was && !god) god_restore();
     god_was = god;
+    static int hplog = -1;   /* R3_HEALTH_LOG=1: log the local hero's health when it changes (custom difficulty tests) */
+    if (hplog < 0) hplog = env_on("R3_HEALTH_LOG");
+    if (hplog && local && heap_ok(hero, 0x2000)) {
+        static float last = -1.0f;
+        uint32_t m = 0, h = 0;
+        if (hero_moby(hero, &m, &h))
+            if (const uint32_t c = find_health(h)) {
+                const float hp = rdf(c + 0xF8);
+                if (hp != last) { fprintf(stderr, "[hp] %.2f / %.2f\n", (double)hp, (double)rdf(c + 0xF4)); last = hp; }
+            }
+    }
     if ((!god && !hold) || !local || !heap_ok(hero, 0x2000)) return;
     static int nomoby = 0;
     uint32_t moby = 0, handle = 0;

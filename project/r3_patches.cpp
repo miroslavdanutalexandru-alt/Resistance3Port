@@ -651,3 +651,76 @@ extern "C" uint64_t r3_decal_age(uint32_t obj, uint64_t delta)
     rem[i] = t % (uint32_t)k;
     return t / (uint32_t)k;
 }
+
+/* R3 custom difficulty. func_001B78B8 returns the active per-difficulty multiplier table, *(0x0106E240) +
+ * index * 0x4BC (0 Easy/Casual, 1 Medium/Normal, 2 Hard, 3 Brutal/Superhuman, 4 Superhuman co-op), built from
+ * configs/difficulty.csv. The table is 303 floats; field roles were matched against the CSV by their five values:
+ *   enemy damage rows ("Damage", "Melee Damage", "Rock Damage", ...): Easy < 1 and Brutal >= 1.25 (no other row
+ *   has that shape; Hulk health is 1,1,1,2,2.5 and so is excluded by Easy = 1),
+ *   +0x4AC Global "Health drop frequency" (1.5 1.2 1 0.8 0.8), +0x4B0 Global "Ammo Pickup" (1.5 1.2 1 1 1).
+ * Opt-in: R3_DIFF_DAMAGE / R3_DIFF_HEALTHDROPS / R3_DIFF_AMMO multiply those fields of all five tables in place
+ * (once; the pristine values are kept and re-applied if the game reloads the tables). R3_DIFF_DUMP=1 writes the
+ * five tables to logs\diffdump.txt. */
+static float r3_diff_env(const char* n)
+{
+    const char* e = getenv(n);
+    if (!e || !*e) return 1.0f;
+    const float v = (float)atof(e);
+    return (v >= 0.0f && v <= 10.0f) ? v : 1.0f;
+}
+static float r3_diff_f(uint32_t ea) { const uint32_t u = vm_read32(ea); float v; memcpy(&v, &u, 4); return v; }
+static void r3_diff_w(uint32_t ea, float v) { uint32_t u; memcpy(&u, &v, 4); vm_write32(ea, u); }
+
+extern "C" uint64_t r3_diff_table(uint64_t r3)
+{
+    enum { N = 0x4BC / 4, L = 5 };
+    static int mode = -1;
+    static float k_dmg = 1, k_hp = 1, k_ammo = 1;
+    static bool dump = false;
+    static uint32_t s_base = 0;
+    static float pristine[L][N];
+    static int sentinel = -1;
+    if (mode < 0) {
+        const char* d = getenv("R3_DIFF_DUMP"); dump = d && *d == '1';
+        k_dmg = r3_diff_env("R3_DIFF_DAMAGE"); k_hp = r3_diff_env("R3_DIFF_HEALTHDROPS"); k_ammo = r3_diff_env("R3_DIFF_AMMO");
+        mode = (k_dmg != 1.0f || k_hp != 1.0f || k_ammo != 1.0f) ? 1 : 0;
+        if (mode) fprintf(stderr, "[diff] custom difficulty: enemy damage x%g, health drops x%g, ammo pickups x%g\n", k_dmg, k_hp, k_ammo);
+        if (!mode && !dump) mode = 2;
+    }
+    if (mode == 2) return r3;
+    const uint32_t base = vm_read32(0x0106E240u);
+    if (!base) return r3;
+    if (dump) {
+        dump = false;
+        if (FILE* f = fopen("logs\\diffdump.txt", "w")) {
+            for (uint32_t o = 0; o < N; o++) {
+                fprintf(f, "%03X", o * 4);
+                for (uint32_t l = 0; l < L; l++) fprintf(f, " %g", r3_diff_f(base + l * 0x4BC + o * 4));
+                fprintf(f, "\n");
+            }
+            fclose(f);
+            fprintf(stderr, "[diff] tables dumped (base 0x%08X, current 0x%08X)\n", base, (uint32_t)r3);
+        }
+        if (!mode) { mode = 2; return r3; }
+    }
+    /* (re)apply when the tables are new: other base, or the sentinel field no longer holds the scaled value */
+    const bool fresh = base != s_base ||
+        (sentinel >= 0 && r3_diff_f(base + sentinel * 4) != pristine[0][sentinel] * k_dmg);
+    if (fresh) {
+        for (uint32_t l = 0; l < L; l++)
+            for (uint32_t o = 0; o < N; o++) pristine[l][o] = r3_diff_f(base + l * 0x4BC + o * 4);
+        int nd = 0; sentinel = -1;
+        for (uint32_t o = 0; o < N; o++) {
+            float k = 1.0f;
+            if (pristine[0][o] < 1.0f && pristine[3][o] >= 1.25f && o * 4 < 0x4AC) { k = k_dmg; nd++; if (sentinel < 0) sentinel = (int)o; }
+            else if (o * 4 == 0x4AC) k = k_hp;
+            else if (o * 4 == 0x4B0) k = k_ammo;
+            if (k != 1.0f)
+                for (uint32_t l = 0; l < L; l++) r3_diff_w(base + l * 0x4BC + o * 4, pristine[l][o] * k);
+        }
+        if (k_dmg == 1.0f || k_dmg == 0.0f) sentinel = -1;   /* unscaled field: only a new base re-applies */
+        s_base = base;
+        fprintf(stderr, "[diff] applied to tables at 0x%08X: %d enemy damage fields\n", base, nd);
+    }
+    return r3;
+}
