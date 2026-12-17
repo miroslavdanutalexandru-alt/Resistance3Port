@@ -5,6 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
+- **Longer-lasting bullet holes and scorch marks** *(opt-in, `R3_DECALS=2..8`, launcher: Graphics › PC remaster › Longer-lasting bullet holes)*: the game keeps at most 512 marks and each one fades after about 80 s. With x4 it keeps 2048 for about 5 minutes. Measured at Haven (holding fire for 30 s): the 98 marks were all gone after ~110 s before, and all still there at 150 s with x4. Same frame rate (60 fps at 1080p).
 - **Free camera in photo mode** *(opt-in, `R3_FREECAM`, launcher: Photo mode free camera)*: press F7 and fly the camera around the frozen scene (WASD, Q / E, right mouse button + mouse or arrow keys to look, Shift fast, Ctrl slow), then F12 for the screenshot. The game's own camera is moved, so the world is drawn, culled and lit for the new view.
 - **Discord status shows place names** *(opt-in, `R3_DISCORD`)*: *Haven, OK - Ridge*, *St. Louis, MO*, *Mt. Pleasant, PA*, *Graterford, PA*, *New York, NY - Terraformer* (from the game's own text) instead of the level folder name.
 - **Fewer shader stutters with "Faster start: recent shaders first"** (`R3_PIPE_RECENT`): the list of recently used shaders was saved every 30 s, and the game ends without a final save, so shaders first used in the last half minute of a session were forgotten and froze the picture again (100-270 ms each) at the next start. It is now saved within 3 s. Measured (Haven, anti-aliasing off, two runs in a row): 15 -> 1 freezes, 1% low 5.6 -> 18.6 fps.

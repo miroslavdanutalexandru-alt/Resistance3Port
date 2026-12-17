@@ -1812,6 +1812,54 @@
      "        r3_freecam_hook(ctx);"
     ]
    }
+  ],
+  "func_00718C1C": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00718C1C(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_decal_pool(ppu_context* ctx, uint64_t* count, uint64_t* bytes);   /* R3_DECALS (r3_patches.cpp) */",
+     "void func_00718C1C(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 8,
+    "ctx": "        uint64_t R_7 = ctx->gpr[7];",
+    "rm": [
+     "        uint64_t R_8 = ctx->gpr[8];"
+    ],
+    "add": [
+     "        r3_decal_pool(ctx, &R_6, &R_7);",
+     "        uint64_t R_8 = ctx->gpr[8];"
+    ]
+   }
+  ],
+  "func_00720280": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_00720280(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" uint64_t r3_decal_age(uint32_t obj, uint64_t delta);   /* R3_DECALS (r3_patches.cpp) */",
+     "void func_00720280(ppu_context* ctx) {"
+    ]
+   },
+   {
+    "at": 196,
+    "ctx": "        ctx->gpr[3] = R_3 = vm_read16(R_28 + 0x1E);",
+    "rm": [
+     "        vm_write16(R_28 + 0x1E, R_16);"
+    ],
+    "add": [
+     "        ctx->gpr[3] = R_3 = r3_decal_age((uint32_t)R_28, R_3);",
+     "        vm_write16(R_28 + 0x1E, R_16);"
+    ]
+   }
   ]
  },
  "preamble": [],

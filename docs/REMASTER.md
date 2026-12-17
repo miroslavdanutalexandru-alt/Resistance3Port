@@ -16,6 +16,7 @@ The port plays like the PS3 game by default. The **PC remaster** options add thi
 | DualSense adaptive triggers | `PAD_ADAPTIVE_TRIGGERS` | Trigger resistance when firing and aiming (PS5 controller). |
 | **Number keys pick weapons** (new) | `PORT_WEAPON_KEYS` | Keys 1-9 pick the 1st-9th weapon you carry, in the order *Switch weapon* goes through them, through the game's own weapon switch. While it's on, whatever `controls.txt` puts on 1-9 is unused (by default 1 / 2 = grenade type), so give that a new key. See [CONTROLS.md](CONTROLS.md). |
 | **Free camera in photo mode** (new) | `R3_FREECAM` | In photo mode (F7) the game freezes and the camera flies freely: WASD move, Q / E down / up, right mouse button + mouse (or arrow keys) look, Shift fast, Ctrl slow. The game's own camera is moved, so culling, level of detail and lighting follow it. Your gun stays where the player stands. |
+| **Longer-lasting bullet holes** (new) | `R3_DECALS` | Bullet holes and scorch marks stay 2-8x longer (PS3: about 80 s) and 2-8x more of them are kept (PS3: 512). The pool only grows when the level has the memory to spare. |
 | Discord status (now with difficulty) | `R3_DISCORD` | Shows the level and the campaign difficulty, e.g. "Haven Town Ridge - Hard". |
 
 ## Looked at, not possible yet
@@ -25,7 +26,7 @@ These were researched in the game code. Each one is blocked for the reason given
 | Idea | Why not yet |
 |---|---|
 | The game's own chapter titles in Discord | They haven't been found yet, so the level folder name is shown. |
-| Longer-lasting shell casings and bullet decals | Their lifetime comes from fixed-size pools (the oldest are reused), not from a timer. Bigger pools means moving game memory, which isn't safe. |
+| Longer-lasting shell casings | Casings come from a different pool that hasn't been found yet (bullet holes and scorch marks are done: `R3_DECALS`). |
 | Subtitle background box, recolouring the game's own crosshair | The renderer sees the HUD as anonymous textured draws, so subtitles and the crosshair can't be told apart reliably. The port's extra crosshair does have colours. |
 | Contact shadows, volumetric fog, god rays | They need the sun / main light direction, which can't be read reliably from the game. |
 | No letterbox bars in cutscenes | The bars are part of the movies and the cutscene camera. |

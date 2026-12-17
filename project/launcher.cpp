@@ -253,6 +253,10 @@ static void register_options()
                "Loads HD replacement textures from the textures_hd folder. Textures switch to HD a moment "
                "after they appear. Off is the PS3 look.",
                "RSX_TEXTURES_HD", { {"Off  (PS3 original)", ""}, {"On  (textures_hd)", "1"} }, 0, {}, "rpcs3");
+    add_option(SEC_RENDER_QUALITY, "decals", "Longer-lasting bullet holes",
+               "Bullet holes and scorch marks stay longer and more of them are kept (the PS3 keeps 512 for about 80 seconds). "
+               "Off is the PS3 look.",
+               "R3_DECALS", { {"Off  (PS3 original)", ""}, {"x2", "2"}, {"x4  (about 5 minutes)", "4"}, {"x8", "8"} }, 0);
     add_option(SEC_RENDER_QUALITY, "hdui", "HD UI pack",
                "Uses the HD menu and HUD textures made with Saves & tools > Create HD UI pack.",
                "RSX_HD_UI", { {"Off", ""}, {"On  (mods\\hd_ui)", "1"} }, 0, {}, "rpcs3");

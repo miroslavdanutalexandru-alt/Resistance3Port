@@ -974,7 +974,7 @@ static const struct { const char* ini; const char* env; } s_remaster_keys[] = {
     { "lut", ENVN("LUT") }, { "lutmix", ENVN("LUT_MIX") }, { "spatial", "PORT_SPATIAL_AUDIO" },
     { "fullrange", "PORT_AUDIO_FULL_RANGE" }, { "sixaxis", "PAD_SIXAXIS" }, { "adtrig", "PAD_ADAPTIVE_TRIGGERS" },
     { "mblur", "PORT_MBLUR" },
-    { "texhd", "RSX_TEXTURES_HD" }, { "fsr_fxreactive", "RSX_FSR_FX_REACTIVE" },
+    { "texhd", "RSX_TEXTURES_HD" }, { "fsr_fxreactive", "RSX_FSR_FX_REACTIVE" }, { "decals", "R3_DECALS" },
 };
 static void live_ps3look(const std::string& v)
 {
