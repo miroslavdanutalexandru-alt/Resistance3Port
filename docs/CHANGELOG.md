@@ -5,6 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
+- **Discord status shows place names** *(opt-in, `R3_DISCORD`)*: *Haven, OK - Ridge*, *St. Louis, MO*, *Mt. Pleasant, PA*, *Graterford, PA*, *New York, NY - Terraformer* (from the game's own text) instead of the level folder name.
 - **Fewer shader stutters with "Faster start: recent shaders first"** (`R3_PIPE_RECENT`): the list of recently used shaders was saved every 30 s, and the game ends without a final save, so shaders first used in the last half minute of a session were forgotten and froze the picture again (100-270 ms each) at the next start. It is now saved within 3 s. Measured (Haven, anti-aliasing off, two runs in a row): 15 -> 1 freezes, 1% low 5.6 -> 18.6 fps.
 - **Higher frame rate in busy scenes (CPU limited)**: before a draw whose model is stored in several separate vertex blocks, the renderer copied all of its vertex data to the graphics card again, even when the same model with the same bytes was already copied earlier in the frame. It now checks the bytes and reuses the earlier copy. Haven / mine approach (lv3, cp 6) at 1080p DLSS: 41.9 -> 42.9 fps on average (3 runs off, 8 on; bench noise there is about 3 fps). Same picture (byte-for-byte check). `RSX_VTX_REUSE=0` = old.
 

@@ -23,10 +23,9 @@ not to be possible yet:
 - **Removing the black bars (letterbox) in cutscenes.** In Resistance 3 the bars are part of the movies and the camera, so not possible yet.
 - **Full-rate animation for distant characters.** No such slowdown was found in the game's code.
 - **Better depth precision (reversed-Z) and skin shading.** Not safe or not possible with what is known about the game's rendering today.
-- **Chapter titles in the Discord status.** The status shows the level folder's name (*Haven Town Ridge*); the game's own chapter title has not been read yet.
 
 Done since: **Number keys 1-9 for weapons** (*Controls › PC remaster › Number keys pick weapons*, `PORT_WEAPON_KEYS=1`,
-off by default; see [CONTROLS.md](CONTROLS.md)); **the campaign difficulty in the Discord status** (*Haven Town Ridge - Hard*).
+off by default; see [CONTROLS.md](CONTROLS.md)); **the campaign difficulty in the Discord status** (*Haven Town Ridge - Hard*); **place names in the Discord status** as the game writes them (*Haven, OK - Ridge - Hard*).
 
 ## Bigger ideas (design studies only)
 

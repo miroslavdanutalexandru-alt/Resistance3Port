@@ -540,6 +540,19 @@ static std::string discord_status(int diff)
 {
     if (!s_menus_seen) return "Starting up";
     std::string s = level_pretty();
+    /* place names as the game's own text writes them (core_text_tags: "Haven, OK - Ridge", "St. Louis, MO - Ambush",
+     * "New York, NY - Terraformer", "Mt. Pleasant, PA", "Graterford, PA", "Mississippi River") */
+    std::string lv; { std::lock_guard<std::mutex> g(s_lvl_mu); lv = s_level; }
+    static const struct { const char* folder; const char* place; } k_places[] = {
+        { "haven_town_ridge", "Haven, OK - Ridge" }, { "haven_town_center", "Haven, OK" },
+        { "haven_town_defense", "Haven, OK" }, { "haven_traversal_boat", "Mississippi River" },
+        { "stlouisambush_01", "St. Louis, MO - Ambush" }, { "stlouis_rescue", "St. Louis, MO" },
+        { "mine_town_approach", "Mt. Pleasant, PA" }, { "mine_traversal_train", "Pennsylvania" },
+        { "penn_prison_arena", "Graterford, PA" }, { "new_york_approach", "New York, NY" },
+        { "new_york_terraformer", "New York, NY - Terraformer" },
+    };
+    if (level_in_game())
+        for (const auto& p : k_places) if (lv == p.folder) { s = p.place; break; }
     if (const char* n = difficulty_name(diff)) { s += " - "; s += n; }
     return s;
 }
