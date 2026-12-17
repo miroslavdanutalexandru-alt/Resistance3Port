@@ -91,6 +91,7 @@ The options are sorted into pages, each with group headings (the same pages as t
 | Interface & Notifications › Notifications | Trophy pop-up style | **PS3**, Classic | `PORT_TROPHY_STYLE` (`old` = classic; `R3_TROPHY_STYLE` also read) |
 | Interface & Notifications › Photo mode and Discord | Discord Rich Presence | **Off**, On | `R3_DISCORD` (`1`), `R3_DISCORD_APPID` |
 | Interface & Notifications › Photo mode and Discord | Photo mode (F7) | **On**, Off | `R3_PHOTO` (`0` = off) |
+| Interface & Notifications ? Photo mode and Discord | Photo mode free camera | **Off**, On | `R3_FREECAM` (`1`) |
 | Interface & Notifications › Movies | Hold to skip movies | **On**, Off | `R3_CUTSCENE_SKIP` (`0` = off) |
 | Interface & Notifications › Movies | Skip unwatched movies | **On**, Off | `R3_CUTSCENE_SKIP_ALL` (`0` = off: only movies already seen; needs Hold to skip movies) |
 | Interface & Notifications › Movies | Show cutscene skip hint | **Auto**, On, Off | `PORT_SKIP_HINT` (unset = Auto: shown when Skip unwatched movies is on, since every story movie can then be skipped; `1` = on; `0` = off; `R3_SKIP_HINT` also read) |

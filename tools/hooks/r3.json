@@ -1798,6 +1798,20 @@
      "static void func_003573A0_body(ppu_context* ctx) {"
     ]
    }
+  ],
+  "func_0079C1D8": [
+   {
+    "at": 0,
+    "ctx": null,
+    "rm": [
+     "void func_0079C1D8(ppu_context* ctx) {"
+    ],
+    "add": [
+     "extern \"C\" void r3_freecam_hook(ppu_context* ctx);   /* R3: photo mode free camera, the player camera's world matrix (r3_patches.cpp) */",
+     "void func_0079C1D8(ppu_context* ctx) {",
+     "        r3_freecam_hook(ctx);"
+    ]
+   }
   ]
  },
  "preamble": [],

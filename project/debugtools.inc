@@ -44,6 +44,8 @@ extern "C" volatile unsigned int g_pad_inj_btn, g_pad_inj_sticks;
 extern "C" unsigned long long ps3_ms_now(void);
 extern "C" volatile unsigned long long g_dbg_ml_until;
 extern "C" volatile long g_kbm_ml_dx, g_kbm_ml_dy;
+extern "C" void r3_freecam_input(double right, double up, double fwd, double dyaw, double dpitch);   /* r3_patches.cpp */
+extern "C" void r3_photo_toggle_request(void);   /* r3_pcextra.cpp: F7 */
 /* While dump_threads holds a thread suspended, dbg_printf formats into this
  * buffer instead of a stream: the suspended thread may own stderr's CRT lock,
  * and writing then deadlocks the watchdog -- and with it every thread that
@@ -1608,6 +1610,13 @@ static DWORD WINAPI debug_console(LPVOID param)
         } else if (!strcmp(verb, "mtrace") && sscanf(cmd, "%*s %u", &a) == 1) {
             g_port_trace_left = (int)a;
             dbg_printf("  tracing the next %u FIFO methods into the run log%c", a, 10);
+        } else if (!strcmp(verb, "freecam")) {
+            /* freecam toggle: photo mode on/off (F7); freecam fly <right> <up> <fwd> <yaw deg> <pitch deg>: move it once */
+            char sub[16] = {0}; double r = 0, u = 0, fw = 0, yw = 0, pt = 0;
+            sscanf(cmd, "%*s %15s %lf %lf %lf %lf %lf", sub, &r, &u, &fw, &yw, &pt);
+            if (!strcmp(sub, "fly")) r3_freecam_input(r, u, fw, yw * 0.017453292519943295, pt * 0.017453292519943295);
+            else r3_photo_toggle_request();
+            dbg_printf("  freecam %s%c", sub, 10);
         } else if (!strcmp(verb, "mouse")) {
             /* mouse <dx> <dy> <ms>: inject mouse-look counts per 10 ms on the direct look (stubs.cpp r3_mouselook) */
             int mdx = 0, mdy = 0; unsigned ms = 500;

@@ -337,6 +337,7 @@ extern "C" void r2x_open_menu(void);   /* r3_pcextra.cpp: More PC Options */
 extern "C" int r2x_menu_open(void);
 extern "C" void r2x_ui_tick(void* hwnd, int focused, int other_prompt);
 extern "C" int r2x_want_pause(void);
+extern "C" volatile int g_r3_freecam;   /* r3_patches.cpp: photo mode free camera (audio muted) */
 static int menu_rows(void) { return s_menu_page == 0 ? 4 : OPT_COUNT + 1; }
 static std::wstring menu_value(int row)
 {
@@ -946,7 +947,7 @@ static void ui_tick(void* hwnd_)
     if (min_pause < 0) { const char* e = getenv("RSX_MIN_PAUSE"); const char* bn = getenv("R3_BENCH"); min_pause = !(e && *e == '0') && !(bn && *bn && !(bn[0] == '0' && !bn[1])); }
     const int min_hold = min_pause && IsIconic(hwnd);
     g_r2pc_paused = (prompt || bg_pause || min_hold || r2x_want_pause()) ? 1 : 0;
-    g_port_audio_mute = (g_r2pc_paused || (!focused && s_bg != BG_RUN)) ? 1 : 0;
+    g_port_audio_mute = (g_r2pc_paused || g_r3_freecam || (!focused && s_bg != BG_RUN)) ? 1 : 0;
     { static int was = 0;
       if (g_r2pc_paused != was) { was = g_r2pc_paused; fprintf(stderr, "[pcport] game %s%c", was ? "paused" : "resumed", 10);
           if (was) ClipCursor(NULL); } }

@@ -1507,9 +1507,11 @@ static double r3_move_dt_min(void)   /* r3_move_floor_s: 0 = auto, < 0 = flat 1/
     }
     return v;
 }
+extern "C" volatile int g_r3_freecam;   /* r3_patches.cpp: photo mode's free camera: the game clock frozen */
 extern "C" double r3_dt_floor(uint32_t bits)
 {
     float v; memcpy(&v, &bits, 4);
+    if (g_r3_freecam && v > 0.0f) return 0.0001;
     const double fps = r3_eff_fps();   /* 0 = uncapped */
     if ((fps > 0.0 && fps <= 30.0) || !(v > 0.0f)) return (double)v;
     InterlockedIncrement(&s_r3_dt_calls);
@@ -1527,6 +1529,7 @@ extern "C" double r3_dt_ceil(uint32_t bits)
       const LONG n = ns; int k = 0; while (k < n && seen[k] != bits) k++;
       if (k == n && n < 6) { seen[n] = bits; ns = n + 1; fprintf(stderr, "[fps] game clock ceiling %.5f s%c", (double)v, 10); } }
     const double fps = r3_eff_fps();   /* 0 = uncapped: assume >= 60 fps */
+    if (g_r3_freecam && v > 0.0f) return 0.0001;
     if ((fps > 0.0 && fps <= 30.0) || !(v > 0.0f)) return (double)v;
     /* at least 0.1 s (as r3_dt_smooth_frame): 2 frames of the target alone ran the game slow below half the target */
     float m = 2.0f / (float)(fps <= 0.0 ? 60.0 : (fps > 500.0 ? 500.0 : fps));

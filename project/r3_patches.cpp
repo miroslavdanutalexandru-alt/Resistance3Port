@@ -463,6 +463,7 @@ static double r3_frame_step(void)
     if (h < 1.0 / 500.0) h = 1.0 / 500.0;
     return h;
 }
+extern "C" volatile int g_r3_freecam = 0;   /* photo mode's free camera on (r3_pcextra.cpp); see r3_freecam_hook */
 extern "C" void r3_car_dt_tick(int above30)
 {
     static int on = -1;
@@ -475,7 +476,8 @@ extern "C" void r3_car_dt_tick(int above30)
     const uint32_t cur = vm_read32(ea);
     if (cur != orig && cur != written) return;   /* not EBOOT 1.00 */
     uint32_t want = orig;
-    if (on && above30) want = f2u((float)r3_frame_step());
+    if (g_r3_freecam) want = f2u(1e-4f);   /* free camera: the world frozen */
+    else if (on && above30) want = f2u((float)r3_frame_step());
     if (cur != want) vm_write32(ea, want);
     written = want;
 }
@@ -499,7 +501,7 @@ extern "C" void r3_phys_dt_tick(int above30)
         on = env_flag("R3_PHYS_DT_FIX") != 0;
         fprintf(stderr, "[patch] debris physics step (R3_PHYS_DT_FIX): %s\n", on ? "on" : "off");
     }
-    const double h = (on && above30) ? r3_frame_step() : 1.0 / 30.0;
+    const double h = g_r3_freecam ? 1e-4 : (on && above30) ? r3_frame_step() : 1.0 / 30.0;   /* free camera: frozen */
     /* A full 1/30 step (switch off, 30 fps, or clamped) uses the SPU code's own words: its h is
      * 0x3D088888, one ulp below (float)(1.0/30.0) = 0x3D088889. */
     if (h >= 1.0 / 30.0) {
@@ -512,4 +514,95 @@ extern "C" void r3_phys_dt_tick(int above30)
     r3_phys_dt_k[1] = f2u((float)(1.0 / h));
     r3_phys_dt_k[2] = f2u((float)std::pow((double)u2f(0x3F699999u), r));
     r3_phys_dt_k[3] = f2u((float)r);
+}
+/* R3_FREECAM (opt-in, photo mode): a free camera. While on (g_r3_freecam, set by r3_pcextra.cpp's
+ * photo mode) the game keeps running with its clock clamped to 0.1 ms a frame (r3_dt_floor /
+ * r3_dt_ceil, the dt ticks above), so the scene keeps being drawn but nothing moves, and the
+ * player camera's world matrix is replaced here. func_0079C1D8 (r3 = frustum object, r4 = 4x4
+ * world matrix: rows right, up, axis, position) stores the camera at frustum+0x100 and derives
+ * the view matrix (+0xC0), its copies and the frustum planes from it, so culling, LOD and lighting
+ * follow the new camera. The player camera's frustum is the player-0 view (player + 0x2170) + 0x1C00
+ * (player table 0x01063DA0: count at +0x28, players from +8). */
+namespace {
+std::mutex g_fc_mu;
+struct FreeCam {
+    bool have = false;
+    double p[3] = { 0, 0, 0 }, ax[3][3] = {};          /* position, rows right / up / axis (game's own basis) */
+    double mv[3] = { 0, 0, 0 }, dyaw = 0, dpitch = 0;   /* pending input */
+} g_fc;
+uint32_t fc_main_frustum(void)
+{
+    if (vm_read32(0x01063DA0u + 0x28u) == 0) return 0;
+    const uint32_t p0 = vm_read32(0x01063DA8u);
+    if (!p0) return 0;
+    const uint32_t view = vm_read32(p0 + 0x2170u);
+    return view ? view + 0x1C00u : 0;
+}
+/* rotate v about the unit axis k by angle a (Rodrigues) */
+void fc_rot(double v[3], const double k[3], double a)
+{
+    const double c = std::cos(a), s = std::sin(a), d = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+    const double cr[3] = { k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0] };
+    for (int i = 0; i < 3; i++) v[i] = v[i] * c + cr[i] * s + k[i] * d * (1.0 - c);
+}
+void fc_norm(double v[3])
+{
+    const double l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (l > 1e-9) for (int i = 0; i < 3; i++) v[i] /= l;
+}
+}
+/* movement in camera space (right, up, along the camera's forward), metres; rotation in radians */
+extern "C" void r3_freecam_input(double right, double up, double fwd, double dyaw, double dpitch)
+{
+    std::lock_guard<std::mutex> lk(g_fc_mu);
+    g_fc.mv[0] += right; g_fc.mv[1] += up; g_fc.mv[2] += fwd; g_fc.dyaw += dyaw; g_fc.dpitch += dpitch;
+}
+/* func_0079C1D8 entry (tools/hooks/r3.json) */
+extern "C" void r3_freecam_hook(ppu_context* ctx)
+{
+    std::lock_guard<std::mutex> lk(g_fc_mu);
+    if (!g_r3_freecam) {
+        g_fc.have = false; g_fc.mv[0] = g_fc.mv[1] = g_fc.mv[2] = g_fc.dyaw = g_fc.dpitch = 0.0;
+        return;
+    }
+    const uint32_t fr = (uint32_t)ctx->gpr[3], m = (uint32_t)ctx->gpr[4];
+    if (!fr || !m || fr != fc_main_frustum()) return;
+    float r[16];
+    for (int i = 0; i < 16; i++) r[i] = u2f(vm_read32(m + 4u * (uint32_t)i));
+    if (!g_fc.have) {
+        const double zl = std::sqrt((double)r[8] * r[8] + (double)r[9] * r[9] + (double)r[10] * r[10]);
+        if (!(zl > 0.5 && zl < 2.0)) return;
+        for (int j = 0; j < 3; j++) { for (int i = 0; i < 3; i++) g_fc.ax[j][i] = r[4 * j + i]; fc_norm(g_fc.ax[j]); }
+        g_fc.p[0] = r[12]; g_fc.p[1] = r[13]; g_fc.p[2] = r[14];
+        g_fc.have = true;
+        fprintf(stderr, "[freecam] on at (%.2f, %.2f, %.2f) axis (%.3f, %.3f, %.3f) up (%.3f, %.3f, %.3f)\n", g_fc.p[0], g_fc.p[1], g_fc.p[2],
+                g_fc.ax[2][0], g_fc.ax[2][1], g_fc.ax[2][2], g_fc.ax[1][0], g_fc.ax[1][1], g_fc.ax[1][2]);
+    }
+    double (*ax)[3] = g_fc.ax;
+    /* yaw about world up (+y), pitch about the camera's right axis; the game's basis and handedness are kept */
+    if (g_fc.dyaw != 0.0) { const double wy[3] = { 0, 1, 0 }; for (int j = 0; j < 3; j++) fc_rot(ax[j], wy, g_fc.dyaw); }
+    if (g_fc.dpitch != 0.0) {
+        double y2[3] = { ax[1][0], ax[1][1], ax[1][2] }, z2[3] = { ax[2][0], ax[2][1], ax[2][2] };
+        fc_rot(y2, ax[0], g_fc.dpitch); fc_rot(z2, ax[0], g_fc.dpitch);
+        if (std::fabs(z2[1]) < 0.995 && y2[1] * ax[1][1] > 0.0)   /* stop short of straight up / down */
+            for (int i = 0; i < 3; i++) { ax[1][i] = y2[i]; ax[2][i] = z2[i]; }
+    }
+    /* re-orthonormalise (z kept, then x, then y) with the original handedness */
+    {
+        fc_norm(ax[2]);
+        double d = ax[0][0] * ax[2][0] + ax[0][1] * ax[2][1] + ax[0][2] * ax[2][2];
+        for (int i = 0; i < 3; i++) ax[0][i] -= d * ax[2][i];
+        fc_norm(ax[0]);
+        d = ax[1][0] * ax[2][0] + ax[1][1] * ax[2][1] + ax[1][2] * ax[2][2];
+        const double e = ax[1][0] * ax[0][0] + ax[1][1] * ax[0][1] + ax[1][2] * ax[0][2];
+        for (int i = 0; i < 3; i++) ax[1][i] -= d * ax[2][i] + e * ax[0][i];
+        fc_norm(ax[1]);
+    }
+    /* the camera looks down +axis (the projection at frustum+0x140 has w = view z) */
+    for (int i = 0; i < 3; i++) g_fc.p[i] += ax[0][i] * g_fc.mv[0] + ax[1][i] * g_fc.mv[1] + ax[2][i] * g_fc.mv[2];
+    g_fc.mv[0] = g_fc.mv[1] = g_fc.mv[2] = g_fc.dyaw = g_fc.dpitch = 0.0;
+    const double x[3] = { ax[0][0], ax[0][1], ax[0][2] }, y[3] = { ax[1][0], ax[1][1], ax[1][2] }, z[3] = { ax[2][0], ax[2][1], ax[2][2] };
+    const float out[16] = { (float)x[0], (float)x[1], (float)x[2], 0.0f, (float)y[0], (float)y[1], (float)y[2], 0.0f,
+                            (float)z[0], (float)z[1], (float)z[2], 0.0f, (float)g_fc.p[0], (float)g_fc.p[1], (float)g_fc.p[2], 1.0f };
+    for (int i = 0; i < 16; i++) vm_write32(m + 4u * (uint32_t)i, f2u(out[i]));
 }
