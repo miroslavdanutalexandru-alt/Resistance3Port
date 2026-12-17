@@ -15,6 +15,8 @@
 // Symbols are resolved at print time only, on the sampler thread, with DbgHelp (PDB next to the exe, loaded lazily
 // on the first print: the R3 PDB is ~0.8 GB, so the first window can take a few seconds to print).
 // RSX_HOST_SAMPLE_SYMS=0 prints module+RVA only. RSX_HOST_SAMPLE_REPEAT=N stops after N windows (0 = until exit).
+// RSX_HOST_SAMPLE_RAW=N (default 0) also prints the N hottest exact leaf pcs as "raw <share> module+0xRVA" (feed
+// 0x140000000+RVA to llvm-symbolizer --inlining=true: shows which instruction stalls, e.g. a locked op).
 // Cost to the sampled thread: one suspend/resume + unwind per sample (~20-40 us at 1 kHz = 2-4 % of rsx::thread).
 // RSX_HOST_SAMPLE_THREAD: a comma-separated list of thread-description substrings (default rsx::thread); one sampler per
 // entry, each with its own tables. rsx::thread keeps the [rsx-sample] prefix, the others print [rsx-sample:<name>].
@@ -512,6 +514,17 @@ namespace rsx_host_sample
 					rows.clear();
 					for (auto& [k, r] : l) rows.push_back(r);
 					print_rows(out, pfx, "line", rows, total, top, false);
+				}
+				// RSX_HOST_SAMPLE_RAW=<n>: the n hottest exact leaf pcs as module+offset (symbolize offline, e.g. llvm-symbolizer)
+				if (static const int raw_n = env_int("RSX_HOST_SAMPLE_RAW", 0); raw_n > 0)
+				{
+					for (auto& [c, a] : top_keys(s.rkey, s.rcnt, nr, static_cast<size_t>(raw_n)))
+					{
+						DWORD64 b;
+						const std::string m = mod_name(a, &b);
+						std::snprintf(ln, sizeof(ln), "%s raw  %5.2f%%  %s+0x%llX\n", pfx, 100.0 * c / total, m.c_str(), static_cast<unsigned long long>(a - b));
+						out += ln;
+					}
 				}
 				// inclusive
 				{

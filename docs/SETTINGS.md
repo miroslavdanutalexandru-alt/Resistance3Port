@@ -251,6 +251,7 @@ With `R2_PRESET`, any setting you set yourself (in `settings.bat` or the environ
   - `work` is the RSX thread's own CPU work: FIFO decode, draw state, program/pipeline lookup, vertex upload, texture cache, surface cache, draw recording, occlusion reports, submits and blits.
   - The time after `;` is flip/present, texture-cache readback waits, semaphore waits and FIFO-empty time.
   - Cost: one `rdtsc` per category switch.
+- **RSX thread host sampler** (`RSX_HOST_SAMPLE=1`, opt-in, developer): every 1 ms it samples the RSX thread's host stack and prints `[rsx-sample]` tables (module, self, inclusive, source line) every 10 s (`_MS`, `_SECS`, `_TOP`, `_REPEAT`, `_SYMS`, `_THREAD`). `RSX_HOST_SAMPLE_RAW=N` (new) also prints the N hottest exact instruction addresses (`raw <share> module+0xRVA`), to find which instruction stalls (symbolize `0x140000000+RVA` with `llvm-symbolizer --inlining=true`). Costs 2-4% of the RSX thread while on.
 
 **Frame pacing** — one pacer: when the frame rate is not 30, the game limiter (`R2_FPS`) paces the frame loop and the RPCS3 flip limiter is off (it was a second 60 Hz clock: the RSX thread slept in the flip while the game waited on it, then the next frame ran at once). `GCM_FRAME_LIMIT=vblank` restores the old double pacing.
 

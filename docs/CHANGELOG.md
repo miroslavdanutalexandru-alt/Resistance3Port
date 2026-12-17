@@ -5,6 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
+- **Developer: exact hot instructions in the RSX sampler** *(opt-in, `RSX_HOST_SAMPLE_RAW=N` with `RSX_HOST_SAMPLE=1`)*: lists the N instructions the RSX thread spends most time on. No change for players. (A separate FIFO decode thread for the RSX was studied and not built: measured gain too small for the risk; see PERF_R23.md 12-17.)
 - **Custom difficulty** *(opt-in, launcher: Advanced › Custom difficulty)*: enemy damage x0.5–x3, health pickups and ammo pickups x0.5–x2, on top of the difficulty picked in the game. They scale the game's own difficulty tables (36 enemy damage values, the health drop chance and the ammo pickup amount; `R3_DIFF_DAMAGE`, `R3_DIFF_HEALTHDROPS`, `R3_DIFF_AMMO`).
 - **Test switch for black flashes on AMD GPUs** *(opt-in, `RSX_FP_SAFE=1`)*: 32-bit shader math and NaN / infinity clean-up of shader constants on every GPU, not only NVIDIA. Same frame rate on NVIDIA.
 - **Longer-lasting bullet holes and scorch marks** *(opt-in, `R3_DECALS=2..8`, launcher: Graphics › PC remaster › Longer-lasting bullet holes)*: the game keeps at most 512 marks and each one fades after about 80 s. With x4 it keeps 2048 for about 5 minutes. Measured at Haven (holding fire for 30 s): the 98 marks were all gone after ~110 s before, and all still there at 150 s with x4. Same frame rate (60 fps at 1080p).
