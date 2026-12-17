@@ -5,6 +5,7 @@ measurement) are in [RELEASE_HISTORY.md](RELEASE_HISTORY.md).
 
 ## Next release
 
+- **Faster when not aiming** *(`R3_DOF_OFF_NO_READBACK`, default on; `0` = old)*: the game's aim-blur job still runs every frame with the blur off, and its result is already replaced by the sharp image the PS3 shows. It no longer makes the renderer copy a 5.5 MB image back from the GPU each frame for it. Measured: 43.5 -> 47.4 fps at chapter 7 start, 43.8 -> 46.3 fps at lv3 checkpoint 6. The picture is unchanged.
 - **Developer: exact hot instructions in the RSX sampler** *(opt-in, `RSX_HOST_SAMPLE_RAW=N` with `RSX_HOST_SAMPLE=1`)*: lists the N instructions the RSX thread spends most time on. No change for players. (A separate FIFO decode thread for the RSX was studied and not built: measured gain too small for the risk; see PERF_R23.md 12-17.)
 - **Custom difficulty** *(opt-in, launcher: Advanced › Custom difficulty)*: enemy damage x0.5–x3, health pickups and ammo pickups x0.5–x2, on top of the difficulty picked in the game. They scale the game's own difficulty tables (36 enemy damage values, the health drop chance and the ammo pickup amount; `R3_DIFF_DAMAGE`, `R3_DIFF_HEALTHDROPS`, `R3_DIFF_AMMO`).
 - **Test switch for black flashes on AMD GPUs** *(opt-in, `RSX_FP_SAFE=1`)*: 32-bit shader math and NaN / infinity clean-up of shader constants on every GPU, not only NVIDIA. Same frame rate on NVIDIA.

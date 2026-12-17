@@ -1912,6 +1912,8 @@ static int s_fuse = 1;
 static volatile uint32_t s_fuse_serial;      /* PS3-path job whose output is checked before its label-77 store */
 static volatile uint32_t s_fuse_bad_serial;  /* neutralised: its probe is not counted */
 static volatile long s_fuse_checks, s_fuse_n;
+/* R3_DOF_OFF_NO_READBACK: serial whose light-buffer fault skipped the readback; its output must be neutralised */
+static volatile uint32_t s_offrb_serial;
 static const char* const s_fuse_why[5] = { "ok", "input FP16 lighting texels (purple comb)", "input black", "CoC saturated on every pixel",
                                             "DOF parameters zero (blur off: the SPU's CoC is 0, IEEE floats here give inf/NaN)" };
 
@@ -1931,7 +1933,10 @@ static void fuse_ps3_check(uint32_t serial)
 {
     extern uint8_t* vm_base;
     extern uint8_t* vm_sudo_base;
-    if (!serial || InterlockedCompareExchange((volatile long*)&s_fuse_serial, 0, (long)serial) != (long)serial) return;
+    if (!serial) return;
+    const int claimed = InterlockedCompareExchange((volatile long*)&s_fuse_serial, 0, (long)serial) == (long)serial;
+    const int offrb = InterlockedCompareExchange((volatile long*)&s_offrb_serial, 0, (long)serial) == (long)serial;
+    if (!claimed && !offrb) return;
     AcquireSRWLockExclusive(&s_flock);
     r3dof_fast_geom g = s_geo;
     const int probe = s_probe_serial == serial && s_preg_ok;
@@ -2794,7 +2799,7 @@ static __declspec(thread) uint32_t t_job_tag;
 static uint32_t s_job_entry_off = 0xFFFFFFFFu;
 static uint32_t dof_store_tag(uint32_t word)
 {
-    if (word == FAST_LABEL && t_job_tag && t_job_tag == s_fuse_serial) fuse_ps3_check(t_job_tag);   /* R3_DOF_FIRST_USE_GUARD */
+    if (word == FAST_LABEL && t_job_tag && (t_job_tag == s_fuse_serial || t_job_tag == s_offrb_serial)) fuse_ps3_check(t_job_tag);   /* R3_DOF_FIRST_USE_GUARD */
     /* R3_DOF_PS3_GUARDS: the job's output is complete at its label-77 store (semfix_pre_spu, before the RSX can see
      * it): keep the copy here. The semfix hook after the store is skipped when the RSX acquire already consumed this
      * cycle in flight (semfix_note_spu's "already consumed" path), which left the composite without this frame's copy. */
@@ -2808,6 +2813,36 @@ static uint32_t dof_store_tag(uint32_t word)
 static int dof_job_busy(uint32_t word)
 {
     return word == FAST_LABEL && s_gpend_serial != 0;
+}
+
+/* R3_DOF_OFF_NO_READBACK (default 1; 0 = old): outside ADS job 419 still runs every frame with its DOF parameters
+ * zero, and R3_DOF_FIRST_USE_GUARD replaces its output by the neutral one (the PS3's result: CoC 0, sharp scene)
+ * whatever it read. Its first DMA of the FP16 light buffer at 0x30030000 still faulted every frame: a ~5.5 MB GPU
+ * readback that stalled the RSX thread (flush request) and the SPU lane ~1-1.5 ms. Called by the RSX fault handler
+ * (texture_cache.h) on the faulting SPU thread: 1 = this thread runs a PS3-path job 419 serial with zero DOF
+ * parameters (any entry type) whose output will be neutralised, so the light-buffer sections are released without a readback. */
+static int s_offrb = 1;
+static volatile long s_offrb_n;
+int r3_dof_rb_skip(uint32_t ea)
+{
+    const uint32_t serial = t_job_tag;
+    if (!s_offrb || !s_fuse || !serial || serial != s_fuse_serial || g_semfix_store_tag_hook != dof_store_tag) return 0;
+    if (ea < R3DOF_FAST_EA || ea - R3DOF_FAST_EA >= 0x600000u) return 0;
+    if (!TryAcquireSRWLockShared(&s_flock)) return 0;
+    int off = 0;   /* dof_off decides fuse_ps3_check's neutral output (why 4), type-5 (not_dof) entries included */
+    for (int i = 0; i < FAST_NREC; i++)
+        if (s_frec[i].serial == serial) { off = s_frec[i].dof_off && s_frec[i].mode != 2; break; }
+    const r3dof_fast_geom g = s_geo;
+    ReleaseSRWLockShared(&s_flock);
+    if (!off || !g.w || !r3dof_fast_geom_ok(&g)) return 0;
+    s_offrb_serial = serial;
+    const long n = InterlockedIncrement(&s_offrb_n);
+    if (s_dlog && (n <= 4 || !(n & (n - 1)))) {
+        fprintf(stderr, "[dof-guard] R3_DOF_OFF_NO_READBACK: job 419 serial 0x%X (DOF parameters zero) faulted on the light buffer at 0x%08X -> no readback, output neutralised (%ld times)%c",
+                serial, ea, n, 10);
+        fflush(stderr);
+    }
+    return 1;
 }
 
 /* job 419's serial when ctx branches to the job's entry, else 0 */
@@ -3220,6 +3255,7 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
     }
     s_guard_prestore = port_native_parse_bool(getenv("R3_DOF_GUARD_PRESTORE"), 1);
     s_ps3g = !s_fast && port_native_parse_bool(getenv("R3_DOF_PS3_GUARDS"), 1);
+    s_offrb = port_native_parse_bool(getenv("R3_DOF_OFF_NO_READBACK"), 1);
     if (s_ps3g) {
         /* R3_DOF_PS3_GUARDS: the PS3-path defences without PC fast (see ps3g_entry) */
         const size_t img = FAST_NPX * 4;
@@ -3241,8 +3277,8 @@ __attribute__((constructor)) static void r3_native_dof_init(void)
             s_dlog = d && *d && *d != '0';
         }
         if (s_dlog)
-            fprintf(stderr, "[dof-guard] R3_DOF_PS3_GUARDS=1 (Aim blur: PS3 exact): R3_DOF_GUEST_GUARD=%d (PS3-path sample waits up to %d ms for the job, kept %d ms), R3_DOF_FIRST_USE_GUARD=%d, R3_DOF_PS3_FALLBACK_FIX=%d, R3_DOF_PS3_RSX_GATE=%d (max %d ms)%c",
-                    s_guard, s_guard_wait_ms, s_guard_max_ms, s_fuse, s_ps3fix, s_ps3gate, s_fgate_ms, 10);
+            fprintf(stderr, "[dof-guard] R3_DOF_PS3_GUARDS=1 (Aim blur: PS3 exact): R3_DOF_GUEST_GUARD=%d (PS3-path sample waits up to %d ms for the job, kept %d ms), R3_DOF_FIRST_USE_GUARD=%d, R3_DOF_PS3_FALLBACK_FIX=%d, R3_DOF_PS3_RSX_GATE=%d (max %d ms), R3_DOF_OFF_NO_READBACK=%d%c",
+                    s_guard, s_guard_wait_ms, s_guard_max_ms, s_fuse, s_ps3fix, s_ps3gate, s_fgate_ms, s_offrb, 10);
     }
     { extern volatile long* volatile g_semfix_frame_ptr; g_semfix_frame_ptr = &g_port_frame_no; }
     { extern int (*volatile g_semfix_job_busy_hook)(uint32_t); g_semfix_job_busy_hook = dof_job_busy; }
