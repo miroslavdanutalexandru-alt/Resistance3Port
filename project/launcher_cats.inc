@@ -9,14 +9,14 @@
 #define P_HIDDEN (-1)
 struct CatGroup { int page; const char* head; const char* keys; };
 static const CatGroup g_cat[] = {
-    { P_DISPLAY,  "SCREEN",                        "display window monitor winremember resizable altenter minpause altmenu accesskeys aspect hudfix gamma" },
+    { P_DISPLAY,  "SCREEN",                        "display window monitor winremember resizable altenter minpause altmenu accesskeys aspect hudfix gamma brighten" },
     { P_DISPLAY,  "FRAME RATE",                    "fps vsync menufps present dsync refreshswitch" },
     { P_DISPLAY,  "HDR",                           "hdr hdr_paper hdr_peak hdr_sat" },
     { P_GRAPHICS, "RESOLUTION",                    "res dynres dynresfloor filter" },
     { P_GRAPHICS, "QUALITY",                       "aniso lodbias shadowscale fxfullres ssao aoquality waterssr shadowpcf fullres lodscale noloadshed" },
     { P_GRAPHICS, "VIEW",                          "fov" },
     { P_GRAPHICS, "EFFECTS AND ACCESSIBILITY",     "fx_* colorblind" },
-    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur lut lutmix texhd decals" },
+    { P_GRAPHICS, "PC REMASTER (OFF = PS3 LOOK)",  "mblur untint lut lutmix texhd decals" },
     { P_UPSCALE,  "ANTI-ALIASING AND UPSCALING",   "fsr upscale dlsspreset sharpen objmv fsr_fxreactive" },
     { P_UPSCALE,  "FRAME GENERATION AND LATENCY",  "dlss_fg fg_backend reflex latency" },
     { P_PERF,     "PROCESSOR",                     "cpu" },

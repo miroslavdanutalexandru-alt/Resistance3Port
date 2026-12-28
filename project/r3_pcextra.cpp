@@ -91,6 +91,7 @@ void r2rsx_prof_enable(int on);
 int r2rsx_prof_sample(double* frames, double* draws_per_frame, double* us_per_draw);
 /* RPCS3 side (VKR2PcExtras.cpp): live post-process parameters */
 extern volatile int g_pc_cvd_mode;                           /* 0 off, 1 protan, 2 deutan, 3 tritan */
+extern volatile int g_pc_brighten;                           /* dark scene brightness, 0 off .. 100 % */
 extern volatile int g_pc_hdr_active;                         /* the swapchain is HDR */
 extern volatile int g_pc_reflex_active;
 void r2pc_reflex_sleep(void);
@@ -317,6 +318,34 @@ extern "C" void r3_fx_pass(int kind, uint32_t p)   /* r3.json hooks, game thread
 }
 static void fx_apply(void) { if (!s_fx_init) fx_init(); }
 
+/* Remove colour tint (R3_UNTINT = 0..100 %, live). Each frame the game blends the level's colour grade: a tint colour
+ * (Haven 0.81 0.77 0.62 = yellow, St. Louis 0.67 0.72 0.76 = teal), a lowered saturation (Haven 0.40 - 0.46) and colour curves
+ * (blue shadows, yellow highlights). At 100 % the tint is neutral at the same brightness, 30 % of the missing saturation is
+ * back and the curves are grey. A yellow tint also sits on scenes with yellow light, so there the tint leans to blue by about as
+ * much as it was yellow, at most UNTINT_LEAN. func_007577F0 / _007577E4 call this once per view, after the blend. */
+static volatile int s_untint = 0;
+#define UNTINT_LEAN 0.22f
+extern "C" int r3_fx_palette_skip(void) { return s_untint >= 50; }   /* func_00745768: colour palette pass (3D table) */
+extern "C" void r3_fx_grade(uint32_t view, uint32_t block, uint32_t buf)
+{
+    const float u = std::clamp((int)s_untint, 0, 100) * 0.01f;
+    if (u <= 0.0f || !vm_base || !view || !block) return;
+    float c[3]; for (int i = 0; i < 3; i++) c[i] = fx_getf(view + 0x7C + 4 * i);
+    const float y = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2], sat = fx_getf(view + 0x88);
+    if (y > 0.001f) {
+        const float warm = std::clamp((c[0] - c[2]) / y / 0.15f, 0.0f, 1.0f), lack = 1.0f - c[2] / y;
+        const float lean = lack > 0.001f ? warm * std::min(1.2f, UNTINT_LEAN / lack) : 0.0f;
+        for (int i = 0; i < 3; i++) fx_setf(view + 0x7C + 4 * i, std::max(0.0f, c[i] + (y - c[i]) * (1.0f + lean) * u));
+    }
+    if (sat < 1.0f) fx_setf(view + 0x88, sat + (1.0f - sat) * 0.3f * u);
+    if (buf > 1) return;
+    uint32_t p; memcpy(&p, vm_base + block + 0x218 + 4 * buf, 4); p = _byteswap_ulong(p);   /* this frame's curves, 512 x ARGB */
+    if (p) for (int i = 0; i < 512; i++) {
+        uint8_t* e = vm_base + p + 4 * i; const float g = 0.2126f * e[1] + 0.7152f * e[2] + 0.0722f * e[3];
+        for (int j = 1; j < 4; j++) e[j] = (uint8_t)(e[j] + (g - e[j]) * u + 0.5f);
+    }
+}
+
 /* ======================================================================
  * Controller layout (XInput hook in cellPad.c pad_poll_xinput) */
 enum { XB_A, XB_B, XB_X, XB_Y, XB_LB, XB_RB, XB_LT, XB_RT, XB_LS, XB_RS, XB_BACK, XB_START, XB_COUNT };
@@ -339,10 +368,33 @@ static void xmap_load(void)
     }
     const char* sp = getenv("PAD_SOUTHPAW"); s_southpaw = sp && *sp && *sp != '0';
 }
+/* R3_PAD_MENU_HOLD_MS under 500: View+Menu is a shortcut of the port (r3_pcport.cpp), so the pair is kept from the game
+ * (it would open the game's own pause menu behind the PC menu). The one that goes down first waits 80 ms for the other;
+ * alone it then reaches the game as usual, and a tap shorter than that as a 60 ms press. */
+static void menu_chord(int port, XINPUT_GAMEPAD* gp)
+{
+    static int on = -1;
+    static struct { ULONGLONG t0, tap_end; WORD first, tap; int both; } s[8];
+    if (on < 0) { const char* e = getenv("R3_PAD_MENU_HOLD_MS"); on = e && *e && atoi(e) >= 0 && atoi(e) < 500; }
+    if (!on || port < 0 || port >= 8) return;
+    const WORD m = XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_BACK, d = gp->wButtons & m;
+    const ULONGLONG now = GetTickCount64();
+    auto& c = s[port];
+    if (d == m) { c.both = 1; c.first = c.tap = 0; }
+    if (c.both) { gp->wButtons &= ~m; if (!d) c.both = 0; return; }
+    if (d) {
+        if (c.first != d) { c.first = d; c.t0 = now; c.tap = 0; }
+        if (now - c.t0 < 80) gp->wButtons &= ~m;
+        return;
+    }
+    if (c.first && now - c.t0 < 80 + 32) { c.tap = c.first; c.tap_end = now + 60; }   /* let go before the game saw it */
+    c.first = 0;
+    if (c.tap) { if (now < c.tap_end) gp->wButtons |= c.tap; else c.tap = 0; }
+}
 static void xi_hook(int port, void* gp_)
 {
-    (void)port;
     XINPUT_GAMEPAD* gp = (XINPUT_GAMEPAD*)gp_;
+    menu_chord(port, gp);
     if (s_southpaw) {
         std::swap(gp->sThumbLX, gp->sThumbRX);
         std::swap(gp->sThumbLY, gp->sThumbRY);
@@ -891,6 +943,15 @@ static void live_fx_grain(const std::string& v) { fx_init(); s_fx_grain = v != "
 static void live_fx_dof(const std::string& v) { fx_init(); const int m = fx_dof_mode(v); if (m == 2) s_fx_ads = 0; s_fx_dof = m == 2 ? 1 : m; }
 static void live_fx_mb(const std::string& v) { fx_init(); s_fx_mb = v != "0"; }
 static void live_cvd(const std::string& v) { g_pc_cvd_mode = atoi(v.c_str()); }
+static void live_brighten(const std::string& v) { g_pc_brighten = atoi(v.c_str()); }
+/* the game itself applies the grade, so while a PC menu pauses it, a few frames are let through to show the new value */
+extern "C" { extern volatile int g_r2pc_paused; volatile LONG g_r2pc_step = 0; }   /* stubs.cpp r2_frame_period */
+static void live_untint(const std::string& v)
+{
+    const int n = atoi(v.c_str());
+    if (n != s_untint && g_r2pc_paused) InterlockedExchange(&g_r2pc_step, 4);
+    s_untint = n;
+}
 static int crosshair_parse(const std::string& v) { return v == "dot" || v == "1" ? 1 : v == "cross" || v == "2" ? 2 : 0; }
 static void live_xhair(const std::string& v) { s_crosshair = crosshair_parse(v); }
 extern "C" void r3_hud_reticle_set(int on);     /* stubs.cpp: the game's own crosshair / hit markers */
@@ -971,7 +1032,7 @@ extern "C" void r3_weapon_keys_set(int on);   /* r3_weaponkeys.cpp */
 static void live_wkeys(const std::string& v) { r3_weapon_keys_set(!v.empty() && v != "0"); }
 static const struct { const char* ini; const char* env; } s_remaster_keys[] = {
     { "wkeys", "PORT_WEAPON_KEYS" },
-    { "lut", ENVN("LUT") }, { "lutmix", ENVN("LUT_MIX") }, { "spatial", "PORT_SPATIAL_AUDIO" },
+    { "brighten", ENVN("BRIGHTEN") }, { "untint", ENVN("UNTINT") }, { "lut", ENVN("LUT") }, { "lutmix", ENVN("LUT_MIX") }, { "spatial", "PORT_SPATIAL_AUDIO" },
     { "fullrange", "PORT_AUDIO_FULL_RANGE" }, { "sixaxis", "PAD_SIXAXIS" }, { "adtrig", "PAD_ADAPTIVE_TRIGGERS" },
     { "mblur", "PORT_MBLUR" },
     { "texhd", "RSX_TEXTURES_HD" }, { "fsr_fxreactive", "RSX_FSR_FX_REACTIVE" }, { "decals", "R3_DECALS" },
@@ -1031,6 +1092,16 @@ static void opts_init(void)
     opt_add(L"Brightness", L"Picture gamma on top of the game's own brightness option (SDR; in HDR use HDR paper white). Takes effect on restart.",
             "gamma", "PS3_DISPLAY_GAMMA", 1,
             { {L"Game default", ""}, {L"Brighter", "0.9"}, {L"Brightest", "0.8"}, {L"Darker", "1.1"}, {L"Darkest", "1.2"} }, "", NULL);
+    opt_add(L"Dark scene brightness", L"Brightens the dark and middle tones, so dark places are easier to see. Black stays black and the "
+            L"colours stay, so the picture does not wash out. At once.",
+            "brighten", ENVN("BRIGHTEN"), 0,
+            { {L"Off", ""}, {L"+10%", "10"}, {L"+15%", "15"}, {L"+20%", "20"}, {L"+25%", "25"}, {L"+30%", "30"}, {L"+35%", "35"},
+              {L"+40%", "40"}, {L"+50%", "50"}, {L"+60%", "60"}, {L"+75%", "75"}, {L"+100%", "100"} }, "", live_brighten);
+    opt_add(L"Remove colour tint", L"Takes the game's colour filter off the picture: the yellow-brown one in Haven, the teal and green ones "
+            L"in other levels. Greys are grey again and more of the real colours show. At once.",
+            "untint", ENVN("UNTINT"), 0,
+            { {L"Off", ""}, {L"10%", "10"}, {L"20%", "20"}, {L"30%", "30"}, {L"40%", "40"}, {L"50%", "50"}, {L"60%", "60"},
+              {L"70%", "70"}, {L"80%", "80"}, {L"90%", "90"}, {L"100%", "100"} }, "", live_untint);
     /* same keys, values and env as the launcher's "ssao" / "aoquality" rows; the renderer reads them at start-up */
     opt_add(L"Ambient occlusion", L"Game: the game's own AO. CACAO replaces it (no slow fade-in). Port SSAO: the port's extra AO. CACAO: AMD FidelityFX CACAO. Takes effect on restart.",
             "ssao", ENVN("AO_MODE"), 1,

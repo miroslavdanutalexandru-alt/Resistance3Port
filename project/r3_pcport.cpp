@@ -3,7 +3,8 @@
  * Runs on the game window's thread (rsx_null_backend.c calls g_port_ui_tick
  * from its message pump, ~250 times a second; the window is the RPCS3 and
  * Vulkan renderers' window):
- *   F10 (or holding Esc for 1 s, R3_ESC_HOLD_MENU=0 off, or View+Menu / Select+Start on a controller for 1.5 s)
+ *   F10 (or holding Esc for 1 s, R3_ESC_HOLD_MENU=0 off, or View+Menu / Select+Start on a controller for 1.5 s,
+ *        R3_PAD_MENU_HOLD_MS=<ms>, 0 = at the press)
  *        "Quit to desktop?" prompt: Enter / Space / A = yes, Esc / Backspace / B
  *        = no. The game is paused and gets no input while it is up. Yes waits
  *        for a save in progress (cellSaveData.c g_savedata_busy, 15 s at most),
@@ -101,7 +102,7 @@ static int s_menu_row_top = 0, s_menu_row_h = 1, s_menu_val_x = 0;   /* last pai
 static POINT s_menu_mouse0; static int s_menu_mouse_armed = 0;        /* cursor at open; moved since */
 static void menu_mouse_reset(void) { GetCursorPos(&s_menu_mouse0); s_menu_mouse_armed = 0; }
 struct PcChoice { std::wstring label; std::string value; };
-enum { OPT_FPS, OPT_FSR, OPT_SENS, OPT_FOV, OPT_ASPECT, OPT_PROMPTS, OPT_ADSBLUR, OPT_ADSAPPROX, OPT_COUNT };
+enum { OPT_FPS, OPT_FSR, OPT_SENS, OPT_FOV, OPT_ASPECT, OPT_PROMPTS, OPT_ADSBLUR, OPT_ADSAPPROX, OPT_OVERLAY, OPT_COUNT };
 struct PcOpt { const wchar_t* title; const wchar_t* help; const char* ini; int restart; std::vector<PcChoice> ch; int sel, run; };
 static PcOpt s_opt[OPT_COUNT];
 static double s_sens = 1.0;
@@ -213,7 +214,14 @@ static void opts_init(void)
     /* R3_DOF_GPU_APPROX (r3_native_dof.c): job 419 replaced by a host approximation (self-checked) */
     opt_add(OPT_ADSAPPROX, L"Aim blur", L"PC fast (default): a quicker PC version of the aiming blur (close to the PS3 look, not identical). PS3 exact: the game's own blur; it can show green squares, an older frame over the picture and long stalls while aiming.",
             "fx_ads_approx", 1, { {L"Default (PC fast)", ""}, {L"PS3 exact", "0"}, {L"PC fast", "1"} }, env_or("R3_DOF_GPU_APPROX", ""));
+    /* the performance overlay (r3_pcfeat.cpp): the launcher's "Performance overlay" setting, F3's switch */
+    opt_add(OPT_OVERLAY, L"FPS monitor", L"Frame rate and frame time in a corner of the picture. F3 shows or hides it too, until the next start.",
+            "overlay", 0, { {L"Off", ""}, {L"On", "1"} }, env_or("R2_OVERLAY", "") == "1" ? "1" : "");
 }
+extern "C" int r2pf_overlay_get(void);        /* r3_pcfeat.cpp */
+extern "C" void r2pf_overlay_set(int on);
+/* F3 switches the overlay without this menu: its row shows what is on the screen now */
+static void opt_sync(int i) { if (i == OPT_OVERLAY) s_opt[i].sel = r2pf_overlay_get() ? 1 : 0; }
 /* the FOV setting, applied at the camera frustum setter (r3_patches.cpp, R3_FOV_SAFE) */
 extern "C" void r3_fov_set_live(const char* v);
 static void fov_live(const std::string& v)
@@ -254,6 +262,7 @@ static void opt_apply(int i)
         if (env_or("R3_FX_DOF", "") == "aim" || ini_get("fx_dof") == "aim") { bat_set("R3_FX_DOF", ""); ini_set("fx_dof", ""); }
         bat_set("R3_FX_ADS_BLUR", v); r3_fx_set_ads_blur(v != "0"); break;
     case OPT_ADSAPPROX: bat_set("R3_DOF_GPU_APPROX", v); break;
+    case OPT_OVERLAY: bat_set("R2_OVERLAY", v); r2pf_overlay_set(v == "1"); break;
     }
     fprintf(stderr, "[pcmenu] %ls = %ls%s%c", o.title, o.ch[o.sel].label.c_str(), o.restart ? " (next start)" : "", 10);
 }
@@ -268,6 +277,7 @@ static void opt_step(int i, int d)
     } else {
         PcOpt& o = s_opt[i];
         const int n = (int)o.ch.size();
+        opt_sync(i);
         o.sel = (o.sel + d + n) % n;
     }
     opt_apply(i);
@@ -312,7 +322,7 @@ extern "C" int pcm_opt_choice(int i, int k, char* out, int n)
 extern "C" int pcm_opt_sel(int i)
 {
     if (i < 0 || i >= OPT_COUNT) return 0;
-    if (i != OPT_SENS) return s_opt[i].sel;
+    if (i != OPT_SENS) { opt_sync(i); return s_opt[i].sel; }
     const std::vector<double> v = pcm_sens_list();
     for (size_t k = 0; k < v.size(); k++) if (fabs(v[k] - s_sens) <= 1e-3) return (int)k;
     return 0;
@@ -345,6 +355,7 @@ static std::wstring menu_value(int row)
     wchar_t b[96];
     if (row == OPT_SENS) swprintf_s(b, L"\u25C2  %.2fx  \u25B8", s_sens);
     else {
+        opt_sync(row);
         const PcOpt& o = s_opt[row];
         swprintf_s(b, L"\u25C2  %s%s  \u25B8", o.ch[o.sel].label.c_str(), o.restart && o.sel != o.run ? L" *" : L"");
     }
@@ -359,7 +370,7 @@ static const wchar_t* menu_label(int row)
 static std::wstring menu_help(void)
 {
     if (s_menu_page == 0) {
-        static const wchar_t* h[] = { L"Back to the game.", L"Frame rate, upscaler, mouse, field of view, button prompts, aiming blur.",
+        static const wchar_t* h[] = { L"Back to the game.", L"Frame rate, upscaler, mouse, field of view, button prompts, aiming blur, fps monitor.",
                                               L"Colour filter, crosshair, HDR, Reflex, key bindings, controller layout.",
                                       L"Waits for any save in progress, then closes the game." };
         return h[s_menu_sel];
@@ -771,11 +782,14 @@ static int menu_edges(int in, int* prev)
 static int pad_quit_combo(void)                      /* View + Menu held on a controller */
 {
     static ULONGLONG held_since = 0; static int fired = 0;
+    static int hold = -1;
+    if (hold < 0) { const char* e = getenv("R3_PAD_MENU_HOLD_MS"); hold = (e && *e) ? atoi(e) : 1500; if (hold < 0) hold = 1500;
+                    fprintf(stderr, "[pcport] View+Menu opens the PC menu after %d ms%c", hold, 10); }
     const WORD m = XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_BACK;
     if ((xi_buttons() & m) != m) { held_since = 0; fired = 0; return 0; }
     const ULONGLONG now = GetTickCount64();
     if (!held_since) held_since = now;
-    if (!fired && now - held_since >= 1500) { fired = 1; return 1; }   /* once per hold */
+    if (!fired && now - held_since >= (ULONGLONG)hold) { fired = 1; return 1; }   /* once per hold */
     return 0;
 }
 /* Esc held 1 s opens the PC menu, as in R1 (the tap still reaches the game's pause menu).
